@@ -1,0 +1,18 @@
+name: Bench
+on:
+  push:
+    branches: [bench]
+jobs:
+  bench:
+    strategy:
+      matrix: { runner: [ubuntu-24.04, ubuntu-24.04-arm] }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build zlib1g-dev libboost-dev linux-tools-common linux-tools-$(uname -r) || true
+      - run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build build
+      - run: |
+          lscpu | grep -E "Model name|MHz"
+          for i in 1 2 3; do /usr/bin/time -f "%e s wall, %U s cpu for 20 s of demo" build/vitamink --seconds 20 bench/demo.vpk; done
+          sudo sysctl -w kernel.perf_event_paranoid=-1 >/dev/null || true
+          perf record -o p.data build/vitamink --seconds 20 bench/demo.vpk >/dev/null 2>&1; perf report -i p.data --stdio --percent-limit 0.7 2>/dev/null | grep -v '^#' | head -40
