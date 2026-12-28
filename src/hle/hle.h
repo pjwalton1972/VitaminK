@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Our own versions of the Vita's system functions, written as ordinary C++
+// functions. Arguments and results are moved to and from ARM registers here.
+#pragma once
+#pragma GCC diagnostic ignored "-Wformat-security"
+#include "../kernel.h"
+#include "../vfs.h"
+#include <set>
+#include <tuple>
+#include <type_traits>
+#include <unordered_map>
+
+struct FrameBuffer { u32 base = 0, pitch = 0, format = 0, width = 0, height = 0; };
+struct Input {
+    u32 buttons = 0; u8 lx = 128, ly = 128, rx = 128, ry = 128;
+    struct Touch { u8 id; i16 x, y; };
+    std::vector<Touch> touch[2];    // front, back; in panel units, 1920 x 1088
+};
+
+struct Env {
+    Memory& mem; Cpu& cpu; Kernel& kernel; Vfs& vfs;
+    FrameBuffer fb; u64 flips = 0; Input input;
+    std::string output;                // what the program has printed
+    bool echo = true;
+    u64 unix_start = 1767225600000000; // 1 Jan 2026, unless running in real time
+    void print(const std::string& s) { output += s; if (echo) { fwrite(s.data(), 1, s.size(), stdout); fflush(stdout); } }
+    u64 unix_us() const { return unix_start + kernel.now(); }
+};
+
+template <class T> struct Ptr {
+    u32 addr = 0;
+    explicit operator bool() const { return addr != 0; }
+    T read(Env& e, u32 i = 0) const { return e.mem.read<T>(addr + i * u32(sizeof(T))); }
+    void write(Env& e, T v, u32 i = 0) const { e.mem.write<T>(addr + i * u32(sizeof(T)), v); }
+};
+struct Str { u32 addr = 0; std::string get(Env& e) const { return addr ? e.mem.cstr(addr) : ""; } };
+
+// Walks the arguments of a call (hard-float AAPCS), including variadic ones.
+class Args {
+public:
+    explicit Args(Env& e) : e_(e) {}
+    u32 word() { u32 i = n_++; return i < 4 ? e_.cpu.regs()[i] : e_.mem.read<u32>(e_.cpu.regs()[13] + (i - 4) * 4); }
+    u64 dword() { n_ += n_ & 1; u64 lo = word(); return lo | u64(word()) << 32; }
+    template <class T> T next() {
+        if constexpr (std::is_same_v<T, float>) { float f; std::memcpy(&f, &e_.cpu.vfp()[f_++], 4); return f; }
+        else if constexpr (std::is_same_v<T, Args>) return *this;
+        else if constexpr (std::is_class_v<T>) return T{word()};
+        else if constexpr (sizeof(T) == 8) return T(dword());
+        else return T(word());
+    }
+private:
+    Env& e_; u32 n_ = 0, f_ = 0;
+};
+
+class Hle {
+public:
+    Hle(Env& e, Linker& l);
+    void call(u32 import_index);
+    bool implemented(u32 lib, u32 nid) const { return table_.count(Linker::key(lib, nid)) != 0; }
+    std::string name(u32 lib, u32 nid) const;
+    std::map<std::string, u64> missing;   // what was called that we don't have, and how often
+
+    // `names` may list several names for the same thing, in the same library, separated by spaces.
+    template <class R, class... A> void add(const char* lib, const char* names, R (*fn)(Env&, A...)) {
+        bind(lib, names, [fn](Env& e) {
+            Args a(e);
+            std::tuple<A...> t{a.next<A>()...}; // (braces: left to right)
+            auto go = [&] { return std::apply([&](A... x) { return fn(e, x...); }, t); };
+            Thread* self = e.kernel.current;
+            if constexpr (std::is_void_v<R>) go();
+            else {
+                R r = go();
+                // A parked thread gets its result when it's woken.
+                if (self->state != TState::Ready) return;
+                if constexpr (std::is_same_v<R, float>) std::memcpy(&e.cpu.vfp()[0], &r, 4);
+                else if constexpr (sizeof(R) == 8) { e.cpu.regs()[0] = u32(r); e.cpu.regs()[1] = u32(u64(r) >> 32); }
+                else e.cpu.regs()[0] = u32(r);
+            }
+        });
+    }
+private:
+    using Fn = std::function<void(Env&)>;
+    void bind(const char* lib, const char* names, Fn fn);
+    Env& env_; Linker& linker_;
+    std::unordered_map<u64, Fn> table_;
+    std::vector<const Fn*> fast_;
+};
+
+std::string guest_format(Env& e, const std::string& f, Args a); // printf, reading guest arguments
+
+void register_threads(Hle&); void register_system(Hle&); void register_io(Hle&); void register_devices(Hle&); void register_rtc(Hle&);

@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+cmake_minimum_required(VERSION 3.22)
+project(VitaminK CXX C)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# dynarmic, the ARM recompiler (0BSD). -DDYNARMIC_DIR=... uses a local copy.
+set(DYNARMIC_COMMIT a46601580d5512d324104f985b5f0209dc980ddc)
+set(DYNARMIC_TESTS OFF CACHE BOOL "" FORCE)
+set(DYNARMIC_FRONTENDS A32 CACHE STRING "" FORCE)
+set(DYNARMIC_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+if(DYNARMIC_DIR)
+  add_subdirectory(${DYNARMIC_DIR} dynarmic EXCLUDE_FROM_ALL)
+else()
+  include(FetchContent)
+  FetchContent_Declare(dynarmic GIT_REPOSITORY https://github.com/azahar-emu/dynarmic GIT_TAG ${DYNARMIC_COMMIT})
+  FetchContent_MakeAvailable(dynarmic)
+endif()
+find_package(ZLIB REQUIRED)
+
+add_library(vita STATIC src/common.cpp src/memory.cpp src/formats.cpp src/module.cpp src/cpu.cpp src/kernel.cpp src/vfs.cpp
+  src/machine.cpp src/hle/hle.cpp src/hle/threads.cpp src/hle/system.cpp src/hle/io.cpp src/hle/devices.cpp src/hle/rtc.cpp)
+target_include_directories(vita PUBLIC src)
+target_link_libraries(vita PUBLIC ZLIB::ZLIB PRIVATE dynarmic)
+target_compile_options(vita PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+add_executable(vitamink src/cli.cpp)
+target_link_libraries(vitamink PRIVATE vita)

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A whole Vita: what a front end creates and drives.
+#pragma once
+#include "hle/hle.h"
+
+class Machine {
+public:
+    explicit Machine(std::string data_dir = "");
+    void load(const std::string& path);      // .vpk, .self or .velf
+    void run();                              // until the program ends or each_frame says stop
+    std::string title;
+
+    Memory mem; Linker linker{mem}; Cpu cpu{mem}; Kernel kernel{mem, cpu, linker}; Vfs vfs; Env env{mem, cpu, kernel, vfs}; Hle hle{env, linker};
+};

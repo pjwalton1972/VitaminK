@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds VitaminK on x64 and ARM64, and runs the self-test on both.
+name: Build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  VITASDK: /usr/local/vitasdk
+jobs:
+  selftest:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: vitasdk
+        run: |
+          git clone -q https://github.com/vitasdk/vdpm "$RUNNER_TEMP/vdpm"
+          cd "$RUNNER_TEMP/vdpm"
+          git checkout -q 3e1cef9b2cfea36dba0ce7b03f32ee6c52499e3b
+          sudo install -d -o "$USER" "$(dirname "$VITASDK")"
+          ./bootstrap-vitasdk.sh
+          echo "$VITASDK/bin" >> "$GITHUB_PATH"
+      - run: cmake -S tests/selftest -B build-selftest && cmake --build build-selftest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vitamink-selftest
+          path: build-selftest/vitamink-selftest.vpk
+  emulator:
+    needs: selftest
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build zlib1g-dev libboost-dev
+      - run: cmake -B build -G Ninja && cmake --build build
+      - uses: actions/download-artifact@v4
+        with:
+          name: vitamink-selftest
+      - run: build/vitamink --data "$RUNNER_TEMP/vita" --press 12:4000 vitamink-selftest.vpk

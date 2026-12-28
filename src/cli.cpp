@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A front end with no window, for development and automatic tests.
+#include "machine.h"
+#include <cstdlib>
+#include <zlib.h>
+
+static void write_png(Env& e, const std::string& path) {
+    const FrameBuffer& f = e.fb;
+    if (!f.base) throw Error("the program hasn't put anything on the screen");
+    Bytes raw;
+    for (u32 y = 0; y < f.height; y++) {
+        raw.push_back(0);
+        const u8* s = e.mem.host(f.base + y * f.pitch * 4, f.width * 4);
+        for (u32 x = 0; x < f.width; x++) {
+            u32 p; std::memcpy(&p, s + x * 4, 4);
+            if (f.format) for (int i = 0; i < 3; i++) raw.push_back(u8(p >> (i * 10 + 2)));
+            else for (int i = 0; i < 3; i++) raw.push_back(u8(p >> (i * 8)));
+        }
+    }
+    uLongf n = compressBound(uLong(raw.size())); Bytes z(n);
+    compress(z.data(), &n, raw.data(), uLong(raw.size())); z.resize(n);
+    FILE* o = fopen(path.c_str(), "wb"); if (!o) throw Error("can't write " + path);
+    auto be = [](u32 v) { return Bytes{u8(v >> 24), u8(v >> 16), u8(v >> 8), u8(v)}; };
+    auto chunk = [&](const char* tag, const Bytes& d) {
+        Bytes b(tag, tag + 4); b.insert(b.end(), d.begin(), d.end());
+        Bytes len = be(u32(d.size())), crc = be(u32(crc32(0, b.data(), uInt(b.size()))));
+        fwrite(len.data(), 1, 4, o); fwrite(b.data(), 1, b.size(), o); fwrite(crc.data(), 1, 4, o);
+    };
+    fwrite("\x89PNG\r\n\x1a\n", 1, 8, o);
+    Bytes h = be(f.width), hh = be(f.height); h.insert(h.end(), hh.begin(), hh.end());
+    for (u8 c : {8, 2, 0, 0, 0}) h.push_back(c);
+    chunk("IHDR", h); chunk("IDAT", z); chunk("IEND", {}); fclose(o);
+}
+static int usage() {
+    fprintf(stderr, "usage: vitamink [options] program.vpk|.self|.velf\n"
+        "  --seconds N      stop after N seconds of Vita time (default 60)\n"
+        "  --screenshot F   save the screen as a PNG when it stops\n"
+        "  --data DIR       folder that holds ux0/ and so on\n"
+        "  --press T:BITS   hold these buttons (hex) from T seconds; repeatable\n"
+        "  --touch T:X,Y    hold a finger on the front panel from T seconds; repeatable\n"
+        "  --real-time      use the real clock instead of simulated time\n"
+        "  --info           list the program's imports and stop\n"
+        "  -v, -vv          say more\n");
+    return 2;
+}
+int main(int argc, char** argv) try {
+    std::string path, shot, data; double seconds = 60; bool info = false, real = false;
+    std::multimap<double, std::function<void(Input&)>> script;
+    for (int i = 1; i < argc; i++) {
+        std::string a = argv[i]; auto val = [&]() -> std::string { if (i + 1 >= argc) throw Error(a + " needs a value"); return argv[++i]; };
+        if (a == "--seconds") seconds = std::stod(val());
+        else if (a == "--screenshot") shot = val();
+        else if (a == "--data") data = val();
+        else if (a == "--press") { std::string v = val(); u32 b = u32(std::stoul(v.substr(v.find(':') + 1), nullptr, 16)); script.emplace(std::stod(v), [b](Input& i) { i.buttons = b; }); }
+        else if (a == "--touch") { double t; int x, y; if (sscanf(val().c_str(), "%lf:%d,%d", &t, &x, &y) != 3) return usage(); script.emplace(t, [x, y](Input& i) { i.touch[0] = {{0, i16(x), i16(y)}}; }); }
+        else if (a == "--real-time") real = true;
+        else if (a == "--info") info = true;
+        else if (a == "-v") g_log_level = Log::Info;
+        else if (a == "-vv") g_log_level = Log::Trace;
+        else if (a[0] == '-') return usage();
+        else path = a;
+    }
+    if (path.empty()) return usage();
+    Machine m(data);
+    m.kernel.real_time = real;
+    m.load(path);
+    if (info) {
+        printf("%s\n", m.title.c_str()); int missing = 0;
+        for (auto& i : m.linker.imports) { bool ok = m.hle.implemented(i.library, i.nid); missing += !ok; printf("  %s %s\n", ok ? "  " : "no", m.hle.name(i.library, i.nid).c_str()); }
+        printf("%zu functions, %d not implemented\n", m.linker.imports.size(), missing);
+        return 0;
+    }
+    m.kernel.each_round = [&] {
+        double t = double(m.kernel.now()) / 1e6;
+        while (!script.empty() && script.begin()->first <= t) { script.begin()->second(m.env.input); script.erase(script.begin()); }
+        return t < seconds;
+    };
+    m.run();
+    if (!shot.empty()) write_png(m.env, shot);
+    for (auto& [n, c] : m.hle.missing) logf(Log::Warn, "not implemented: %s, called %llu times", n.c_str(), (unsigned long long)c);
+    switch (m.kernel.stop) {
+    case Kernel::Stop::Exit: logf(Log::Info, "exited with %u after %.3f s", m.kernel.exit_code, double(m.kernel.now()) / 1e6); return int(m.kernel.exit_code & 0xFF);
+    case Kernel::Stop::Limit: logf(Log::Info, "time's up"); return 0;
+    case Kernel::Stop::Deadlock: logf(Log::Error, "every thread is waiting:\n%s", m.kernel.describe_threads().c_str()); return 101;
+    default: return 102;
+    }
+} catch (const std::exception& e) { logf(Log::Error, "%s", e.what()); return 100; }

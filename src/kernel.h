@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Threads, scheduling and synchronisation.
+//
+// The Vita gives applications three CPU cores. We run them in turn on one host
+// thread, a short slice each: a program that spins on one core waiting for
+// another still gets somewhere, and every run can be repeated exactly.
+// System calls never block the host; they park the guest thread instead.
+#pragma once
+#include "cpu.h"
+#include "module.h"
+#include <list>
+
+namespace err {
+enum : u32 {
+    INVALID_ARGUMENT = 0x80020005, ILLEGAL_SIZE = 0x8002000B, INVALID_UID = 0x80024501, ILLEGAL_BLOCK_ID = 0x80024701,
+    ILLEGAL_MEMBLOCK_SIZE = 0x80024B05, NO_MEMORY = 0x8002710B, WAIT_TIMEOUT = 0x80028005, WAIT_DELETE = 0x80028006,
+    UNKNOWN_THREAD_ID = 0x80028021, ILLEGAL_STACK_SIZE = 0x80028024, DORMANT = 0x80028027, NOT_DORMANT = 0x80028028,
+    UNKNOWN_EVF_ID = 0x800280E1, EVF_COND = 0x800280E3, UNKNOWN_SEMA_ID = 0x80028101, SEMA_ZERO = 0x80028102, SEMA_OVF = 0x80028103,
+    // (the "light" versions of these are 0x40 higher)
+    UNKNOWN_MUTEX_ID = 0x80028141, MUTEX_RECURSIVE = 0x80028142, MUTEX_UNLOCK_UDF = 0x80028144,
+    MUTEX_FAILED_TO_OWN = 0x80028145, MUTEX_NOT_OWNED = 0x80028146,
+    UNKNOWN_COND_ID = 0x800281A1, // (and this one's is 0x20 higher)
+};
+}
+
+enum class TState { Dormant, Ready, Waiting };
+
+struct Thread {
+    u32 uid; std::string name; u32 entry; int init_priority, priority;
+    u32 stack, stack_size, tls_block, attr, affinity;
+    TState state = TState::Dormant;
+    CpuContext ctx;
+    u32 exit_status = 0; bool delete_on_exit = false;
+    u64 last_run = 0, clocks = 0;
+    // While waiting: `poll` is asked each time the object changes; true wakes us with `result`.
+    u32 wait_uid = 0; u64 wait_seq = 0, deadline = 0; u32 timeout_ptr = 0;
+    std::function<bool(u32& result)> poll;
+    std::function<void()> on_timeout;
+    bool signalled = false;
+};
+struct Mutex { std::string name; bool recursive, light; u32 owner = 0; int count = 0; };
+struct Sema { std::string name; int count, max; };
+struct EventFlag { std::string name; u32 bits; };
+struct Cond { std::string name; u32 mutex; bool light; };
+struct MemBlock { std::string name; u32 base, size, type; };
+
+class Kernel {
+public:
+    static constexpr int CORES = 3;
+    static constexpr u32 SVC_THREAD_RETURN = 0xFFFFFF;
+    static constexpr u64 HZ_PER_US = 444, SLICE = 20000, FOREVER = ~0ull;
+
+    Kernel(Memory& m, Cpu& c, Linker& l);
+
+    // Threads
+    Thread* create_thread(const std::string& name, u32 entry, int prio, u32 stack, u32 attr, u32 affinity, u32& error);
+    void start_thread(Thread& t, u32 arg_size, u32 arg_ptr);
+    void exit_current(u32 status, bool del);
+    bool delete_thread(u32 uid);
+    Thread* thread(u32 uid);            // 0 means the calling one
+    Thread* current = nullptr;
+
+    // Waiting. `timeout_ptr` is a guest pointer to microseconds, or 0 for ever.
+    void wait(u32 uid, std::function<bool(u32&)> poll, u32 timeout_ptr = 0, std::function<void()> on_timeout = {});
+    void sleep_until(u64 us, u32 result = 0);
+    void wake(u32 uid);                 // the object changed: let its waiters have another look
+    void wake_deleted(u32 uid);
+    void rewait(Thread& t, u32 uid, std::function<bool(u32&)> poll);
+
+    // Mutexes, shared by the ordinary and light ones, and used by conditions
+    u32 lock(u32 uid, int n, u32 timeout_ptr, bool try_only, bool light);
+    u32 unlock(u32 uid, int n, bool light);
+    u32 cond_wait(u32 uid, u32 timeout_ptr, bool light);
+    u32 cond_signal(u32 uid, bool all, bool light);
+
+    u64 now() const;                    // microseconds since start
+    bool real_time = false;             // otherwise time only passes as the guest runs or sleeps
+    enum class Stop { None, Exit, Fault, Deadlock, Limit } stop = Stop::None;
+    u32 exit_code = 0;
+    std::function<bool()> each_round;   // return false to stop
+    void run();
+    void fault(const std::string& what, u32 pc);
+    std::string describe_threads() const;
+
+    u32 new_uid() { return next_uid_ += 2; }
+    std::map<u32, std::unique_ptr<Thread>> threads;
+    std::map<u32, Mutex> mutexes; std::map<u32, Sema> semas; std::map<u32, EventFlag> flags;
+    std::map<u32, Cond> conds; std::map<u32, MemBlock> blocks;
+    Memory& mem; Cpu& cpu; Linker& linker;
+private:
+    void ready(Thread& t, u32 result);
+    void park(Thread& t);
+    void expire();
+    Thread* pick(int core, const std::vector<Thread*>& taken);
+    u32 next_uid_ = 0x40010001, trampoline_ = 0; u64 seq_ = 0, clock_ = 0; // clock_ in CPU cycles
+    u64 host_start_;
+};

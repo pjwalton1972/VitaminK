@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Screen, buttons and touch.
+#include "hle.h"
+#include <algorithm>
+#define K e.kernel
+
+static constexpr double FPS = 59.940056;
+static u64 vcount(Env& e) { return u64(double(K.now()) * FPS / 1e6); }
+static u32 wait_vblanks(Env& e, u32 n) {
+    K.sleep_until(u64(double(vcount(e) + n) * 1e6 / FPS) + 1); return 0;
+}
+static u32 set_fb(Env& e, Ptr<u32> p, u32) {
+    if (!p) { e.fb = {}; return 0; }
+    if (p.read(e) != 0x18 && p.read(e) != 0x1C) return 0x80290001;
+    FrameBuffer f{p.read(e, 1), p.read(e, 2), p.read(e, 3), p.read(e, 4), p.read(e, 5)};
+    if (f.base) {
+        if (!f.width || !f.height || f.width > 1920 || f.height > 1088) return 0x80290005;
+        if (f.pitch < f.width || (f.pitch & 63)) return 0x80290004;
+        if (f.format != 0 && f.format != 0x60800000) return 0x80290003;
+        if ((f.base & 0xFF) || !e.mem.valid(f.base, f.pitch * f.height * 4)) return 0x80290002;
+    }
+    e.fb = f; e.flips++; return 0;
+}
+static u32 get_fb(Env& e, Ptr<u32> p, u32) {
+    if (p.read(e) != 0x18 && p.read(e) != 0x1C) return 0x80290001;
+    u32 v[5] = {e.fb.base, e.fb.pitch, e.fb.format, e.fb.width, e.fb.height};
+    for (u32 i = 0; i < 5; i++) p.write(e, v[i], i + 1);
+    return 0;
+}
+static u32 pad(Env& e, u32 p, u32 n, bool negative) {
+    if (!n || n > 64) return 0x80340001;
+    for (u32 i = 0; i < n; i++, p += 0x20) {
+        std::memset(e.mem.host(p, 0x20), 0, 0x20);
+        e.mem.write<u64>(p, K.now()); e.mem.write<u32>(p + 8, negative ? ~e.input.buttons : e.input.buttons);
+        const u8 s[4] = {e.input.lx, e.input.ly, e.input.rx, e.input.ry}; std::memcpy(e.mem.host(p + 12, 4), s, 4);
+    }
+    return n;
+}
+static u32 touch(Env& e, u32 port, u32 p, u32 n) {
+    if (port > 1 || !n || n > 64) return 0x80350001;
+    auto& t = e.input.touch[port];
+    for (u32 i = 0; i < n; i++, p += 0x90) {
+        std::memset(e.mem.host(p, 0x90), 0, 0x90);
+        u32 c = u32(std::min<size_t>(t.size(), port ? 4 : 6));
+        e.mem.write<u64>(p, K.now()); e.mem.write<u32>(p + 12, c);
+        for (u32 j = 0; j < c; j++) {
+            u32 q = p + 16 + j * 16;
+            e.mem.write<u8>(q, t[j].id); e.mem.write<u8>(q + 1, 128); e.mem.write<i16>(q + 2, t[j].x); e.mem.write<i16>(q + 4, t[j].y);
+        }
+    }
+    return n;
+}
+
+void register_devices(Hle& h) {
+    const char *D = "SceDisplay", *U = "SceDisplayUser", *C = "SceCtrl", *T = "SceTouch";
+    h.add(U, "sceDisplaySetFrameBuf", set_fb); h.add(D, "_sceDisplaySetFrameBuf", set_fb);
+    h.add(U, "sceDisplayGetFrameBuf", get_fb); h.add(D, "_sceDisplayGetFrameBuf", get_fb);
+    h.add(U, "sceDisplayGetMaximumFrameBufResolution", +[](Env& e, Ptr<u32> w, Ptr<u32> h) { if (w) w.write(e, 960); if (h) h.write(e, 544); return 0u; });
+    h.add(D, "sceDisplayGetVcount", +[](Env& e) { return u32(vcount(e) & 0xFFFF); });
+    h.add(D, "sceDisplayGetPrimaryHead", +[](Env&) { return 0u; });
+    h.add(D, "sceDisplayGetRefreshRate", +[](Env& e, Ptr<float> p) { p.write(e, float(FPS)); return 0u; });
+    h.add(D, "sceDisplayWaitVblankStart sceDisplayWaitVblankStartCB sceDisplayWaitSetFrameBuf sceDisplayWaitSetFrameBufCB", +[](Env& e) { return wait_vblanks(e, 1); });
+    h.add(D, "sceDisplayWaitVblankStartMulti sceDisplayWaitVblankStartMultiCB sceDisplayWaitSetFrameBufMulti sceDisplayWaitSetFrameBufMultiCB", wait_vblanks);
+
+    h.add(C, "sceCtrlSetSamplingMode sceCtrlSetSamplingModeExt", +[](Env&, u32) { return 0u; });
+    h.add(C, "sceCtrlPeekBufferPositive sceCtrlPeekBufferPositive2 sceCtrlPeekBufferPositiveExt sceCtrlPeekBufferPositiveExt2", +[](Env& e, u32, u32 p, u32 n) { return pad(e, p, n, false); });
+    h.add(C, "sceCtrlPeekBufferNegative sceCtrlPeekBufferNegative2", +[](Env& e, u32, u32 p, u32 n) { return pad(e, p, n, true); });
+    // The "read" versions wait for a fresh sample, one a frame.
+    h.add(C, "sceCtrlReadBufferPositive sceCtrlReadBufferPositive2 sceCtrlReadBufferPositiveExt sceCtrlReadBufferPositiveExt2", +[](Env& e, u32, u32 p, u32 n) {
+        u32 r = pad(e, p, n, false);
+        K.sleep_until(u64(double(vcount(e) + 1) * 1e6 / FPS) + 1, r);
+        return r; });
+    h.add(T, "sceTouchSetSamplingState sceTouchEnableTouchForce sceTouchDisableTouchForce", +[](Env&, u32) { return 0u; });
+    h.add(T, "sceTouchPeek sceTouchPeek2 sceTouchRead sceTouchRead2", touch);
+    h.add(T, "sceTouchGetPanelInfo", +[](Env& e, u32 port, u32 p) -> u32 {
+        if (port > 1) return 0x80350001;
+        std::memset(e.mem.host(p, 0x30), 0, 0x30);
+        const i16 f[8] = {0, 0, 1919, 1087, 0, 0, 1919, 1087}, b[8] = {0, 108, 1919, 889, 0, 0, 1919, 1087};
+        std::memcpy(e.mem.host(p, 16), port ? b : f, 16); e.mem.write<u8>(p + 16, 1); e.mem.write<u8>(p + 17, 128); return 0; });
+}
