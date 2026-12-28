@@ -3,6 +3,7 @@
 // functions. Arguments and results are moved to and from ARM registers here.
 #pragma once
 #pragma GCC diagnostic ignored "-Wformat-security"
+#include "../audio.h"
 #include "../kernel.h"
 #include "../vfs.h"
 #include <set>
@@ -19,7 +20,7 @@ struct Input {
 
 struct Env {
     Memory& mem; Cpu& cpu; Kernel& kernel; Vfs& vfs;
-    FrameBuffer fb; u64 flips = 0; Input input;
+    FrameBuffer fb; u64 flips = 0; Input input; Mixer mixer;
     std::string output;                // what the program has printed
     bool echo = true;
     u64 unix_start = 1767225600000000; // 1 Jan 2026, unless running in real time
@@ -89,3 +90,4 @@ private:
 std::string guest_format(Env& e, const std::string& f, Args a); // printf, reading guest arguments
 
 void register_threads(Hle&); void register_system(Hle&); void register_io(Hle&); void register_devices(Hle&); void register_rtc(Hle&);
+void register_audio(Hle&); void register_services(Hle&);

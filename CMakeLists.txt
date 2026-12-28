@@ -6,6 +6,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # dynarmic, the ARM recompiler (0BSD). -DDYNARMIC_DIR=... uses a local copy.
 set(DYNARMIC_COMMIT a46601580d5512d324104f985b5f0209dc980ddc)
@@ -21,10 +22,15 @@ else()
 endif()
 find_package(ZLIB REQUIRED)
 
-add_library(vita STATIC src/common.cpp src/memory.cpp src/formats.cpp src/module.cpp src/cpu.cpp src/kernel.cpp src/vfs.cpp
-  src/machine.cpp src/hle/hle.cpp src/hle/threads.cpp src/hle/system.cpp src/hle/io.cpp src/hle/devices.cpp src/hle/rtc.cpp)
+add_library(vita STATIC src/common.cpp src/memory.cpp src/formats.cpp src/module.cpp src/cpu.cpp src/kernel.cpp src/vfs.cpp src/audio.cpp
+  src/machine.cpp src/session.cpp src/hle/hle.cpp src/hle/threads.cpp src/hle/system.cpp src/hle/io.cpp src/hle/devices.cpp src/hle/rtc.cpp src/hle/audio.cpp src/hle/services.cpp)
 target_include_directories(vita PUBLIC src)
 target_link_libraries(vita PUBLIC ZLIB::ZLIB PRIVATE dynarmic)
 target_compile_options(vita PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
-add_executable(vitamink src/cli.cpp)
-target_link_libraries(vitamink PRIVATE vita)
+find_package(Threads REQUIRED)
+target_link_libraries(vita PUBLIC Threads::Threads)
+set_target_properties(vita PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(NOT ANDROID)
+  add_executable(vitamink src/cli.cpp)
+  target_link_libraries(vitamink PRIVATE vita)
+endif()

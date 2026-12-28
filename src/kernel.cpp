@@ -224,6 +224,7 @@ void Kernel::run() {
 void Kernel::fault(const std::string& what, u32 pc) {
     if (stop == Stop::Fault) return;
     stop = Stop::Fault;
+    trouble = fmt("%s, in thread \"%s\", at %s", what.c_str(), current ? current->name.c_str() : "?", linker.where(pc).c_str());
     auto& r = cpu.regs();
     logf(Log::Error, "%s, in thread \"%s\"", what.c_str(), current ? current->name.c_str() : "?");
     logf(Log::Error, "  pc %08x  %s", pc, linker.where(pc).c_str());

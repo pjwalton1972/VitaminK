@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Pete Walton
+package uk.kilobyte.vitamink
+
+import android.view.Surface
+
+/** The emulator itself: android/src/main/cpp/app.cpp. */
+object Native {
+    init { System.loadLibrary("app") }
+    const val RUNNING = 0; const val ENDED = 1; const val FAILED = 2
+
+    /** Returns what's wrong, or nothing if it started. */
+    external fun start(path: String, data: String): String
+    external fun stop()
+    external fun pause(on: Boolean)
+    external fun buttons(bits: Int, lx: Int, ly: Int, rx: Int, ry: Int)
+    /** Panel 0 is the front, 1 the rear. Fingers as id, x, y, on a panel of 1920 by 1088. */
+    external fun touch(panel: Int, fingers: IntArray)
+    external fun surface(surface: Surface?)
+    external fun state(): Int
+    external fun title(): String
+    external fun ending(): String
+    external fun printed(): String
+    external fun missing(): String
+    external fun fps(): Float
+}
+
+/** The Vita's buttons. */
+object Pad {
+    const val SELECT = 0x1; const val START = 0x8
+    const val UP = 0x10; const val RIGHT = 0x20; const val DOWN = 0x40; const val LEFT = 0x80
+    const val L = 0x100; const val R = 0x200
+    const val TRIANGLE = 0x1000; const val CIRCLE = 0x2000; const val CROSS = 0x4000; const val SQUARE = 0x8000
+}

@@ -1,5 +1,11 @@
 build/
 build-*/
+.gradle/
+.cxx/
+local.properties
+programs/
+shots/
+*.apk
 *.vpk
 *.self
 *.PUP

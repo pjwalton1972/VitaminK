@@ -1,0 +1,63 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pete Walton
+# Runs the APK in an Android emulator, and takes pictures along the way.
+set -ex
+mkdir -p shots
+trap 'adb logcat -d > shots/logcat.txt || true' EXIT
+P=uk.kilobyte.vitamink
+shot() { adb exec-out screencap -p > shots/$1.png; }
+key() { for k in "$@"; do adb shell input keyevent KEYCODE_$k; done; }
+alive() { adb shell pidof $P; }
+adb shell settings put secure immersive_mode_confirmations confirmed
+adb install -r "$1"
+adb logcat -c
+adb shell am start -W -n $P/.MainActivity; sleep 4
+shot 01-home
+adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow
+adb shell am force-stop $P
+adb shell mkdir -p /sdcard/VitaminK/games
+adb push programs/vitamink-demo.vpk /sdcard/VitaminK/games/demo.vpk
+echo "not a program" > junk.vpk; adb push junk.vpk /sdcard/VitaminK/junk.vpk
+adb shell am start -W -n $P/.MainActivity; sleep 4
+shot 02-home-files
+# the demo, upright: touch controls below. Two fingers aren't possible here, so one thing at a time
+W=1080
+adb shell input tap $((W / 4)) 480; sleep 5
+shot 03-demo-upright
+adb shell input swipe 540 500 700 600 1500 & sleep 1; shot 04-touching; wait
+adb shell input swipe 830 1500 832 1502 1500 & sleep 1; shot 05-button; wait
+adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 3
+adb shell input tap 1200 500; sleep 1
+shot 06-demo-sideways
+# a gamepad: the touch controls go away
+adb shell input keyevent --longpress KEYCODE_BUTTON_A; adb shell input keyevent --longpress KEYCODE_DPAD_LEFT; sleep 1
+shot 07-gamepad
+adb shell input keycombination -t 300 KEYCODE_BUTTON_SELECT KEYCODE_BUTTON_START; sleep 1
+shot 08-menu
+key DPAD_UP DPAD_UP BUTTON_A; sleep 1; shot 09-details; key BUTTON_A; sleep 1
+key BUTTON_B; sleep 1; alive
+key HOME; sleep 2; adb shell am start -W -n $P/.MainActivity; sleep 3; shot 10-back-again
+key BACK; sleep 1; key DPAD_UP BUTTON_A; sleep 2; shot 11-closed
+adb shell settings put system user_rotation 0; sleep 2
+# an unfolded phone
+adb shell wm size 1812x2176; adb shell wm density 420; sleep 3; shot 12-unfolded-home
+adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/games/demo.vpk -t application/octet-stream -n $P/.MainActivity; sleep 5
+adb shell input tap 900 300; sleep 1
+shot 13-unfolded-demo
+adb shell wm size reset; adb shell wm density reset; sleep 2
+# two screens
+adb shell settings put global overlay_display_devices 1240x1080/320; sleep 4; shot 14-two-screens
+key BACK; sleep 1; key DPAD_DOWN DPAD_DOWN DPAD_DOWN BUTTON_A; sleep 3; shot 15-swapped
+adb shell settings delete global overlay_display_devices; sleep 3; shot 16-one-again; alive
+# a file that isn't what it says
+adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/junk.vpk -t application/octet-stream -n $P/.MainActivity; sleep 2; shot 17-junk
+# the self-test, against a real Vita's
+adb shell am force-stop $P
+adb push programs/vitamink-selftest.vpk /sdcard/VitaminK/games/selftest.vpk
+adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/games/selftest.vpk -t application/octet-stream -n $P/.MainActivity; sleep 9
+shot 18-selftest
+adb pull /sdcard/VitaminK/ux0/data/vitamink-selftest/results.txt shots/results.txt
+python3 tests/selftest/compare.py < shots/results.txt
+adb logcat -d | grep -E "FATAL|Fatal signal" && exit 1
+true

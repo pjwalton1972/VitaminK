@@ -31,6 +31,11 @@ static void write_png(Env& e, const std::string& path) {
     for (u8 c : {8, 2, 0, 0, 0}) h.push_back(c);
     chunk("IHDR", h); chunk("IDAT", z); chunk("IEND", {}); fclose(o);
 }
+static void write_wav(const std::string& path, const std::vector<i16>& s) {
+    FILE* o = fopen(path.c_str(), "wb"); if (!o) throw Error("can't write " + path);
+    u32 n = u32(s.size() * 2), h[11] = {0x46464952, n + 36, 0x45564157, 0x20746D66, 16, 0x00020001, 48000, 192000, 0x00100004, 0x61746164, n};
+    fwrite(h, 4, 11, o); fwrite(s.data(), 2, s.size(), o); fclose(o);
+}
 static int usage() {
     fprintf(stderr, "usage: vitamink [options] program.vpk|.self|.velf\n"
         "  --seconds N      stop after N seconds of Vita time (default 60)\n"
@@ -38,18 +43,20 @@ static int usage() {
         "  --data DIR       folder that holds ux0/ and so on\n"
         "  --press T:BITS   hold these buttons (hex) from T seconds; repeatable\n"
         "  --touch T:X,Y    hold a finger on the front panel from T seconds; repeatable\n"
+        "  --wav F          save the sound\n"
         "  --real-time      use the real clock instead of simulated time\n"
         "  --info           list the program's imports and stop\n"
         "  -v, -vv          say more\n");
     return 2;
 }
 int main(int argc, char** argv) try {
-    std::string path, shot, data; double seconds = 60; bool info = false, real = false;
+    std::string path, shot, data, wav; double seconds = 60; bool info = false, real = false;
     std::multimap<double, std::function<void(Input&)>> script;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i]; auto val = [&]() -> std::string { if (i + 1 >= argc) throw Error(a + " needs a value"); return argv[++i]; };
         if (a == "--seconds") seconds = std::stod(val());
         else if (a == "--screenshot") shot = val();
+        else if (a == "--wav") wav = val();
         else if (a == "--data") data = val();
         else if (a == "--press") { std::string v = val(); u32 b = u32(std::stoul(v.substr(v.find(':') + 1), nullptr, 16)); script.emplace(std::stod(v), [b](Input& i) { i.buttons = b; }); }
         else if (a == "--touch") { double t; int x, y; if (sscanf(val().c_str(), "%lf:%d,%d", &t, &x, &y) != 3) return usage(); script.emplace(t, [x, y](Input& i) { i.touch[0] = {{0, i16(x), i16(y)}}; }); }
@@ -70,12 +77,17 @@ int main(int argc, char** argv) try {
         printf("%zu functions, %d not implemented\n", m.linker.imports.size(), missing);
         return 0;
     }
+    std::vector<i16> sound; u64 heard = 0;
     m.kernel.each_round = [&] {
+        if (!wav.empty()) for (u64 due = m.kernel.now() * 48 / 1000; heard + 480 <= due; heard += 480) {
+            float b[960]; m.env.mixer.pull(b, 480); for (float x : b) sound.push_back(i16(x * 32767));
+        }
         double t = double(m.kernel.now()) / 1e6;
         while (!script.empty() && script.begin()->first <= t) { script.begin()->second(m.env.input); script.erase(script.begin()); }
         return t < seconds;
     };
     m.run();
+    if (!wav.empty()) write_wav(wav, sound);
     if (!shot.empty()) write_png(m.env, shot);
     for (auto& [n, c] : m.hle.missing) logf(Log::Warn, "not implemented: %s, called %llu times", n.c_str(), (unsigned long long)c);
     switch (m.kernel.stop) {

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -19,6 +20,7 @@ std::string fmt(const char* f, ...) __attribute__((format(printf, 1, 2)));
 
 enum class Log { Error, Warn, Info, Trace };
 extern Log g_log_level;
+extern std::function<void(Log, const std::string&)> g_log_sink; // instead of stderr, if set
 void logf(Log level, const char* f, ...) __attribute__((format(printf, 2, 3)));
 
 // Bounds-checked little-endian reads out of files we don't trust.

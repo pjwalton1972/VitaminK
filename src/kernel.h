@@ -74,6 +74,8 @@ public:
     u32 cond_signal(u32 uid, bool all, bool light);
 
     u64 now() const;                    // microseconds since start
+    void skip(u64 us) { host_start_ += us; } // time that shouldn't count, such as while paused
+    std::string trouble;                // why it stopped, if something went wrong
     bool real_time = false;             // otherwise time only passes as the guest runs or sleeps
     enum class Stop { None, Exit, Fault, Deadlock, Limit } stop = Stop::None;
     u32 exit_code = 0;

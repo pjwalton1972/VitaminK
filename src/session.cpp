@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "session.h"
+#include <chrono>
+
+static u64 us() { using namespace std::chrono; return u64(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count()); }
+
+Session::Session(const std::string& path, const std::string& data_dir) : machine_(std::make_unique<Machine>(data_dir)) {
+    machine_->kernel.real_time = true;
+    machine_->env.echo = false;
+    machine_->load(path);
+    machine_->kernel.each_round = [this] { return round(); };
+    thread_ = std::thread([this] { run(); });
+}
+Session::~Session() {
+    { std::lock_guard g(lock_); quit_ = true; }
+    changed_.notify_all(); drawn_.notify_all();
+    thread_.join();
+}
+void Session::run() {
+    std::string end; State s = State::Failed;
+    try {
+        machine_->run();
+        auto& k = machine_->kernel;
+        switch (k.stop) {
+        case Kernel::Stop::Exit: s = State::Ended; end = k.exit_code ? fmt("It finished, with code %d.", int(k.exit_code)) : "It finished."; break;
+        case Kernel::Stop::Deadlock: end = "Every part of it is waiting for something that will never come."; break;
+        case Kernel::Stop::Limit: s = State::Ended; break;
+        default: end = k.trouble; break;
+        }
+    } catch (const std::exception& e) { end = e.what(); }
+    std::lock_guard g(lock_);
+    ending_ = end; state_ = s; drawn_.notify_all();
+}
+// Between slices, on the machine's thread.
+bool Session::round() {
+    Machine& m = *machine_;
+    u64 vblank = u64(double(m.kernel.now()) * 59.940056 / 1e6);
+    std::unique_lock g(lock_);
+    if (quit_) return false;
+    if (paused_) {
+        u64 from = us();
+        changed_.wait(g, [&] { return !paused_ || quit_; });
+        m.kernel.skip(us() - from);
+        return !quit_;
+    }
+    if (vblank == last_vblank_) return true;
+    last_vblank_ = vblank;
+    m.env.input = input_;
+    if (const FrameBuffer& f = m.env.fb; f.base) {
+        frame_.width = f.width; frame_.height = f.height; frame_.pixels.resize(size_t(f.width) * f.height);
+        for (u32 y = 0; y < f.height && m.mem.valid(f.base + y * f.pitch * 4, f.width * 4); y++) {
+            const u8* s = m.mem.base() + f.base + y * f.pitch * 4; u32* d = &frame_.pixels[size_t(y) * f.width];
+            std::memcpy(d, s, f.width * 4);
+            if (f.format) for (u32 x = 0; x < f.width; x++) { u32 p = d[x]; d[x] = (p >> 2 & 0xFF) | (p >> 12 & 0xFF) << 8 | (p >> 22 & 0xFF) << 16; }
+        }
+        fresh_ = true; drawn_.notify_one();
+    }
+    if (u64 t = m.kernel.now(); t - second_ >= 1000000) {
+        fps_ = float(double(m.env.flips - flips_) * 1e6 / double(t - second_)); flips_ = m.env.flips; second_ = t;
+        missing_.clear(); for (auto& [n, c] : m.hle.missing) missing_.push_back(n);
+        auto& o = m.env.output; if (o.size() > 16384) o.erase(0, o.size() - 8192);
+        printed_ = o.size() > 4096 ? o.substr(o.size() - 4096) : o;
+    }
+    return true;
+}
+void Session::pause(bool on) { { std::lock_guard g(lock_); paused_ = on; } changed_.notify_all(); }
+void Session::buttons(u32 b, u8 lx, u8 ly, u8 rx, u8 ry) { std::lock_guard g(lock_); input_.buttons = b; input_.lx = lx; input_.ly = ly; input_.rx = rx; input_.ry = ry; }
+void Session::touch(int panel, std::vector<Input::Touch> f) { std::lock_guard g(lock_); input_.touch[panel & 1] = std::move(f); }
+void Session::sound(float* out, u32 n) { machine_->env.mixer.pull(out, n); }
+bool Session::next_frame(Frame& out, int wait) {
+    std::unique_lock g(lock_);
+    drawn_.wait_for(g, std::chrono::milliseconds(wait), [&] { return fresh_ || quit_; });
+    if (!fresh_ || quit_) return false;
+    fresh_ = false; out.width = frame_.width; out.height = frame_.height; out.pixels = frame_.pixels;
+    return true;
+}
+void Session::show_again() { std::lock_guard g(lock_); if (!frame_.pixels.empty()) { fresh_ = true; drawn_.notify_one(); } }
+std::string Session::ending() { std::lock_guard g(lock_); return ending_; }
+std::string Session::printed() { std::lock_guard g(lock_); return state_ == State::Running ? printed_ : machine_->env.output; }
+std::vector<std::string> Session::missing() {
+    std::lock_guard g(lock_);
+    if (state_ != State::Running) { missing_.clear(); for (auto& [n, c] : machine_->hle.missing) missing_.push_back(n); }
+    return missing_;
+}

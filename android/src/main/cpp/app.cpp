@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Pete Walton
+// The Android app's side of the emulator: a window, sound, and calls from Kotlin.
+#include "session.h"
+#include <aaudio/AAudio.h>
+#include <android/log.h>
+#include <android/native_window_jni.h>
+#include <jni.h>
+
+static std::shared_ptr<Session> session;
+static std::mutex session_lock, window_lock;
+static std::mutex sound_lock;      // held only while programs are changed
+static Session* sounding;
+static ANativeWindow* window;
+static AAudioStream* stream;
+
+static std::shared_ptr<Session> now() { std::lock_guard g(session_lock); return session; }
+
+// ---- Picture: a thread that copies each new frame to the window. Android does the scaling.
+static void draw(const Session::Frame& f) {
+    std::lock_guard g(window_lock);
+    if (!window || !f.width) return;
+    ANativeWindow_setBuffersGeometry(window, int(f.width), int(f.height), WINDOW_FORMAT_RGBX_8888);
+    ANativeWindow_Buffer b;
+    if (ANativeWindow_lock(window, &b, nullptr)) return;
+    u32 w = std::min<u32>(f.width, u32(b.width)), h = std::min<u32>(f.height, u32(b.height));
+    for (u32 y = 0; y < h; y++) std::memcpy(static_cast<u32*>(b.bits) + size_t(y) * size_t(b.stride), &f.pixels[size_t(y) * f.width], w * 4);
+    ANativeWindow_unlockAndPost(window);
+}
+static void draw_loop() {
+    Session::Frame f;
+    for (;;) {
+        if (auto s = now()) { if (s->next_frame(f, 100)) draw(f); else if (s->state() != Session::State::Running) std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
+        else std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    }
+}
+
+// ---- Sound
+static std::atomic<bool> audio_lost{false};
+static aaudio_data_callback_result_t on_audio(AAudioStream*, void*, void* data, int32_t frames) {
+    auto out = static_cast<float*>(data);
+    // If a program is being changed this very moment, silence will do: never wait here.
+    std::unique_lock g(sound_lock, std::try_to_lock);
+    if (g && sounding) sounding->sound(out, u32(frames)); else std::fill(out, out + frames * 2, 0.f);
+    return AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
+static void close_audio() { if (stream) { AAudioStream_requestStop(stream); AAudioStream_close(stream); stream = nullptr; } }
+static void open_audio() {
+    close_audio(); audio_lost = false;
+    AAudioStreamBuilder* b = nullptr;
+    if (AAudio_createStreamBuilder(&b) != AAUDIO_OK) return;
+    AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_FLOAT); AAudioStreamBuilder_setChannelCount(b, 2); AAudioStreamBuilder_setSampleRate(b, Mixer::RATE);
+    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY); AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_GAME);
+    AAudioStreamBuilder_setDataCallback(b, on_audio, nullptr);
+    AAudioStreamBuilder_setErrorCallback(b, [](AAudioStream*, void*, aaudio_result_t) { audio_lost = true; }, nullptr); // headphones in or out
+    if (AAudioStreamBuilder_openStream(b, &stream) == AAUDIO_OK) { AAudioStream_setBufferSizeInFrames(stream, AAudioStream_getFramesPerBurst(stream) * 3); AAudioStream_requestStart(stream); } else stream = nullptr;
+    AAudioStreamBuilder_delete(b);
+}
+
+// ---- Calls from Kotlin
+static std::string str(JNIEnv* e, jstring s) { const char* c = e->GetStringUTFChars(s, nullptr); std::string r = c ? c : ""; if (c) e->ReleaseStringUTFChars(s, c); return r; }
+// Programs print bytes; Java strings want well-formed text.
+static jstring java(JNIEnv* e, const std::string& s) { std::u16string u; for (unsigned char c : s) u += c < 128 ? char16_t(c) : u'?'; return e->NewString(reinterpret_cast<const jchar*>(u.data()), jsize(u.size())); }
+static void replace(std::shared_ptr<Session> next) {
+    std::shared_ptr<Session> old;
+    { std::lock_guard g(sound_lock); sounding = next.get(); }
+    { std::lock_guard g(session_lock); old = std::move(session); session = std::move(next); }
+    // Taken apart here and nowhere else, so that it's gone before another starts.
+    while (old && old.use_count() > 1) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+
+#define FN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_uk_kilobyte_vitamink_Native_##name
+FN(jstring, start)(JNIEnv* e, jobject, jstring path, jstring data) {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        g_log_level = Log::Info;
+        g_log_sink = [](Log l, const std::string& s) { __android_log_write(l == Log::Error ? ANDROID_LOG_ERROR : l == Log::Warn ? ANDROID_LOG_WARN : ANDROID_LOG_INFO, "VitaminK", s.c_str()); };
+        std::thread(draw_loop).detach();
+    });
+    replace(nullptr);
+    try { replace(std::make_shared<Session>(str(e, path), str(e, data))); }
+    catch (const std::exception& x) { return java(e, x.what()); }
+    if (!stream || audio_lost) open_audio();
+    return java(e, "");
+}
+FN(void, stop)(JNIEnv*, jobject) { replace(nullptr); close_audio(); }
+FN(void, pause)(JNIEnv*, jobject, jboolean on) {
+    if (auto s = now()) s->pause(on);
+    if (on) { if (stream) AAudioStream_requestPause(stream); } else if (now()) { if (!stream || audio_lost) open_audio(); else AAudioStream_requestStart(stream); }
+}
+FN(void, buttons)(JNIEnv*, jobject, jint b, jint lx, jint ly, jint rx, jint ry) { if (auto s = now()) s->buttons(u32(b), u8(lx), u8(ly), u8(rx), u8(ry)); }
+FN(void, touch)(JNIEnv* e, jobject, jint panel, jintArray a) { // id, x, y; and again
+    std::vector<jint> v(size_t(e->GetArrayLength(a))); e->GetIntArrayRegion(a, 0, jsize(v.size()), v.data());
+    std::vector<Input::Touch> t; for (size_t i = 0; i + 2 < v.size(); i += 3) t.push_back({u8(v[i]), i16(v[i + 1]), i16(v[i + 2])});
+    if (auto s = now()) s->touch(panel, std::move(t));
+}
+FN(void, surface)(JNIEnv* e, jobject, jobject surface) {
+    { std::lock_guard g(window_lock);
+      if (window) ANativeWindow_release(window);
+      window = surface ? ANativeWindow_fromSurface(e, surface) : nullptr; }
+    if (surface) if (auto s = now()) s->show_again();
+}
+FN(jint, state)(JNIEnv*, jobject) { auto s = now(); return s ? jint(s->state()) : -1; }
+FN(jstring, title)(JNIEnv* e, jobject) { auto s = now(); return java(e, s ? s->title() : ""); }
+FN(jstring, ending)(JNIEnv* e, jobject) { auto s = now(); return java(e, s ? s->ending() : ""); }
+FN(jstring, printed)(JNIEnv* e, jobject) { auto s = now(); return java(e, s ? s->printed() : ""); }
+FN(jstring, missing)(JNIEnv* e, jobject) { std::string r; if (auto s = now()) for (auto& n : s->missing()) r += n + "\n"; return java(e, r); }
+FN(jfloat, fps)(JNIEnv*, jobject) { auto s = now(); return s ? s->fps() : 0; }
