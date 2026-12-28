@@ -2,7 +2,7 @@
 
 1. **Load and run** (done): homebrew packages, relocation, linking, the ARM CPU, and enough of the kernel for threads, locks, memory, files and the clock.
 2. **More kernel**: message pipes, read/write locks, timers, callbacks, loading extra modules, variable imports. Correct the self-test's differences from a real Vita.
-3. **An app**: Android with screen, buttons, touch and sound.
+3. **An app** (first version done): Android with screen, buttons, touch and sound.
 4. **Sony's modules**: import decrypted modules and fonts from the user's own Vita, and run them on our kernel. Needs the compact relocation forms (2-9).
 5. **Graphics**: the GXM library and the GPU's shaders, translated to Vulkan. By far the biggest piece.
 6. **Speed, compatibility, polish**, then desktop systems.
@@ -17,6 +17,9 @@
 | CPU | `src/cpu` | A thin wrapper round dynarmic. Nothing else knows about it, so it can be replaced. |
 | Kernel | `src/kernel` | Three emulated cores take turns on one host thread. System calls never block the host. |
 | System functions | `src/hle` | Ordinary C++ functions, registered by library and name. |
+| Sound | `src/audio` | Mixes the output ports; the host's audio thread pulls from it. |
+| Session | `src/session` | One running program on its own thread: what an app talks to. |
+| Android | `android` | The app. Built and tried in an emulator on every push, with pictures on the `ci-shots` branch. |
 | Files | `src/vfs` | `app0:` is the package, `ux0:` and the rest are host folders. |
 
 Time is simulated by default: it passes as the guest runs or sleeps, so every run is repeatable. `--real-time` uses the real clock.

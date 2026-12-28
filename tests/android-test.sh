@@ -48,7 +48,8 @@ shot 13-unfolded-demo
 adb shell wm size reset; adb shell wm density reset; sleep 2
 # two screens
 adb shell settings put global overlay_display_devices 1240x1080/320; sleep 4; shot 14-two-screens
-key BACK; sleep 1; key DPAD_DOWN DPAD_DOWN DPAD_DOWN BUTTON_A; sleep 3; shot 15-swapped
+key BACK; sleep 3; shot 14a-menu; key DPAD_DOWN DPAD_DOWN DPAD_DOWN BUTTON_A; sleep 4; shot 15-swapped
+adb shell input keycombination -t 300 KEYCODE_BUTTON_SELECT KEYCODE_DPAD_DOWN; sleep 4; shot 15a-swapped-back
 adb shell settings delete global overlay_display_devices; sleep 3; shot 16-one-again; alive
 # a file that isn't what it says
 adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/junk.vpk -t application/octet-stream -n $P/.MainActivity; sleep 2; shot 17-junk
@@ -58,6 +59,6 @@ adb push programs/vitamink-selftest.vpk /sdcard/VitaminK/games/selftest.vpk
 adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/games/selftest.vpk -t application/octet-stream -n $P/.MainActivity; sleep 9
 shot 18-selftest
 adb pull /sdcard/VitaminK/ux0/data/vitamink-selftest/results.txt shots/results.txt
-python3 tests/selftest/compare.py < shots/results.txt
+python3 tests/selftest/compare.py --slow < shots/results.txt
 adb logcat -d | grep -E "FATAL|Fatal signal" && exit 1
 true

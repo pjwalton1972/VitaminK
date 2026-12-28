@@ -68,6 +68,7 @@ class ListPanel(context: Context, private val onBack: () -> Unit) : LinearLayout
         list.apply {
             divider = null
             isFocusable = false
+            defaultFocusHighlightEnabled = false
             setSelector(android.R.color.transparent)
             setPadding(px(6), 0, px(6), px(10))
             clipToPadding = false

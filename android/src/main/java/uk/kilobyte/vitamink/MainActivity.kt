@@ -112,6 +112,7 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 28) i.displayCutout.let { c -> cutouts = if (c == null) Rect() else Rect(c.safeInsetLeft, c.safeInsetTop, c.safeInsetRight, c.safeInsetBottom) }
             arrange(); i
         }
+        for (v in listOf(root, home, play, screen, controls, rear, panel)) v.defaultFocusHighlightEnabled = false // we show our own
         setContentView(root)
         hideSystemUi(window)
         if (savedInstanceState == null) take(intent)
@@ -215,7 +216,7 @@ class MainActivity : Activity() {
         worker.execute {
             dir.mkdirs()
             val own = Program.under(dir).sortedBy { it.title.lowercase() }
-            val ours = (assets.list("") ?: emptyArray()).filter { it.endsWith(".vpk") }.sorted().mapNotNull { Program.of(bundled(it)) }
+            val ours = (assets.list("") ?: emptyArray()).filter { it.endsWith(".vpk") }.sorted().mapNotNull { Program.of(bundled(it)) }.filter { b -> own.none { it.id == b.id } }
             handler.post {
                 if (turn != refresh) return@post
                 val tiles = own.map { p -> HomeView.Tile(p.title, p.file.name, p.icon) { start(p) } } +

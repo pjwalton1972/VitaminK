@@ -2,11 +2,21 @@
 
 A PlayStation Vita emulator, written from scratch. Android first, other systems to follow.
 
-**Early days.** It runs simple homebrew that draws straight to the screen. It doesn't run commercial games, and has no app yet: only a command-line program for development. [The plan](docs/PLAN.md) says what's next.
+**Early days.** It runs simple homebrew that draws straight to the screen. It doesn't run commercial games or anything in 3D. [The plan](docs/PLAN.md) says what's next.
 
 VitaminK shares no code with any other Vita emulator. It contains no Sony software and no keys, and can't open encrypted files. Later stages will use system modules and fonts that you've dumped from your own Vita.
 
-## Building
+## The Android app
+
+Get VitaminK.apk from the [latest build](https://github.com/pjwalton1972/VitaminK/releases/tag/latest). It needs a 64-bit device with Android 9 or later.
+
+Put `.vpk` files in a folder called `VitaminK` in the device's storage, or open them from anywhere with Open file. What programs save goes in `VitaminK/ux0`.
+
+- Buttons go by position, so the bottom button is Cross. On-screen controls disappear while you use real ones.
+- Select and Start together, or Android's Back, open the menu. Select and Down swap the screens on a dual-screen handheld.
+- Touching the picture is the Vita's touchscreen. Its rear touchpad goes on a second screen, or can be chosen in the menu.
+
+## Building the command-line version
 
 You need CMake, Ninja, a C++20 compiler, zlib and the Boost headers (`apt install cmake ninja-build g++ zlib1g-dev libboost-dev`).
 
