@@ -35,3 +35,9 @@ Still guesses, for the next version of the self-test:
 - reading a file opened only for writing (assumed to match the reverse)
 - `st_attr` for folders, and making, removing or renaming things in `app0:`
 - the smallest stack a thread can really have: 0x100 bytes is accepted, but how much do you get?
+
+# First big target: RetroBeeb
+
+RetroBeeb's Vita version is a 10 MB SDL program, and exercises most of what 2D homebrew needs. On 28 December 2026 it loads, starts, gets through its own setup and stops at its first screen texture. Of the 227 system functions it uses, 145 are still to do: 52 of those are GXM (graphics) and 32 networking. The rest are sound, dialogs, power, motion, camera, keyboard, mouse, and odds and ends of the kernel.
+
+SDL draws with a few small fixed shaders, so this needs only a corner of stage 5.
