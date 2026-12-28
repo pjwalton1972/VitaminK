@@ -55,8 +55,8 @@ u32 Vfs::open(const std::string& path, u32 flags, std::shared_ptr<File>& out) {
     FileInfo i; u32 r = stat(path, i);
     if (!r && i.dir) return io_error(EISDIR);
     if (w.app) {
+        if (flags & 2) return io_error(EACCES); // (even if it isn't there)
         if (r) return r;
-        if (flags & 2) return io_error(EROFS);
         f->bytes = package->read(w.rel);
     } else {
         bool creat = flags & 0x200, trunc = flags & 0x400, excl = flags & 0x800;
@@ -94,17 +94,17 @@ u32 Vfs::list(const std::string& path, std::vector<FileInfo>& out) {
 }
 u32 Vfs::mkdir(const std::string& p) {
     Where w = resolve(p); if (!w.ok) return io_error(ENODEV);
-    if (w.app) return io_error(EROFS);
+    if (w.app) return io_error(EACCES);
     return ::mkdir(w.host.c_str(), 0755) ? host_error(errno) : 0;
 }
 u32 Vfs::remove(const std::string& p, bool dir) {
     Where w = resolve(p); if (!w.ok) return io_error(ENODEV);
-    if (w.app) return io_error(EROFS);
+    if (w.app) return io_error(EACCES);
     if (w.rel.empty()) return io_error(EACCES);
     return (dir ? ::rmdir(w.host.c_str()) : ::unlink(w.host.c_str())) ? host_error(errno) : 0;
 }
 u32 Vfs::rename(const std::string& a, const std::string& b) {
     Where x = resolve(a), y = resolve(b); if (!x.ok || !y.ok) return io_error(ENODEV);
-    if (x.app || y.app) return io_error(EROFS);
+    if (x.app || y.app) return io_error(EACCES);
     return ::rename(x.host.c_str(), y.host.c_str()) ? host_error(errno) : 0;
 }

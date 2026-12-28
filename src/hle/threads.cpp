@@ -90,7 +90,7 @@ static u32 take_sema(Env& e, u32 id, i32 n, u32 timeout, bool poll) {
 }
 static u32 signal_sema(Env& e, u32 id, i32 n) {
     auto it = K.semas.find(id); if (it == K.semas.end()) return err::UNKNOWN_SEMA_ID;
-    if (n <= 0) return err::INVALID_ARGUMENT;
+    if (n < 0) return err::INVALID_ARGUMENT; // (0 is allowed, and does nothing)
     if (n > it->second.max - it->second.count) return err::SEMA_OVF;
     it->second.count += n; K.wake(id); return 0;
 }

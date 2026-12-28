@@ -25,7 +25,7 @@ static void put_time(Env& e, u32 p, i64 t) {
 }
 static void put_stat(Env& e, u32 p, const FileInfo& i) {
     std::memset(e.mem.host(p, 0x58), 0, 0x58);
-    e.mem.write<u32>(p, (i.dir ? 0010000 : 0020000) | 0606); e.mem.write<u32>(p + 4, i.dir ? 0x10 : 0x20); e.mem.write<u64>(p + 8, i.size);
+    e.mem.write<u32>(p, (i.dir ? 0010000 : 0020000) | 0606); e.mem.write<u64>(p + 8, i.size);
     for (u32 k = 0; k < 3; k++) put_time(e, p + 0x10 + k * 0x10, i.mtime);
 }
 static u32 open(Env& e, Str path, u32 flags, u32) {
@@ -36,7 +36,8 @@ static u32 open(Env& e, Str path, u32 flags, u32) {
     u32 id = e.kernel.new_uid(); io().files[id] = f; return id;
 }
 static u32 read(Env& e, u32 fd, u32 buf, u32 n) {
-    auto f = file(fd); if (!f || !f->readable) return BADFD;
+    auto f = file(fd); if (!f) return BADFD;
+    if (!f->readable) return io_error(EACCES);
     if (f->tty || !n) return 0;
     u8* d = e.mem.host(buf, n);
     if (f->f) { fseeko(f->f, off_t(f->pos), SEEK_SET); n = u32(fread(d, 1, n, f->f)); }
@@ -44,7 +45,8 @@ static u32 read(Env& e, u32 fd, u32 buf, u32 n) {
     f->pos += n; return n;
 }
 static u32 write(Env& e, u32 fd, u32 buf, u32 n) {
-    auto f = file(fd); if (!f || !f->writable) return BADFD;
+    auto f = file(fd); if (!f) return BADFD;
+    if (!f->writable) return io_error(EACCES);
     if (!n) return 0;
     const u8* s = e.mem.host(buf, n);
     if (f->tty) { e.print(std::string((const char*)s, n)); return n; }

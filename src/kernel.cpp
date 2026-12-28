@@ -23,13 +23,14 @@ Thread* Kernel::thread(u32 uid) {
 }
 
 Thread* Kernel::create_thread(const std::string& name, u32 entry, int prio, u32 stack, u32 attr, u32 affinity, u32& error) {
-    if (stack < 0x1000 || stack > 0x2000000) { error = err::ILLEGAL_STACK_SIZE; return nullptr; }
+    if (!stack || stack > 0x2000000) { error = err::ILLEGAL_STACK_SIZE; return nullptr; }
     stack = (stack + 0xFFF) & ~0xFFFu;
     // 0x10000100 means "the default for this program", and nearby values are relative to it.
     if (prio >= 0x10000000) prio = 160 + (prio - 0x10000100);
     auto t = std::make_unique<Thread>();
     t->uid = new_uid(); t->name = name; t->entry = entry; t->init_priority = t->priority = prio;
     t->stack_size = stack; t->attr = attr; t->affinity = (affinity >> 16) & 7;
+    if (!t->affinity) t->affinity = 7;
     t->stack = mem.allocate(stack, "stack");
     if (!t->stack) { error = err::NO_MEMORY; return nullptr; }
     const Module* mod = linker.modules.empty() ? nullptr : linker.modules.front().get();
@@ -52,6 +53,7 @@ void Kernel::start_thread(Thread& t, u32 arg_size, u32 arg_ptr) {
     }
     t.ctx.r[0] = arg_size; t.ctx.r[1] = arg_ptr; t.ctx.r[13] = sp; t.ctx.r[14] = trampoline_;
     t.ctx.tls = t.tls_block + 0x800;
+    t.ctx.fpscr = 0x03000000; // flush-to-zero and default-NaN are on, as on the real thing
     t.ctx.set_pc(t.entry);
     t.exit_status = 0; t.last_run = 0; t.state = TState::Ready;
 }
@@ -132,7 +134,7 @@ u32 Kernel::lock(u32 uid, int n, u32 timeout_ptr, bool try_only, bool light) {
     auto it = mutexes.find(uid);
     if (it == mutexes.end() || it->second.light != light) return err::UNKNOWN_MUTEX_ID + k;
     Mutex& m = it->second; u32 me = current->uid;
-    if (n <= 0) return err::INVALID_ARGUMENT;
+    if (n <= 0) return err::ILLEGAL_COUNT;
     if (m.owner == me) {
         if (!m.recursive) return err::MUTEX_RECURSIVE + k;
         m.count += n; return 0;
@@ -148,7 +150,7 @@ u32 Kernel::unlock(u32 uid, int n, bool light) {
     if (it == mutexes.end() || it->second.light != light) return err::UNKNOWN_MUTEX_ID + k;
     Mutex& m = it->second;
     if (m.owner != current->uid) return err::MUTEX_NOT_OWNED + k;
-    if (n <= 0 || n > m.count) return err::MUTEX_UNLOCK_UDF + k;
+    if (n <= 0 || n > m.count) return err::ILLEGAL_COUNT;
     if ((m.count -= n) == 0) { m.owner = 0; wake(uid); }
     return 0;
 }

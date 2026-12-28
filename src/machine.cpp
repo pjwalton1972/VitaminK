@@ -32,7 +32,7 @@ void Machine::load(const std::string& path) {
         if (u32 a = mem.read<u32>(p + 0x18)) stack = mem.read<u32>(a);
     }
     u32 error = 0;
-    Thread* t = kernel.create_thread(m.name, m.start, prio, stack, 0, 0, error);
+    Thread* t = kernel.create_thread(m.name, m.start, prio, stack, 0x80000000, 0, error);
     if (!t) throw Error(fmt("couldn't start the main thread (%08x)", error));
     kernel.start_thread(*t, 0, 0);
 }

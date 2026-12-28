@@ -21,7 +21,7 @@ You need CMake, Ninja, a C++20 compiler, zlib and the Boost headers (`apt instal
 `tests/selftest` is a homebrew program that runs both here and on a real Vita (built with [vitasdk](https://vitasdk.org)). `PASS` and `FAIL` lines have one right answer. `SEEN` lines record what the system did, so the results file from a real Vita shows where the emulator differs.
 
     cmake -S tests/selftest -B build-selftest -G Ninja && cmake --build build-selftest
-    build/vitamink --data /tmp/vita --press 12:4000 build-selftest/vitamink-selftest.vpk
+    build/vitamink --data /tmp/vita --press 12:4000 build-selftest/vitamink-selftest.vpk | tests/selftest/compare.py
 
 ## Licence
 

@@ -39,4 +39,4 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: vitamink-selftest
-      - run: build/vitamink --data "$RUNNER_TEMP/vita" --press 12:4000 vitamink-selftest.vpk
+      - run: build/vitamink --data "$RUNNER_TEMP/vita" --press 12:4000 vitamink-selftest.vpk | python3 tests/selftest/compare.py

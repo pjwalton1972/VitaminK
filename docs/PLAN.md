@@ -23,9 +23,15 @@ Time is simulated by default: it passes as the guest runs or sleeps, so every ru
 
 Function names come from vita-headers through `tools/gen_nids.py`.
 
-# Still guesses, until checked on a real Vita
+# Checked against a real Vita
 
-- the priority, stack size, attributes and affinity reported for the main thread
-- the error for opening a file in `app0:` for writing
-- file mode bits
-- FPSCR at the start of a thread
+`tests/selftest/real-vita-2000.txt` is the self-test's output from a real Vita 2000 (28 December 2026).
+`tests/selftest/compare.py` compares a run with it, and the automatic build fails if they differ.
+
+Still guesses, for the next version of the self-test:
+
+- whether threads a program creates start with the same FPSCR and attributes as the main one
+- unlocking a light mutex by too many (assumed to match an ordinary one)
+- reading a file opened only for writing (assumed to match the reverse)
+- `st_attr` for folders, and making, removing or renaming things in `app0:`
+- the smallest stack a thread can really have: 0x100 bytes is accepted, but how much do you get?
