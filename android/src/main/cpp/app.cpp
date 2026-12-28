@@ -5,7 +5,10 @@
 #include <aaudio/AAudio.h>
 #include <android/log.h>
 #include <android/native_window_jni.h>
+#include <dlfcn.h>
 #include <jni.h>
+#include <sys/resource.h>
+#include <unistd.h>
 
 static std::shared_ptr<Session> session;
 static std::mutex session_lock, window_lock;
@@ -27,9 +30,12 @@ static void draw(const Session::Frame& f) {
     for (u32 y = 0; y < h; y++) std::memcpy(static_cast<u32*>(b.bits) + size_t(y) * size_t(b.stride), &f.pixels[size_t(y) * f.width], w * 4);
     ANativeWindow_unlockAndPost(window);
 }
+static std::mutex last_lock; static bool redraw = false;
 static void draw_loop() {
     Session::Frame f;
+    setpriority(PRIO_PROCESS, 0, -8);
     for (;;) {
+        { std::unique_lock g(last_lock); if (redraw) { redraw = false; g.unlock(); draw(f); } } // a new window: the same picture
         if (auto s = now()) { if (s->next_frame(f, 100)) draw(f); else if (s->state() != Session::State::Running) std::this_thread::sleep_for(std::chrono::milliseconds(50)); }
         else std::this_thread::sleep_for(std::chrono::milliseconds(30));
     }
@@ -57,6 +63,28 @@ static void open_audio() {
     AAudioStreamBuilder_delete(b);
 }
 
+// ---- Speed. Android 13 and later can be told how long each frame's work takes and how long it should,
+// and sets the processor's speed by it. We ask for half a frame, so there's room for a heavier one.
+static void report_work(u64 us) {
+    struct Hints { void* (*manager)(); void* (*create)(void*, const int32_t*, size_t, int64_t); int (*report)(void*, int64_t); void (*close)(void*); };
+    static const Hints h = [] {
+        Hints x{}; void* l = dlopen("libandroid.so", RTLD_NOW); if (!l) return x;
+        x.manager = reinterpret_cast<decltype(x.manager)>(dlsym(l, "APerformanceHint_getManager"));
+        x.create = reinterpret_cast<decltype(x.create)>(dlsym(l, "APerformanceHint_createSession"));
+        x.report = reinterpret_cast<decltype(x.report)>(dlsym(l, "APerformanceHint_reportActualWorkDuration"));
+        x.close = reinterpret_cast<decltype(x.close)>(dlsym(l, "APerformanceHint_closeSession"));
+        if (!x.manager || !x.create || !x.report || !x.close) x = {};
+        return x;
+    }();
+    struct Holder { void* s = nullptr; ~Holder() { if (s) h.close(s); } };
+    thread_local Holder t; // (one machine, one thread)
+    if (!us) {
+        setpriority(PRIO_PROCESS, 0, -8);
+        if (h.manager) if (void* m = h.manager()) { int32_t id = gettid(); t.s = h.create(m, &id, 1, 8000000); }
+        logf(Log::Info, "performance hints: %s", t.s ? "yes" : "no");
+    } else if (t.s) h.report(t.s, int64_t(us) * 1000);
+}
+
 // ---- Calls from Kotlin
 static std::string str(JNIEnv* e, jstring s) { const char* c = e->GetStringUTFChars(s, nullptr); std::string r = c ? c : ""; if (c) e->ReleaseStringUTFChars(s, c); return r; }
 // Programs print bytes; Java strings want well-formed text.
@@ -78,7 +106,7 @@ FN(jstring, start)(JNIEnv* e, jobject, jstring path, jstring data) {
         std::thread(draw_loop).detach();
     });
     replace(nullptr);
-    try { replace(std::make_shared<Session>(str(e, path), str(e, data))); }
+    try { replace(std::make_shared<Session>(str(e, path), str(e, data), report_work)); }
     catch (const std::exception& x) { return java(e, x.what()); }
     if (!stream || audio_lost) open_audio();
     return java(e, "");
@@ -98,7 +126,7 @@ FN(void, surface)(JNIEnv* e, jobject, jobject surface) {
     { std::lock_guard g(window_lock);
       if (window) ANativeWindow_release(window);
       window = surface ? ANativeWindow_fromSurface(e, surface) : nullptr; }
-    if (surface) if (auto s = now()) s->show_again();
+    if (surface) { std::lock_guard g(last_lock); redraw = true; }
 }
 FN(jint, state)(JNIEnv*, jobject) { auto s = now(); return s ? jint(s->state()) : -1; }
 FN(jstring, title)(JNIEnv* e, jobject) { auto s = now(); return java(e, s ? s->title() : ""); }
@@ -106,3 +134,4 @@ FN(jstring, ending)(JNIEnv* e, jobject) { auto s = now(); return java(e, s ? s->
 FN(jstring, printed)(JNIEnv* e, jobject) { auto s = now(); return java(e, s ? s->printed() : ""); }
 FN(jstring, missing)(JNIEnv* e, jobject) { std::string r; if (auto s = now()) for (auto& n : s->missing()) r += n + "\n"; return java(e, r); }
 FN(jfloat, fps)(JNIEnv*, jobject) { auto s = now(); return s ? s->fps() : 0; }
+FN(jfloat, load)(JNIEnv*, jobject) { auto s = now(); return s ? s->load() : 0; }

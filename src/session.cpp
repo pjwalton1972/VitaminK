@@ -4,7 +4,7 @@
 
 static u64 us() { using namespace std::chrono; return u64(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count()); }
 
-Session::Session(const std::string& path, const std::string& data_dir) : machine_(std::make_unique<Machine>(data_dir)) {
+Session::Session(const std::string& path, const std::string& data_dir, std::function<void(u64)> work) : on_work(std::move(work)), machine_(std::make_unique<Machine>(data_dir)) {
     machine_->kernel.real_time = true;
     machine_->env.echo = false;
     machine_->load(path);
@@ -19,6 +19,7 @@ Session::~Session() {
 void Session::run() {
     std::string end; State s = State::Failed;
     try {
+        if (on_work) on_work(0);
         machine_->run();
         auto& k = machine_->kernel;
         switch (k.stop) {
@@ -31,6 +32,21 @@ void Session::run() {
     std::lock_guard g(lock_);
     ending_ = end; state_ = s; drawn_.notify_all();
 }
+// How much of each frame's time is work? If it gets near all of it while there's still idle time, the
+// processor is being run too slowly, so stay awake more. Ease off again when there's plenty to spare.
+void Session::pace(u64 vblank) {
+    Kernel& k = machine_->kernel; u64 t = us(), span = t - paced_at_, idle = k.idle_us - idle_then_, n = vblank - last_vblank_;
+    paced_at_ = t; idle_then_ = k.idle_us;
+    if (!n || n > 6 || span > 200000) return; // just started, or been paused
+    u64 work = (span > idle ? span - idle : 0) / n;
+    if (on_work) on_work(work);
+    worst_ = std::max(worst_, work);
+    if (work > 9000) k.awake_us = std::min<u64>(k.awake_us + 500, 12000);
+    if (++frames_ < 60) return;
+    load_ = float(worst_) / 16683.f;
+    if (worst_ < 6500) k.awake_us -= std::min<u64>(k.awake_us, 250);
+    frames_ = 0; worst_ = 0;
+}
 // Between slices, on the machine's thread.
 bool Session::round() {
     Machine& m = *machine_;
@@ -40,11 +56,11 @@ bool Session::round() {
     if (paused_) {
         u64 from = us();
         changed_.wait(g, [&] { return !paused_ || quit_; });
-        m.kernel.skip(us() - from);
+        m.kernel.skip(us() - from); paced_at_ = 0;
         return !quit_;
     }
     if (vblank == last_vblank_) return true;
-    last_vblank_ = vblank;
+    pace(vblank); last_vblank_ = vblank;
     m.env.input = input_;
     if (const FrameBuffer& f = m.env.fb; f.base) {
         frame_.width = f.width; frame_.height = f.height; frame_.pixels.resize(size_t(f.width) * f.height);
@@ -71,10 +87,10 @@ bool Session::next_frame(Frame& out, int wait) {
     std::unique_lock g(lock_);
     drawn_.wait_for(g, std::chrono::milliseconds(wait), [&] { return fresh_ || quit_; });
     if (!fresh_ || quit_) return false;
-    fresh_ = false; out.width = frame_.width; out.height = frame_.height; out.pixels = frame_.pixels;
+    // Swapped rather than copied: the machine waits for this lock.
+    fresh_ = false; std::swap(out, frame_);
     return true;
 }
-void Session::show_again() { std::lock_guard g(lock_); if (!frame_.pixels.empty()) { fresh_ = true; drawn_.notify_one(); } }
 std::string Session::ending() { std::lock_guard g(lock_); return ending_; }
 std::string Session::printed() { std::lock_guard g(lock_); return state_ == State::Running ? printed_ : machine_->env.output; }
 std::vector<std::string> Session::missing() {

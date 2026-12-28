@@ -23,6 +23,8 @@ object Native {
     external fun printed(): String
     external fun missing(): String
     external fun fps(): Float
+    /** How much of a frame's time the work takes, at worst: 1 is all of it. */
+    external fun load(): Float
 }
 
 /** The Vita's buttons. */

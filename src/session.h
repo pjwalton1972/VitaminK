@@ -12,14 +12,13 @@ public:
     struct Frame { u32 width = 0, height = 0; std::vector<u32> pixels; }; // bytes R, G, B, X
     enum class State { Running, Ended, Failed };
 
-    Session(const std::string& path, const std::string& data_dir); // throws if it can't be loaded
+    Session(const std::string& path, const std::string& data_dir, std::function<void(u64)> on_work = {}); // throws if it can't be loaded
     ~Session();
     void pause(bool on);
     void buttons(u32 bits, u8 lx, u8 ly, u8 rx, u8 ry);
     void touch(int panel, std::vector<Input::Touch> fingers);
     void sound(float* stereo, u32 frames);
     bool next_frame(Frame& out, int wait_ms);   // false if there's nothing new
-    void show_again();                          // give the last frame out once more (a new window, say)
 
     State state() const { return state_; }
     std::string title() const { return machine_->title; }
@@ -27,13 +26,18 @@ public:
     std::string printed();                      // the end of what it's printed
     std::vector<std::string> missing();         // functions it wanted that we don't have
     float fps() const { return fps_; }          // frames the program made in the last second
+    float load() const { return load_; }        // the most of a frame's time that the work took lately: 1 is all of it
+    // Called on the machine's thread: once at the start with 0, then with each frame's work, in microseconds.
+    std::function<void(u64)> on_work;
 private:
     void run(); bool round();
     std::unique_ptr<Machine> machine_;
     std::mutex lock_; std::condition_variable changed_, drawn_;
     Input input_; bool paused_ = false, quit_ = false, fresh_ = false;
     Frame frame_; std::string ending_, printed_; std::vector<std::string> missing_;
-    std::atomic<State> state_{State::Running}; std::atomic<float> fps_{0};
+    std::atomic<State> state_{State::Running}; std::atomic<float> fps_{0}, load_{0};
+    void pace(u64 vblank);
+    u64 paced_at_ = 0, idle_then_ = 0, worst_ = 0; u32 frames_ = 0;
     u64 last_vblank_ = 0, second_ = 0, flips_ = 0;
     std::thread thread_;
 };

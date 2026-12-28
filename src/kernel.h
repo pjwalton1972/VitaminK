@@ -76,6 +76,10 @@ public:
     u64 now() const;                    // microseconds since start
     void skip(u64 us) { host_start_ += us; } // time that shouldn't count, such as while paused
     std::string trouble;                // why it stopped, if something went wrong
+    // In real time: how long before each deadline to stay awake for it rather than sleep. Phones slow the
+    // processor down until the work only just fits, which leaves nothing to spare; this keeps it up.
+    u64 awake_us = 0;
+    u64 idle_us = 0;                    // spent waiting so far, asleep or not
     bool real_time = false;             // otherwise time only passes as the guest runs or sleeps
     enum class Stop { None, Exit, Fault, Deadlock, Limit } stop = Stop::None;
     u32 exit_code = 0;

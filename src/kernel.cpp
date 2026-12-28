@@ -216,7 +216,21 @@ void Kernel::run() {
         u64 next = FOREVER; bool any = false;
         for (auto& [id, t] : threads) if (t->state == TState::Waiting) { any = true; next = std::min(next, t->deadline); }
         if (next == FOREVER) { stop = any ? Stop::Deadlock : Stop::Exit; break; }
-        if (real_time) { u64 n = now(); if (next > n) std::this_thread::sleep_for(std::chrono::microseconds(std::min<u64>(next - n, 4000))); }
+        if (real_time) {
+            u64 from = host_us(), n = now(), left = next > n ? std::min<u64>(next - n, 4000) : 0, end = from + left;
+            // (short naps, so that buttons, pausing and the picture are looked at in between)
+            bool last = next <= n + left + awake_us;
+            if (!last) std::this_thread::sleep_for(std::chrono::microseconds(left));
+            else {
+                if (left > awake_us) std::this_thread::sleep_for(std::chrono::microseconds(left - awake_us));
+                while (host_us() < end) {
+#if defined(__aarch64__)
+                    asm volatile("isb"); // a short rest for the core
+#endif
+                }
+            }
+            idle_us += host_us() - from;
+        }
         else clock_ = std::max(clock_, next * HZ_PER_US);
     }
 }

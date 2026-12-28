@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A front end with no window, for development and automatic tests.
-#include "machine.h"
+#include "session.h"
 #include <cstdlib>
 #include <zlib.h>
 
@@ -45,12 +45,13 @@ static int usage() {
         "  --touch T:X,Y    hold a finger on the front panel from T seconds; repeatable\n"
         "  --wav F          save the sound\n"
         "  --real-time      use the real clock instead of simulated time\n"
+        "  --play           run as the app does, in real time, and report the speed each second\n"
         "  --info           list the program's imports and stop\n"
         "  -v, -vv          say more\n");
     return 2;
 }
 int main(int argc, char** argv) try {
-    std::string path, shot, data, wav; double seconds = 60; bool info = false, real = false;
+    std::string path, shot, data, wav; double seconds = 60; bool info = false, real = false, play = false;
     std::multimap<double, std::function<void(Input&)>> script;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i]; auto val = [&]() -> std::string { if (i + 1 >= argc) throw Error(a + " needs a value"); return argv[++i]; };
@@ -61,6 +62,7 @@ int main(int argc, char** argv) try {
         else if (a == "--press") { std::string v = val(); u32 b = u32(std::stoul(v.substr(v.find(':') + 1), nullptr, 16)); script.emplace(std::stod(v), [b](Input& i) { i.buttons = b; }); }
         else if (a == "--touch") { double t; int x, y; if (sscanf(val().c_str(), "%lf:%d,%d", &t, &x, &y) != 3) return usage(); script.emplace(t, [x, y](Input& i) { i.touch[0] = {{0, i16(x), i16(y)}}; }); }
         else if (a == "--real-time") real = true;
+        else if (a == "--play") play = true;
         else if (a == "--info") info = true;
         else if (a == "-v") g_log_level = Log::Info;
         else if (a == "-vv") g_log_level = Log::Trace;
@@ -68,6 +70,16 @@ int main(int argc, char** argv) try {
         else path = a;
     }
     if (path.empty()) return usage();
+    if (play) {
+        Session s(path, data); Session::Frame f; u32 seen = 0;
+        for (auto from = std::chrono::steady_clock::now(), next = from + std::chrono::seconds(1); s.state() == Session::State::Running;) {
+            seen += s.next_frame(f, 20); auto t = std::chrono::steady_clock::now();
+            if (t < next) continue;
+            next += std::chrono::seconds(1); printf("%.0f made, %u shown, work at most %.0f%% of a frame\n", s.fps(), seen, s.load() * 100); fflush(stdout); seen = 0;
+            if (t - from > std::chrono::duration<double>(seconds)) break;
+        }
+        return 0;
+    }
     Machine m(data);
     m.kernel.real_time = real;
     m.load(path);

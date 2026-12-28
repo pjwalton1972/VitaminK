@@ -306,7 +306,7 @@ class MainActivity : Activity() {
             handler.postDelayed(this, 500)
             if (playing == null || starting) return
             if (Native.state() != Native.RUNNING) { if (!told) { told = true; ended() } }
-            speed.text = if (prefs.getBoolean("speed", false)) "%.0f frames a second".format(Native.fps()) else ""
+            speed.text = if (prefs.getBoolean("speed", false)) "%.0f frames a second, %.0f%% busy".format(Native.fps(), Native.load() * 100) else ""
         }
     }
 
