@@ -84,7 +84,7 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         val all = FrameLayout.LayoutParams.MATCH_PARENT
-        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        root = KeyFrame(this) { dispatchKeyEvent(it) }.apply { setBackgroundColor(Color.BLACK) }
         home = HomeView(this)
         panel = ListPanel(this) { back() }.apply { visibility = View.GONE }
         shortcuts = Shortcuts(handler, { select = if (it) Pad.SELECT else 0; tell() }) { act -> if (act == Shortcuts.Act.MENU) menu() else swap() }

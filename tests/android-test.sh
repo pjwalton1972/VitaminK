@@ -28,7 +28,7 @@ shot 03-demo-upright
 adb shell input swipe 540 500 700 600 1500 & sleep 1; shot 04-touching; wait
 adb shell input swipe 830 1500 832 1502 1500 & sleep 1; shot 05-button; wait
 adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 3
-adb shell input tap 1200 500; sleep 1
+adb shell input tap 1200 500; sleep 1 # (and the first press after a touch counts)
 shot 06-demo-sideways
 # a gamepad: the touch controls go away
 adb shell input keyevent --longpress KEYCODE_BUTTON_A; adb shell input keyevent --longpress KEYCODE_DPAD_LEFT; sleep 1
