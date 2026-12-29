@@ -34,6 +34,7 @@ Program parse(const u8* d, size_t size) {
     u32 blocks = w(0x78); if (blocks) at = ptr(0x7C);
     for (u32 i = 0; i < blocks && i < 32; i++) {
         gxp::Program::Block k{rd<u16>(d, size, at + i * 8), base + rd<u16>(d, size, at + i * 8 + 2), i32(w(at + i * 8 + 4)), p.blocks_size, 0};
+        if (k.index == Program::OWN_MEMORY) continue; // where its lists are kept while it runs: ours are kept elsewhere
         if (k.index == Program::DEFAULT_UNIFORMS) k.size = p.default_uniforms * 4;
         else for (auto& q : p.parameters) if (q.category == Parameter::UniformBuffer && q.resource == k.index) k.size = q.array;
         if (!k.size || k.size > 1 << 20) throw Error("a shader's uniform buffer isn't described");

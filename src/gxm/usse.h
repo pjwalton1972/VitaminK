@@ -5,7 +5,7 @@
 #include "gxp.h"
 
 namespace usse {
-enum class Bank : u8 { R, O, PA, SA, I, Const, Imm };  // I: the internal registers, four floats each
+enum class Bank : u8 { R, O, PA, SA, I, Const, Imm, Index, Special }; // I: the internal registers, four floats each; Index: two that say which register to read
 using V = u32;                                          // a value the builder knows by number
 
 struct Builder {
@@ -13,6 +13,8 @@ struct Builder {
     // Registers are 32 raw bits.
     virtual V load(Bank b, u32 n) = 0;
     virtual void store(Bank b, u32 n, V bits) = 0;
+    virtual V load_from(Bank b, u32 n, V more) = 0;      // register n + more
+    virtual V front_facing() = 0;                       // 1 or 0, as raw bits
     virtual V load_pred(u32 n) = 0;
     virtual void store_pred(u32 n, V b) = 0;
     virtual V constant(u32 bits) = 0;                   // raw bits
@@ -39,7 +41,13 @@ struct Builder {
     // coordinates change across and then down the screen (Slopes: two of each, or three for a cube). All floats.
     struct Look { u32 unit; bool cube; enum How { Plain, Bias, Level, Slopes } how; V at[3], extra[6]; };
     virtual void sample(const Look& l, V* rgba) = 0;
+    // The four dots around a place in a flat texture, as they are (their first channel), and how much each counts when they're blended.
+    // Programs that do their own comparing use this, for shadows.
+    virtual void corners(const Look& l, V* dots, V* shares) = 0;
     virtual V memory(V address) = 0;                    // 32 bits, from the program's blocks (see gxp::Program::blocks)
+    static constexpr u32 OWN = 256;                     // words of memory that each vertex or pixel has to itself
+    virtual V own(V n) = 0;
+    virtual void own(V n, V bits) = 0;
     virtual void loop_begin() = 0;                      // everything from here to loop_end happens again while its condition holds
     virtual bool loop_end(V again) = 0;                 // whether the caller should go back itself (the builder can't)
     virtual void kill(V cond) = 0;                      // 0 means always

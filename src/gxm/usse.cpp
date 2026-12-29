@@ -2,13 +2,14 @@
 // The encodings are from the Vita Development Wiki's SGX543 page (CC BY), filled in where it leaves gaps
 // by studying public shaders beside their source. tests/shaders checks the results.
 #include "usse.h"
+#include <algorithm>
 #include <array>
 #include <map>
 
 namespace usse {
 #include "constants.inc"
 
-struct Operand { Bank bank = Bank::R; u32 n = 0; }; // n in single registers, or in whole ones for I and Const
+struct Operand { Bank bank = Bank::R; u32 n = 0, index = 0; }; // index: 1 or 2 if one of those is to be added, in pairs of registers. // n in single registers, or in whole ones for I and Const
 using F1 = Builder::F1; using F2 = Builder::F2; using Cmp = Builder::Cmp;
 using Swizzle = std::array<u8, 4>;                  // 0-3 x y z w, 4 zero, 5 one, 6 two, 7 a half
 
@@ -41,6 +42,7 @@ struct Translator {
         guarded = !skips.empty(); stale = false;
         for (size_t i = 0; i < skips.size(); i++) { V n = b.logic_not(b.load_pred(skips[i].flag)); live = i ? b.logic_and(live, n) : n; }
     }
+    V either_of(V x, V y) { return b.logic_not(b.logic_and(b.logic_not(x), b.logic_not(y))); }
     V always() { return b.compare_int(Cmp::Eq, b.constant(0), b.constant(0)); }
     V never() { return b.compare_int(Cmp::Ne, b.constant(0), b.constant(0)); }
     // Whether this instruction counts: its own predicate, and not having been jumped over. False if it always does.
@@ -60,7 +62,7 @@ struct Translator {
     Bank main(Bank k) const { return secondary && k == Bank::PA ? Bank::SA : k; }
     // Registers in pairs, 6-bit numbers; the last four are the internal ones, unless `internal` says otherwise.
     Operand source(u32 bank, bool alt, u32 n) const {
-        if (alt) { if (bank == 1) return {Bank::Const, n}; if (bank == 2) return {Bank::Imm, n}; unknown("an indexed operand"); }
+        if (alt) { if (bank == 1) return {Bank::Const, n}; if (bank == 2) return {Bank::Imm, n}; if (bank == 3) unknown("an operand from elsewhere"); return {main(Bank(n >> 4)), (n & 7) * 2, 1 + (n >> 3 & 1)}; }
         if (bank == 0 && n >= 60) return {Bank::I, n - 60};
         return {main(Bank(bank)), n * 2};
     }
@@ -72,12 +74,12 @@ struct Translator {
     }
     // The same with 7-bit numbers, `unit` registers apart.
     Operand source7(u32 bank, bool alt, u32 n, u32 unit) const {
-        if (alt) { if (bank == 1) return {Bank::Const, n & 63}; if (bank == 2) return {Bank::Imm, n}; unknown("an indexed operand"); }
+        if (alt) { if (bank == 1) return {n > 63 ? Bank::Special : Bank::Const, n & 63}; if (bank == 2) return {Bank::Imm, n}; if (bank == 3) unknown("an operand from elsewhere"); return {main(Bank(n >> 5)), (n & 15) * unit, 1 + (n >> 4 & 1)}; }
         if (bank == 0 && n >= 124) return {Bank::I, n - 124};
         return {main(Bank(bank)), n * unit};
     }
     Operand dest7(u32 bank, bool alt, u32 n, u32 unit) const {
-        if (alt) { if (bank == 0) return {Bank::SA, n * unit}; unknown("an indexed destination"); }
+        if (alt) { if (bank == 0) return {Bank::SA, n * unit}; if (bank == 2 && (n == 1 || n == 2)) return {Bank::Index, n}; unknown("an indexed destination"); }
         if (bank == 3) unknown("an indexed destination");
         if (bank == 0 && n >= 124) return {Bank::I, n - 124};
         return {main(Bank(bank)), n * unit};
@@ -91,7 +93,9 @@ struct Translator {
         case Bank::I: return b.as_float(b.load(Bank::I, o.n * 4 + c));
         case Bank::Const: return b.as_float(b.constant(half ? CONST16[c][o.n] : CONST32[c & 1][o.n]));
         case Bank::Imm: return num(float(o.n));
-        default: return half ? b.half(b.load(o.bank, o.n + c / 2), c & 1) : b.as_float(b.load(o.bank, o.n + c));
+        case Bank::Special: unknown("one of the hardware's own registers");
+        default: if (o.index) { V r = b.load_from(o.bank, o.n + (half ? c / 2 : c), b.u2(Builder::U2::Shl, b.u2(Builder::U2::And, b.load(Bank::Index, o.index), b.constant(0xFFFF)), b.constant(1))); return half ? b.half(r, c & 1) : b.as_float(r); }
+            return half ? b.half(b.load(o.bank, o.n + c / 2), c & 1) : b.as_float(b.load(o.bank, o.n + c));
         }
     }
     V source_mod(V v, bool abs, bool neg) { if (abs) v = b.f1(F1::Abs, v); return neg ? b.f1(F1::Neg, v) : v; }
@@ -151,7 +155,7 @@ struct Translator {
         } else for (u32 c = 0; c < 4; c++) if (mask >> c & 1) switch (op) {
             case 0: r[c] = b.f2(F2::Mul, a(c), e(c)); break;
             case 1: r[c] = b.f2(F2::Add, a(c), e(c)); break;
-            case 2: r[c] = b.f1(F1::Fract, a(c)); break;
+            case 2: r[c] = b.f2(F2::Add, a(c), b.f1(F1::Neg, b.f1(F1::Floor, e(c)))); break;
             case 3: r[c] = b.f1(F1::Dx, a(c)); break;
             case 4: r[c] = b.f1(F1::Dy, a(c)); break;
             case 5: r[c] = b.f2(F2::Min, a(c), e(c)); break;
@@ -163,9 +167,12 @@ struct Translator {
     // ---- 0x18: dot product, and multiply-add with internal registers
     void vector() {
         predicate_group(h(26, 24));
-        if (h(13, 12)) unknown("a repeated vector instruction");
         Operand d = dest(h(1, 0), hb(19), f(27, 22)), s1 = source(f(31, 30), hb(17), f(5, 0)), s2{Bank::I, f(29, 28)};
-        u32 mask = h(10, 7); bool four = hb(20); V r[4]{};
+        u32 mask = h(10, 7); bool four = hb(20);
+        for (u32 i = 0; i <= h(13, 12); i++) vector_one(hb(21) ? advance(d, DEST, i) : advance(d, DEST, i, 1), advance(s1, SRC1, i, 4), s2, mask, four); // a sum goes to one register, and what it's of comes from four
+    }
+    void vector_one(Operand d, Operand s1, Operand s2, u32 mask, bool four) {
+        V r[4]{};
         if (hb(21)) {
             Operand s3{Bank::I, f(13, 12)};
             u32 k1 = f(10, 6), k2 = u32(hb(2)) << 4 | f(21, 18), k3 = u32(hb(22)) << 4 | f(17, 14);
@@ -204,7 +211,7 @@ struct Translator {
         case Dot: return all(dot(s[0], s[1])); case Squares: return all(dot(s[0], s[0]));
         case Rsq: return all(b.f1(F1::Rsq, s[0][0])); case Rcp: return all(b.f1(F1::Rcp, s[0][0]));
         case Exp: return all(b.f1(F1::Exp2, s[0][0])); case Log: return all(b.f1(F1::Log2, s[0][0]));
-        case Subflr: unknown("a fraction, in a pair");
+        case Subflr: for (u32 c = 0; c < 4; c++) r[c] = b.f2(F2::Add, s[0][0], b.f1(F1::Neg, b.f1(F1::Floor, s[1][0]))); return;
         }
     }
     void pair() {
@@ -212,15 +219,17 @@ struct Translator {
         has_pred = p != 0; if (p == 3) unknown("a per-channel predicate");
         if (p) { pred = b.load_pred(0); if (p == 2) pred = b.logic_not(pred); }
         u32 first = h(14, 12) + (!four && hb(22) ? 8 : 0), second = f(20, 18) + (hb(11) ? 8 : 0), sel = f(17, 16);
-        if (first > Log || second > Log || second == Mad || second == Mad2 || (sel == 3 && wants(first) < 3)) unknown("this pair of operations");
+        if (first > Log || second > Log || second == Mad || second == Mad2) unknown("this pair of operations");
         static const Swizzle MORE[16] = {S("xyyx"), S("yxyx"), S("xxzx"), S("yxxx"), S("xy0x"), S("x10x"), S("xzyx"), S("yzxx"), S("zyxx"), S("zzyx"), S("xy1x"), S("hhhh"), S("hhhh"), S("hhhh"), S("hhhh"), S("hhhh")};
         auto swizzle = [&](u32 k) -> Swizzle {
             if (k >= 12 && k < 16) { u8 v = u8(k == 12 ? 4 : k == 13 ? 7 : k == 14 ? 5 : 6); return {v, v, v, v}; }
             if (four) { if (k > 4) unknown("a four-channel swizzle"); return k == 4 ? S("xyzw") : Swizzle{u8(k), u8(k), u8(k), u8(k)}; }
             return k < 16 ? VEC3[k] : MORE[k - 16]; };
-        Operand n = source7(f(31, 30), false, f(6, 0), half ? 1 : 2), to = dest7(h(1, 0), false, f(27, 21), 1);
+        // Where one channel is all that's wanted, the ordinary register's number counts single ones.
+        u32 user = sel < std::min(wants(first), 3u) ? first : second; auto single = [](u32 op) { return op == Rsq || op == Rcp || op >= Mad2; }; bool one = single(user);
+        Operand n = source7(f(31, 30), false, f(6, 0), one ? 1 : 2), to = dest7(h(1, 0), false, f(27, 21), 1);
         bool absolute = sel == 0 && first >= Mov && first <= Rcp && f(14, 14) && wants(second) < 2;
-        enum { N, A, B, C }; V src[4][4]; Swizzle zn = swizzle(h(19, 16)), za = swizzle(h(9, 6)), zb = swizzle(u32(hb(20)) << 4 | h(5, 2));
+        enum { N, A, B, C }; V src[4][4]; bool alone = wants(first) == 1 && wants(second) < 3; Swizzle zn = swizzle(h(19, 16) | u32(alone && !four && f(15, 15)) << 4), za = swizzle(h(9, 6)), zb = swizzle(u32(hb(20)) << 4 | h(5, 2));
         for (u32 c = 0; c < 4; c++) {
             src[N][c] = source_mod(read(n, zn[c], half), absolute, hb(15));
             src[A][c] = read({Bank::I, f(11, 10)}, za[c], false);
@@ -229,14 +238,15 @@ struct Translator {
         }
         static const u8 PICK[4][3] = {{N, B, C}, {A, N, C}, {A, B, N}, {A, B, C}};
         u32 channels = four ? 4 : 3, left = 15; V in[3][4], r1[4], r2[4];
-        for (u32 i = 0; i < wants(first); i++) { u32 k = PICK[sel][i]; std::copy(src[k], src[k] + 4, in[i]); left &= ~(1u << k); }
+        // An operation on one thing takes the one that's named; or, with 3, always i2.
+        if (wants(first) == 1) { static const u8 ONE[4] = {N, A, B, A}; u32 k = ONE[sel]; left &= ~(1u << k); if (sel == 3) for (u32 c = 0; c < 4; c++) in[0][c] = read({Bank::I, 2}, c, false); else std::copy(src[k], src[k] + 4, in[0]); }
+        else for (u32 i = 0; i < wants(first); i++) { u32 k = PICK[sel][i]; std::copy(src[k], src[k] + 4, in[i]); left &= ~(1u << k); }
         compute(first, in, channels, r1);
         static const u8 REST[4] = {A, N, B, C}; u32 i = 0;
         for (u32 k : REST) if (left >> k & 1 && i < wants(second)) std::copy(src[k], src[k] + 4, in[i++]);
         if (i < wants(second)) unknown("this pair of operations");
         compute(second, in, channels, r2);
-        u32 other = to_register ? first : second; bool scalar = other == Dot || other == Squares || (other >= Rsq && other <= Rcp) || other >= Exp;
-        if (to.bank != Bank::I && !scalar && !half) unknown("a pair that writes ordinary registers this way");
+        u32 other = to_register ? first : second; bool scalar = other == Dot || other == Squares || single(other);
         write({Bank::I, f(29, 28)}, f(9, 7) | u32(four && hb(22)) << 3, to_register ? r2 : r1, false);
         write(to, to.bank == Bank::I ? (four ? 15 : 7) : scalar ? 1 : half ? 15 : 3, to_register ? r1 : r2, half && to.bank != Bank::I);
     }
@@ -256,27 +266,39 @@ struct Translator {
     // ---- 0x38: move, or choose between two by comparing a third with zero
     void move() {
         predicate3(h(26, 24));
-        u32 kind = h(15, 14), type = h(10, 8), reps = h(13, 12) + 1;
-        if (kind == 3 || kind == 2) unknown("a byte-wise conditional move");
-        bool half = type == 4, whole = type == 5 || type == 2; // f16; f32 and i32 move whole registers
+        u32 kind = h(15, 14), type = h(10, 8), reps = h(13, 12) + 1, test = u32(hb(22)) << 1 | u32(hb(7));
+        if (kind == 3) unknown("a move of this kind");
+        bool half = type == 4, whole = type == 5; // f16 and f32
+        if (type == 2) return move_whole(kind, test, reps);
         if (!half && !whole) unknown("a move of this type");
         Operand d = dest(h(1, 0), hb(19), f(23, 18)), s = source(f(31, 30), hb(17), f(11, 6)), s0{}, s2{};
         Swizzle z = VEC4[h(6, 3)]; u32 mask = f(27, 24);
         if (kind) { s0 = source(hb(2) ? 2 : 0, false, f(17, 12)); s2 = source(f(29, 28), hb(16), f(5, 0)); }
-        u32 test = hb(22) << 1 | u32(hb(7)); if (kind && test < 2) unknown("a conditional move of this kind");
         for (u32 i = 0; i < reps; i++) {
-            Operand di = advance(d, DEST, i), si = advance(s, SRC1, i); V r[4]{};
+            Operand di = advance(d, DEST, i), si = advance(s, SRC1, i), ti = advance(s0, SRC0, i); V r[4]{}, bytes = 0;
+            if (kind == 2) { if (ti.bank == Bank::I) ti.n *= 4; bytes = register_bits(ti); } // a byte for each channel, as a mask leaves them
             // 16-bit values move in pairs, except in the internal registers.
             u32 m = di.bank == Bank::I ? mask : half ? (mask & 1 ? 3u : 0) | (mask & 4 ? 12u : 0) : mask & 3;
             for (u32 c = 0; c < 4; c++) if (m >> c & 1) {
                 r[c] = read(si, z[c], half);
                 if (kind) {
-                    V t = read(advance(s0, SRC0, i), c, half), zero = num(0);
-                    V yes = b.compare(test == 2 ? Cmp::Lt : Cmp::Le, t, zero);
+                    static const Cmp HOW[] = {Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le};
+                    V yes = kind == 2 ? byte_is(bytes, c, HOW[test]) : b.compare(HOW[test], read(ti, c, half), num(0));
                     r[c] = b.select(yes, r[c], read(advance(s2, SRC2, i), z[c], half));
                 }
             }
             write(di, m, r, half);
+        }
+    }
+    V byte_is(V bytes, u32 c, Cmp how) { V x = b.u2(Builder::U2::Asr, b.u2(Builder::U2::Shl, bytes, b.constant(24 - c * 8)), b.constant(24)); return b.compare_int(how, x, b.constant(0)); }
+    void move_whole(u32 kind, u32 test, u32 reps) { // whole numbers, a single register each
+        auto single = [](Operand o) { if (o.bank == Bank::I) o.n *= 4; else if (o.bank != Bank::Const && o.bank != Bank::Imm) o.n /= 2; return o; };
+        Operand d = single(dest(h(1, 0), hb(19), f(23, 18))), s = single(source(f(31, 30), hb(17), f(11, 6))), s0 = single(source(hb(2) ? 2 : 0, false, f(17, 12))), s2 = single(source(f(29, 28), hb(16), f(5, 0)));
+        static const Cmp HOW[] = {Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le};
+        for (u32 i = 0; i < reps; i++) {
+            V x = register_bits(advance(s, SRC1, i, 1));
+            if (kind) { V t = register_bits(advance(s0, SRC0, i, 1)); x = b.select(kind == 2 ? byte_is(t, 0, HOW[test]) : b.compare_int(HOW[test], t, b.constant(0)), x, register_bits(advance(s2, SRC2, i, 1))); }
+            Operand to = advance(d, DEST, i, 1); put(to.bank, to.n, x);
         }
     }
 
@@ -288,35 +310,40 @@ struct Translator {
         if (from == O8 || to == O8 || from == C10 || to == C10) unknown("a conversion of this type");
         bool scale = f(18, 18);                              // whole numbers stand for 0 to 1, or -1 to 1
         Operand d = dest7(h(1, 0), hb(19), f(27, 21), 1), s1 = source(f(31, 30), hb(17), f(13, 8)), s2 = source(f(29, 28), hb(16), f(6, 1));
-        for (u32 i = 0; i <= h(14, 12); i++) pack_one(advance(d, DEST, i, 1), advance(s1, SRC1, i), advance(s2, SRC2, i), from, to, mask, scale);
+        for (u32 i = 0; i <= h(14, 12); i++) { single_source = advance(source7(f(31, 30), hb(17), f(13, 7), 1), SRC1, i, 1); pack_one(advance(d, DEST, i, 1), advance(s1, SRC1, i), advance(s2, SRC2, i), from, to, mask, scale); }
     }
+    Operand single_source;
     void pack_one(Operand d, Operand s1, Operand s2, u32 from, u32 to, u32 mask, bool scale) {
         enum { U8, S8, O8, U16, S16, F16, F32, C10 };
-        u32 pick[4] = {f(7, 7) << 1 | f(0, 0), f(17, 16), f(15, 14), f(20, 19)};
+        u32 pick[4] = {f(7, 7) << 1 | f(0, 0), f(17, 16), f(15, 14), f(20, 19)}; if (from != F32) pick[0] = f(7, 7) << 1 | f(1, 0); if (from == F16 && s1.bank == Bank::I) pick[0] = f(1, 0);
+        u32 nth = 0;                                         // bytes are picked by the first channels there are, not by their own places
         auto limit = [](u32 t) { return t == U8 ? 255.f : t == S8 ? 127.f : t == U16 ? 65535.f : 32767.f; };
         auto wide = [](u32 t) { return t == U16 || t == S16; };
         auto neg = [](u32 t) { return t == S8 || t == S16; };
         V r[4]{};
         for (u32 c = 0; c < 4; c++) if (mask >> c & 1) {
-            u32 k = pick[c];
+            u32 k = pick[to == F32 || to == F16 || (from != F32 && from != F16) ? c : nth++];
             if (from == F32) { const Operand& s = k < 2 || s1.bank == Bank::I ? s1 : s2; r[c] = read(s, s.bank == Bank::I ? k : k & 1, false); continue; }
             if (from == F16) { r[c] = read(s1, k, true); continue; }
-            if (s1.bank == Bank::I || s1.bank == Bank::Const) unknown("whole numbers from an internal register");
-            u32 bits = wide(from) ? 16 : 8, per = 32 / bits; V raw = b.load(s1.bank, s1.n + k / per);
+            u32 bits = wide(from) ? 16 : 8, per = 32 / bits; Operand part = s1;
+            if (bits == 8) { u32 first = f(1, 0); part = single_source; k = nth == 0 ? first : pick[to == U8 || to == S8 ? nth : c]; nth++; }
+            if (part.bank == Bank::I) part.n *= 4;
+            if (part.bank != Bank::Imm) part.n += k / per;
+            V raw = register_bits(part);
             raw = b.u2(Builder::U2::Shl, raw, b.constant(32 - bits - k % per * bits));
             raw = b.u2(neg(from) ? Builder::U2::Asr : Builder::U2::Shr, raw, b.constant(32 - bits));
             r[c] = b.from_int(raw, neg(from));
             if (scale) r[c] = b.f2(F2::Mul, r[c], num(1.f / limit(from)));
         }
         if (to == F32 || to == F16) return write(d, mask, r, to == F16);
-        if (d.bank == Bank::I) unknown("whole numbers to an internal register");
+        if (d.bank == Bank::I) d.n *= 4;
         u32 bits = wide(to) ? 16 : 8, per = 32 / bits;
         for (u32 reg = 0; reg * per < 4; reg++) {
             u32 m = 0; V sum = b.constant(0);
             for (u32 c = reg * per; c < std::min(4u, (reg + 1) * per); c++) if (mask >> c & 1) {
                 float top = limit(to); V x = scale ? b.f2(F2::Mul, r[c], num(top)) : r[c];
                 x = b.f2(F2::Min, b.f2(F2::Max, x, num(neg(to) ? (scale ? -top : -top - 1) : 0)), num(top));
-                if (scale) x = b.f1(F1::Round, x);
+                x = b.f1(F1::Round, x);                      // whole numbers are always rounded to the nearest
                 u32 ones = bits == 32 ? ~0u : (1u << bits) - 1, sh = c % per * bits;
                 sum = b.u2(Builder::U2::Or, sum, b.u2(Builder::U2::Shl, b.u2(Builder::U2::And, b.to_int(x, neg(to)), b.constant(ones)), b.constant(sh)));
                 m |= ones << sh;
@@ -330,7 +357,7 @@ struct Translator {
     // ---- 0x50 to 0x68: bitwise and shifts, on whole registers. The compiler also moves single registers with an "or".
     void bitwise(u32 group) {
         predicate3(h(26, 24)); using U2 = Builder::U2;
-        if (hb(2)) unknown("a bitwise instruction on parts");
+        bool parts = hb(2);                                 // on the two halves of a register, each by itself
         bool other = hb(3); if (group == 0x0B && other) unknown("a bitwise instruction");
         Operand d = dest7(h(1, 0), hb(19), f(27, 21), 1), s = source7(f(31, 30), hb(17), f(13, 7), 1), e = source7(f(29, 28), hb(16), f(6, 0), 1);
         u32 reps = h(14, 12);
@@ -340,10 +367,15 @@ struct Translator {
             Operand to = advance(d, DEST, i, 1); V x = register_bits(advance(s, SRC1, i, 1)), y;
             if (e.bank == Bank::Imm) { u32 v = f(6, 0) | f(20, 14) << 7 | h(5, 4) << 14, r = h(10, 6); if (r) v = v << r | v >> (32 - r); y = b.constant(hb(11) ? ~v : v); if (group == 0x0A && other && !v && !hb(11)) { put(to.bank, to.n, x); continue; } }
             else { y = register_bits(advance(e, SRC2, i, 1)); if (h(10, 6)) unknown("a turned operand"); if (hb(11)) y = b.u2(U2::Xor, y, b.constant(~0u)); }
-            put(to.bank, to.n, bit_op(group == 0x0A ? (other ? 1 : 0) : group == 0x0B ? 2 : group == 0x0C ? (other ? 5 : 3) : other ? 7 : 4, x, y));
+            u32 what = group == 0x0A ? (other ? 1 : 0) : group == 0x0B ? 2 : group == 0x0C ? (other ? 5 : 3) : other ? 7 : 4;
+            if (!parts || what < 3) { put(to.bank, to.n, bit_op(what, x, y)); continue; }
+            if (what == 5) unknown("a bitwise instruction on parts");
+            V k = b.constant(16), ones = b.constant(0xFFFF), by = b.u2(U2::And, y, ones), by2 = e.bank == Bank::Imm ? by : b.u2(U2::Shr, y, k);
+            V l = what == 3 ? b.u2(U2::And, x, ones) : b.u2(what == 7 ? U2::Asr : U2::Shr, b.u2(U2::Shl, x, k), k), u = b.u2(what == 7 ? U2::Asr : U2::Shr, x, k);
+            put(to.bank, to.n, b.u2(U2::Or, b.u2(U2::And, bit_op(what, l, by), ones), b.u2(U2::Shl, bit_op(what, u, by2), k)));
         }
     }
-    V register_bits(const Operand& o) { if (o.bank == Bank::Imm) return b.constant(o.n); if (o.bank == Bank::Const) return b.constant(CONST32[0][o.n]); return b.load(o.bank, o.n); }
+    V register_bits(const Operand& o) { if (o.index) unknown("an indexed operand"); if (o.bank == Bank::Special) { if (o.n == 17 || o.n == 45) return b.constant(0); if (o.n != 16) unknown("one of the hardware's own registers"); return b.front_facing(); } /* 17 and 45: which part of the chip this is on */ if (o.bank == Bank::Imm) return b.constant(o.n); if (o.bank == Bank::Const) return b.constant(CONST32[0][o.n]); return b.load(o.bank, o.n); }
     // Numbered as in a test: and, or, xor, shift left, shift right, turn left, -, shift right keeping the sign
     V bit_op(u32 op, V x, V y) {
         using U2 = Builder::U2; V n31 = b.constant(31);
@@ -356,29 +388,68 @@ struct Translator {
     }
 
     // ---- 0x48: add or subtract, and set a predicate from what the answer's like
+    // Whatever is being tested, for one channel, and how it compares with nothing.
+    enum { FLOATS, WHOLE, BYTES, BITS };
+    struct Tested { V a, z, value; };
+    Tested tested(u32 kind, u32 op, const Operand& s1, const Operand& s2, u32 ch) {
+        using U2 = Builder::U2; u32 sign = h(11, 10), zero = h(9, 8); if (sign == 3 || zero == 3 || (!sign && !zero)) unknown("a test of nothing");
+        if (kind == FLOATS) {
+            V x = source_mod(read(s1, ch, false), false, hb(18)), y = read(s2, 0, false), n = num(0), r;
+            switch (op) { case 2: r = b.f2(F2::Add, x, y); break; case 14: r = b.f2(F2::Add, x, b.f1(F1::Neg, y)); break; case 13: r = b.f2(F2::Mul, x, y); break; case 9: r = b.f2(F2::Min, x, y); break; case 10: r = b.f2(F2::Max, x, y); break; default: unknown("a test of this kind"); }
+            return {sign ? b.compare(sign == 1 ? Cmp::Lt : Cmp::Ge, r, n) : 0, zero ? b.compare(zero == 1 ? Cmp::Eq : Cmp::Ne, r, n) : 0, b.as_bits(r)};
+        }
+        if (hb(18)) unknown("a test of this kind");
+        V x = register_bits(s1), y = register_bits(s2), r, n = b.constant(0);
+        auto low = [&](V v, u32 bits, bool is_signed) { V k = b.constant(32 - bits); return b.u2(is_signed ? U2::Asr : U2::Shr, b.u2(U2::Shl, v, k), k); };
+        auto minus = [&](V v) { return b.u2(U2::Add, b.u2(U2::Xor, v, b.constant(~0u)), b.constant(1)); };
+        if (kind == BITS) { if (op > 7 || op == 6) unknown("a test of this kind"); r = bit_op(op, x, y); }
+        else if (kind == BYTES) { if (op != 8 || ch) unknown("a test of this kind"); r = b.u2(U2::Add, low(x, 8, false), minus(low(y, 8, false))); }
+        else if (op == 12 || op == 13) r = b.u2(U2::Add, x, y);
+        else if (op == 14 || op == 15) r = b.u2(U2::Add, x, minus(y));
+        else if (op == 7 || op == 10) r = b.u2(U2::Add, low(x, 16, op == 7), minus(low(y, 16, op == 7)));
+        else unknown("a test of this kind");
+        // A difference can overflow, so where it's one of those the two are compared themselves.
+        bool apart = kind == WHOLE && op == 14;
+        return {sign ? b.compare_int(sign == 1 ? Cmp::Lt : Cmp::Ge, apart ? x : r, apart ? y : n) : 0, zero ? b.compare_int(zero == 1 ? Cmp::Eq : Cmp::Ne, r, n) : 0, r};
+    }
+    V either(const Tested& t) { return !h(11, 10) ? t.z : !h(9, 8) ? t.a : hb(7) ? b.logic_and(t.a, t.z) : b.logic_not(b.logic_and(b.logic_not(t.a), b.logic_not(t.z))); }
     void test() {
         predicate3(h(26, 24));
-        u32 op = f(17, 14), ch = h(6, 4), sign = h(11, 10), zero = h(9, 8);
-        if (u32 kind = f(19, 18); kind == 1 || kind == 3) { // on whole numbers, or bits
-            if (h(14, 12) || f(20, 20) || hb(21) || ch || hb(18)) unknown("a test of this kind");
-            Operand s1 = source7(f(31, 30), hb(17), f(13, 7), 1), s2 = source7(f(29, 28), hb(16), f(6, 0), 1); for (Operand* o : {&s1, &s2}) if (o->bank == Bank::I) o->n *= 4;
-            V x = register_bits(s1), y = register_bits(s2), r;
-            if (kind == 3) { if (op > 7 || op == 6) unknown("a test of this kind"); r = bit_op(op, x, y); }
-            else if (op == 12 || op == 13) r = b.u2(Builder::U2::Add, x, y);
-            else unknown("a test on 16-bit numbers");
-            V n = b.constant(0);
-            return decide(sign ? b.compare_int(sign == 1 ? Cmp::Lt : Cmp::Ge, r, n) : 0, zero ? b.compare_int(zero == 1 ? Cmp::Eq : Cmp::Ne, r, n) : 0, sign, zero);
-        }
-        if (!hb(15) || h(13, 12) || h(1, 0) != 1 || ch > 1 || hb(14) != (ch == 1) || (op != 14 && op != 2)) unknown("a test of this kind");
-        Operand s1 = source7(f(31, 30), false, f(13, 7), 2), s2 = source7(f(29, 28), hb(16), f(6, 0), 2);
-        V x = source_mod(read(s1, ch, false), false, hb(18)), y = source_mod(read(s2, 0, false), false, op == 14), r = b.f2(F2::Add, x, y), n = num(0);
-        V a = sign ? b.compare(sign == 1 ? Cmp::Lt : sign == 2 ? Cmp::Ge : Cmp::Ne, r, n) : 0, z = zero ? b.compare(zero == 1 ? Cmp::Eq : Cmp::Ne, r, n) : 0;
-        decide(a, z, sign, zero);
+        u32 kind = f(19, 18), op = f(17, 14), ch = h(6, 4), unit = kind == FLOATS ? 2 : 1; if (ch > 1) unknown("a test of this kind");
+        Operand s1 = source7(f(31, 30), hb(17), f(13, 7), unit), s2 = source7(f(29, 28), hb(16), f(6, 0), unit); if (kind != FLOATS) for (Operand* o : {&s1, &s2}) if (o->bank == Bank::I) o->n *= 4;
+        Tested t = tested(kind, op, s1, s2, ch); V yes = either(t);
+        if (f(20, 20)) { Operand d = dest7(h(1, 0), hb(19), f(27, 21), unit); if (d.bank == Bank::I) d.n *= 4; if (ch) d.n += ch; put(d.bank, d.n, t.value); }
+        decide(yes);
     }
-    // Sets the predicate from the two halves of a test, either of which may be missing.
-    void decide(V a, V z, u32 sign, u32 zero) {
-        if (sign == 3 || zero == 3 || (!sign && !zero)) unknown("a test of nothing");
-        V yes = !sign ? z : !zero ? a : hb(7) ? b.logic_and(a, z) : b.logic_not(b.logic_and(b.logic_not(a), b.logic_not(z)));
+    // ---- 0x78: the same, but the answer goes to a register, for each channel: every bit of a byte or of a register if so, and 0 if not; or 1.0 and 0.0
+    void test_mask() {
+        predicate3(h(26, 24));
+        u32 kind = f(19, 18), op = f(17, 14), type = h(5, 4), unit = kind == FLOATS ? 2 : 1; bool four = hb(14); if (type == 3 || (four && kind != FLOATS)) unknown("a mask of this kind");
+        Operand s1 = source7(f(31, 30), hb(17), f(13, 7), unit), s2 = source7(f(29, 28), hb(16), f(6, 0), unit), d = dest7(h(1, 0), hb(19), f(27, 21), unit); for (Operand* o : {&s1, &s2}) if (kind != FLOATS && o->bank == Bank::I) o->n *= 4;
+        if (d.bank == Bank::I) d.n *= 4;
+        V got[4], none = b.constant(0); for (u32 c = 0; c < (four ? 4u : 1u); c++) got[c] = either(tested(kind, op, s1, s2, c));
+        if (type != 0) { V all = b.constant(type == 2 && kind == FLOATS ? 0x3F800000 : ~0u); for (u32 c = 0; c < (four ? 4u : 1u); c++) got[c] = b.select(got[c], all, none); for (u32 c = 0; c < (four ? 4u : 1u); c++) put(d.bank, d.n + c, got[c]); return; }
+        V sum = none; for (u32 c = 0; c < (four ? 4u : 1u); c++) { V part = b.select(got[c], b.constant(four ? 0xFFu << (c * 8) : ~0u), none); sum = c ? b.u2(Builder::U2::Or, sum, part) : part; }
+        put(d.bank, d.n, sum);
+    }
+
+    // ---- 0x90: four bytes of 0 to 1, each a sum of two products. The compiler moves truth values with it.
+    void bytes() {
+        u32 p = h(26, 25); has_pred = p != 0; if (p) { pred = b.load_pred(p == 2); if (p == 3) pred = b.logic_not(pred); }
+        Operand d = dest7(h(1, 0), hb(19), f(27, 21), 1), s1 = source7(f(31, 30), hb(17), f(13, 7), 1), s2 = source7(f(29, 28), hb(16), f(6, 0), 1); for (Operand* o : {&d, &s1, &s2}) if (o->bank == Bank::I) o->n *= 4;
+        using U2 = Builder::U2; V x = register_bits(s1), y = register_bits(s2); auto byte = [&](V v, u32 c) { return b.f2(F2::Mul, b.from_int(b.u2(U2::And, b.u2(U2::Shr, v, b.constant(c * 8)), b.constant(255)), false), num(1.f / 255)); };
+        u32 mask = h(14, 12) | u32(hb(11)) << 3, bits = 0; V sum = b.constant(0);
+        for (u32 c = 0; c < 4; c++) if (mask >> c & 1) {
+            V u = byte(x, c), v = byte(y, c); u32 how = c == 3 ? h(10, 9) : h(21, 20);
+            auto by = [&](V what, u32 k, bool other) { V r; switch (k) { case 0: return other ? what : num(0); case 2: r = u; break; case 3: r = byte(x, 3); break; case 6: r = v; break; case 7: r = byte(y, 3); break; default: unknown("a sum of bytes"); } return b.f2(F2::Mul, what, other ? b.f2(F2::Add, num(1), b.f1(F1::Neg, r)) : r); };
+            V l = by(u, h(8, 6), hb(24)), r = by(v, h(5, 3), hb(15)), t = how < 2 ? b.f2(F2::Add, l, how ? b.f1(F1::Neg, r) : r) : b.f2(how == 2 ? F2::Min : F2::Max, l, r);
+            t = b.f1(F1::Round, b.f2(F2::Mul, b.f2(F2::Min, b.f2(F2::Max, t, num(0)), num(1)), num(255))); sum = b.u2(U2::Or, sum, b.u2(U2::Shl, b.to_int(t, false), b.constant(c * 8))); bits |= 0xFFu << (c * 8);
+        }
+        if (bits != ~0u) sum = b.u2(U2::Or, sum, b.u2(U2::And, b.load(d.bank, d.n), b.constant(~bits)));
+        put(d.bank, d.n, sum);
+    }
+
+    void decide(V yes) {
         V c; u32 to = h(3, 2);
         if (condition(c)) { V old = b.load_pred(to); yes = b.logic_not(b.logic_and(b.logic_not(b.logic_and(c, yes)), b.logic_not(b.logic_and(b.logic_not(c), old)))); }
         b.store_pred(to, yes);
@@ -390,16 +461,20 @@ struct Translator {
         u32 format = h(15, 14), dims = h(11, 10), kind = h(9, 8), n = 1 + dims;
         if (dims == 0 || dims == 3) unknown("a texture of this shape");
         if (hb(17) || f(31, 30) != 3) unknown("a texture from elsewhere");
-        if (hb(4) || hb(5) || hb(6)) unknown("a texture read of this kind");
+        bool corners = h(6, 3) == 12; if (!corners && h(6, 4)) unknown("a texture read of this kind");
         Operand s = source7(hb(2) ? 2 : 0, false, f(20, 14), 2), d{hb(7) ? main(Bank::PA) : Bank::R, f(27, 21)};
         auto it = samplers ? samplers->find(f(13, 7) * 2) : std::map<u32, u32>::const_iterator{};
         if (!samplers || it == samplers->end()) unknown("a texture we can't find");
-        Builder::Look l{it->second, dims == 2, Builder::Look::How(kind), {}, {}}; V out[4]; bool half = hb(3);
+        Builder::Look l{it->second, dims == 2, Builder::Look::How(kind), {}, {}}; V out[4]; bool half = !corners && hb(3);
         for (u32 c = 0; c < 3; c++) l.at[c] = c < n ? read(s, c, half) : num(0);
         if (kind) {
             Operand e = source7(f(29, 28), hb(16), f(6, 0), 2);
             if (kind < 3) l.extra[0] = read(e, 0, false);
             else for (u32 i = 0; i < 2 * n; i++) { Operand x = e; if (x.bank == Bank::I) x.n += i / n; else x.n += i / n * 2 * ((n + 1) / 2); l.extra[i] = read(x, i % n, false); } // each slope starts at an even register
+        }
+        if (corners) { // four registers of dots, then two of shares, which go with the dots in the opposite order
+            if (dims != 1 || kind || format != 3) unknown("a texture read of this kind");
+            V shares[4]; b.corners(l, out, shares); std::reverse(shares, shares + 4); write(d, 15, out, false); return write({d.bank, d.n + 4}, 15, shares, true);
         }
         b.sample(l, out);
         if (format != 2 && format != 3) unknown("a texture read as bytes");
@@ -412,6 +487,8 @@ struct Translator {
         if (kind == 0xFA400000) return;                                    // the start of a part
         if (kind == 0xFA100000) { for (size_t i = 0; i < 4; i++) steps[i] = u8(w >> (i * 8)); listed = hi & 15; return; }
         if (kind == 0xFB200000) return;                                    // hand over the vertex
+        if ((hi & 0xFF300000) == 0xFC200000) {                             // a number that takes most of the instruction
+            Operand d = dest7(h(1, 0), hb(19), f(27, 21), 1); if (d.bank == Bank::I) d.n *= 4; if (h(11, 9)) unknown("a number, sometimes"); put(d.bank, d.n, b.constant(f(20, 0) | h(8, 4) << 21 | h(17, 12) << 26)); return; }
         if (kind == 0xF9200000) return;                                    // wait for a texture or memory
         if (kind == 0xF9300000) {
             u32 p = h(10, 9); has_pred = p != 0; if (p) { pred = b.load_pred(p == 2); if (p != 3) pred = b.logic_not(pred); }
@@ -431,25 +508,67 @@ struct Translator {
 
     // ---- 0xA8: whole numbers: 16 bits times 16 bits, plus 32
     static Bank plain(bool wide, bool high) { return wide ? (high ? Bank::SA : Bank::O) : high ? Bank::PA : Bank::R; }
-    V whole(const Operand& o) { if (o.bank == Bank::Imm) return b.constant(o.n); if (o.bank == Bank::Const || o.bank == Bank::I) unknown("whole numbers from here"); return b.load(o.bank, o.n); }
     void whole_mad() {
-        u32 p = h(26, 25); has_pred = p != 0; if (p) { pred = b.load_pred(p == 2); if (p == 3) pred = b.logic_not(pred); }
-        if (!hb(7) || !hb(23) || hb(10) || h(22, 19) || h(15, 12) || h(9, 8) || h(6, 3)) unknown("whole-number arithmetic of this kind");
-        auto low = [&](V v, bool high) { return b.u2(hb(11) ? Builder::U2::Asr : Builder::U2::Shr, high ? v : b.u2(Builder::U2::Shl, v, b.constant(16)), b.constant(16)); };
-        Operand s0{main(plain(hb(18), hb(2))), f(20, 14)}, s1 = source7(f(31, 30), hb(17), f(13, 7), 1), s2 = source7(f(29, 28), hb(16), f(6, 0), 1), d = dest7(h(1, 0), false, f(27, 21), 1);
-        if (d.bank == Bank::I) unknown("whole numbers to an internal register");
-        put(d.bank, d.n, b.u2(Builder::U2::Add, b.u2(Builder::U2::Mul, low(whole(s0), hb(24)), low(whole(s1), false)), whole(s2)));
+        predicate_short(); using U2 = Builder::U2;
+        if (!hb(7) || !hb(23) || hb(10) || h(21, 19) || h(15, 12) || h(9, 8) || h(6, 3)) unknown("whole-number arithmetic of this kind");
+        auto low = [&](V v, bool high) { return b.u2(hb(11) ? U2::Asr : U2::Shr, high ? v : b.u2(U2::Shl, v, b.constant(16)), b.constant(16)); };
+        Three t = three(false);
+        put(t.d.bank, t.d.n, b.u2(U2::Add, b.u2(U2::Mul, low(register_bits(t.s0), hb(24)), low(register_bits(t.s1), false)), register_bits(t.s2)));
+    }
+
+    void predicate_short() { u32 p = h(26, 25); has_pred = p != 0; if (p) { pred = b.load_pred(p == 2); if (p == 3) pred = b.logic_not(pred); } }
+    struct Three { Operand d, s0, s1, s2; };
+    Three three(bool more) {
+        Three t{dest7(h(1, 0), hb(19), f(27, 21), 1), {main(more && hb(15) ? (hb(2) ? Bank::SA : Bank::O) : hb(2) ? Bank::PA : Bank::R), f(20, 14)}, source7(f(31, 30), hb(17), f(13, 7), 1), source7(f(29, 28), hb(16), f(6, 0), 1)};
+        if (t.s0.bank == Bank::R && t.s0.n >= 124) t.s0 = {Bank::I, t.s0.n - 124};
+        for (Operand* o : {&t.d, &t.s0, &t.s1, &t.s2}) if (o->bank == Bank::I) o->n *= 4;
+        return t;
+    }
+    V minus(V v) { return b.u2(Builder::U2::Add, b.u2(Builder::U2::Xor, v, b.constant(~0u)), b.constant(1)); }
+    // ---- 0xD0: 32 bits times 32, plus 32. It takes two goes: one with the lower half of the first number, and one with the upper.
+    void mad32() {
+        predicate3(h(26, 24)); using U2 = Builder::U2;
+        if (h(6, 4) || h(11, 10) || hb(21) || h(14, 12)) unknown("whole-number arithmetic of this kind");
+        Three t = three(true); V x = register_bits(t.s0), y = register_bits(t.s1), z = register_bits(t.s2); bool upper = hb(20);
+        V r = b.u2(U2::Mul, upper ? b.u2(U2::Shr, x, b.constant(16)) : b.u2(U2::And, x, b.constant(0xFFFF)), y); if (upper) r = b.u2(U2::Shl, r, b.constant(16));
+        if (hb(8)) r = minus(r);
+        put(t.d.bank, t.d.n, b.u2(U2::Add, r, hb(7) ? minus(z) : z));
+    }
+    // ---- 0x98 and 0xA0: four sums of 8 bits, or two of 16. The bytes' one is the second times the third, plus the first.
+    void mad_small(u32 bits) {
+        predicate_short(); using U2 = Builder::U2; bool small = bits == 8;
+        if (h(14, 12) || (small ? hb(11) || h(10, 4) || h(21, 20) || hb(24) || hb(15) : hb(10) || hb(20) || h(5, 3) || hb(24))) unknown("whole-number arithmetic of this kind");
+        Three t = three(false); V x = register_bits(t.s0), y = register_bits(t.s1), z = register_bits(t.s2), sum = b.constant(0); u32 ones = (1u << bits) - 1;
+        auto part = [&](const Operand& o, V v, u32 c) { return b.u2(U2::Shr, v, b.constant(o.bank == Bank::Imm ? 0 : c * bits)); };
+        for (u32 c = 0; c < 32 / bits; c++) {
+            V i = part(t.s0, x, c), j = part(t.s1, y, c), k = part(t.s2, z, c), r;
+            if (small) r = b.u2(U2::Add, b.u2(U2::Mul, j, k), hb(3) ? minus(i) : i); else r = b.u2(U2::Add, b.u2(U2::Mul, i, j), hb(21) ? minus(k) : k);
+            sum = b.u2(U2::Or, sum, b.u2(U2::Shl, b.u2(U2::And, r, b.constant(ones)), b.constant(c * bits)));
+        }
+        put(t.d.bank, t.d.n, sum);
     }
 
     // ---- 0xE8: read memory, one or more registers' worth
-    void read_memory() {
-        predicate3(h(26, 24));
-        if (!hb(23) || h(22, 19) || h(11, 8) || h(6, 3) || hb(1) || !hb(17) || f(31, 30) != 2 || !hb(16) || f(29, 28) != 2 || f(6, 0)) unknown("a read from memory of this kind");
-        if (!reads_memory) unknown("a read from memory that isn't a uniform buffer");
-        Operand s{main(plain(hb(18), hb(2))), f(20, 14)}, d{hb(7) ? main(Bank::PA) : Bank::R, f(27, 21)};
-        u32 n = h(15, 12) + 1; V from = whole(s), got[16];
+    // Two ways of saying where: from an address, or in the memory that each vertex or pixel has to itself. An offset is a number of
+    // registers; or, in a register, bytes in the lower half and registers in the upper one.
+    void memory(bool write_it) {
+        predicate3(h(26, 24)); using U2 = Builder::U2; bool own = h(11, 10) == 1, moves = hb(21);
+        if (!hb(23) || h(20, 19) || h(11, 10) > 1 || h(9, 8) || h(6, 3) || hb(1) || (!write_it && (!hb(16) || f(29, 28) != 2 || f(6, 0)))) unknown("memory used this way");
+        if (own && !moves) unknown("memory used this way");
+        if (!own && (write_it || !reads_memory)) unknown("memory that isn't a uniform buffer");
+        Operand s{main(plain(hb(18), hb(2))), f(20, 14)}, o = source7(f(31, 30), hb(17), f(13, 7), 1), d{hb(7) ? main(Bank::PA) : Bank::R, f(27, 21)}, x = source7(f(29, 28), hb(16), f(6, 0), 1);
+        for (Operand* q : {&o, &x}) if (q->bank == Bank::I) q->n *= 4;
+        u32 n = h(15, 12) + 1; if (own && n > 1) unknown("memory used this way");
+        if (own) {
+            V at = o.bank == Bank::Imm ? b.constant(o.n & 15) : b.u2(U2::And, b.u2(U2::Shr, register_bits(o), b.constant(2)), b.constant(0x3FFF));
+            if (!write_it) { V v = b.own(at); return put(d.bank, d.n, v); }
+            V v = register_bits(x), c; b.own(at, condition(c) ? b.select(c, v, b.own(at)) : v); return;
+        }
+        V from = register_bits(s), got[16];
         // The address is moved on before each read, which is why the hardware's given one that's 4 too low.
-        for (u32 i = 0; i < n; i++) got[i] = b.memory(b.u2(Builder::U2::Add, from, b.constant((f(13, 7) + i + 1) * 4)));
+        if (o.bank != Bank::Imm) { V r = register_bits(o); from = b.u2(U2::Add, from, b.u2(U2::Add, b.u2(U2::And, r, b.constant(0xFFFF)), b.u2(U2::Shl, b.u2(U2::Shr, r, b.constant(16)), b.constant(2)))); }
+        else from = b.u2(U2::Add, from, b.constant((o.n + 1) * 4));
+        for (u32 i = 0; i < n; i++) got[i] = b.memory(b.u2(U2::Add, from, b.constant(i * 4)));
         for (u32 i = 0; i < n; i++) put(d.bank, d.n + i, got[i]);
     }
 
@@ -466,9 +585,15 @@ struct Translator {
         case 0x08: return pack();
         case 0x09: return test();
         case 0x0A: case 0x0B: case 0x0C: case 0x0D: return bitwise(op);
+        case 0x0F: return test_mask();
+        case 0x12: return bytes();
+        case 0x13: return mad_small(8);
+        case 0x14: return mad_small(16);
         case 0x15: return whole_mad();
+        case 0x1A: return mad32();
         case 0x1C: return texture();
-        case 0x1D: return read_memory();
+        case 0x1D: return memory(false);
+        case 0x1E: return memory(true);
         case 0x1F: return control();
         default: unknown(fmt("group %02x", op << 3).c_str());
         }
@@ -477,20 +602,46 @@ struct Translator {
 
 void translate(const gxp::Program& p, bool secondary, Builder& b) {
     Translator t{b, secondary}; t.samplers = &p.samplers; t.reads_memory = !p.blocks.empty(); const auto& code = secondary ? p.secondary : p.primary;
-    // The loops, in order of where they start, outer ones first. Each has to be wholly inside the one round it.
-    struct Loop { size_t from, to; }; std::vector<Loop> loops;
+    // The loops, in order of where they start, outer ones first. Each has to be wholly inside the one round it, so any that
+    // overlap are made into one. In such a loop, going back to anywhere but its start is going round again with all before
+    // that place skipped; and going back from anywhere but its end, skipping the rest of this round.
+    struct Loop { size_t from, to; std::vector<size_t> ends; }; std::vector<Loop> loops; u32 flags = 0x10000;
     for (size_t i = 0; i < code.size(); i++) if (Translator::is_branch(code[i])) if (i32 by = Translator::distance(code[i]); by <= 0) {
         if (size_t(-by) > i) throw Error("a shader that jumps out of itself");
-        loops.push_back({i - size_t(-by), i}); }
+        loops.push_back({i - size_t(-by), i, {i}}); }
+    for (bool again = true; again;) { // two that overlap become one
+        again = false;
+        for (size_t i = 0; i < loops.size() && !again; i++) for (size_t k = 0; k < loops.size() && !again; k++) if (Loop &x = loops[i], &y = loops[k]; x.from < y.from && y.from <= x.to && y.to > x.to) { x.to = y.to; x.ends.insert(x.ends.end(), y.ends.begin(), y.ends.end()); loops.erase(loops.begin() + std::ptrdiff_t(k)); again = true; }
+    }
     std::stable_sort(loops.begin(), loops.end(), [](auto& x, auto& y) { return x.from != y.from ? x.from < y.from : x.to > y.to; });
-    for (auto& x : loops) for (auto& y : loops) if (x.from < y.from && y.from <= x.to && y.to > x.to) throw Error("a shader whose loops overlap isn't handled yet");
-    struct Open { Loop loop; size_t next; std::vector<Translator::Skip> skips; std::array<u8, 4> steps; u32 listed; }; std::vector<Open> open; size_t next = 0;
+    struct Open { Loop loop; size_t next; std::vector<Translator::Skip> skips; std::array<u8, 4> steps; u32 listed; u32 flag; std::vector<size_t> starts; }; std::vector<Open> open; size_t next = 0;
+    // For one that's been made of several: a flag for each place to start from, and one for having finished this round early.
+    auto round = [&](Open& o) {
+        if (o.starts.empty()) return;
+        b.store_pred(o.flag, t.never()); t.skips.push_back({o.loop.to + 1, o.flag});
+        for (size_t i = 0; i < o.starts.size(); i++) if (o.starts[i] != o.loop.from) { u32 k = o.flag + 1 + u32(i) * 2; b.store_pred(k + 1, b.load_pred(k)); t.skips.push_back({o.starts[i], k + 1}); }
+        for (size_t i = 0; i < o.starts.size(); i++) b.store_pred(o.flag + 1 + u32(i) * 2, t.never());
+        t.stale = true;
+    };
     while (t.at < code.size()) {
-        for (; next < loops.size() && loops[next].from == t.at; t.stale = true) { b.loop_begin(); open.push_back({loops[next], next + 1, t.skips, t.steps, t.listed}); next++; }
-        t.again = 0; t.one(code[t.at]);
+        for (; next < loops.size() && loops[next].from == t.at; t.stale = true) {
+            Open o{loops[next], next + 1, t.skips, t.steps, t.listed, flags, {}};
+            if (o.loop.ends.size() > 1) for (size_t e : o.loop.ends) { size_t to = e - size_t(-Translator::distance(code[e])); if (std::find(o.starts.begin(), o.starts.end(), to) == o.starts.end()) o.starts.push_back(to); }
+            flags += 1 + u32(o.starts.size()) * 2; for (size_t i = 0; i < o.starts.size(); i++) b.store_pred(o.flag + 1 + u32(i) * 2, t.never());
+            b.loop_begin(); open.push_back(o); next++; round(open.back());
+        }
+        t.again = 0; t.one(code[t.at]); V again = t.again;
+        if (!open.empty() && !open.back().starts.empty()) {
+            Open& o = open.back();
+            if (again && std::find(o.loop.ends.begin(), o.loop.ends.end(), t.at) != o.loop.ends.end()) {
+                size_t to = t.at - size_t(-Translator::distance(code[t.at])), i = size_t(std::find(o.starts.begin(), o.starts.end(), to) - o.starts.begin()); u32 k = o.flag + 1 + u32(i) * 2;
+                b.store_pred(k, t.either_of(b.load_pred(k), again)); b.store_pred(o.flag, t.either_of(b.load_pred(o.flag), again)); t.stale = true;
+            }
+            if (o.loop.to == t.at) { again = t.never(); for (size_t i = 0; i < o.starts.size(); i++) again = t.either_of(again, b.load_pred(o.flag + 1 + u32(i) * 2)); }
+        }
         if (!open.empty() && open.back().loop.to == t.at) {
             t.stale = true;
-            if (b.loop_end(t.again)) { Open& o = open.back(); t.at = o.loop.from; next = o.next; t.skips = o.skips; t.steps = o.steps; t.listed = o.listed; continue; }
+            if (b.loop_end(again)) { Open& o = open.back(); t.at = o.loop.from; next = o.next; t.skips = o.skips; t.steps = o.steps; t.listed = o.listed; round(o); continue; }
             open.pop_back();
         }
         t.at++;

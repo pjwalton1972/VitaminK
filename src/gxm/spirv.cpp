@@ -9,10 +9,10 @@ using usse::Bank; using Words = std::vector<u32>;
 enum Op : u16 {
     ExtInstImport = 11, ExtInst = 12, MemoryModel = 14, EntryPoint = 15, ExecutionMode = 16, Capability = 17, TypeVoid = 19, TypeBool = 20, TypeInt = 21, TypeFloat = 22, TypeVector = 23,
     TypeImage = 25, TypeSampledImage = 27, TypeArray = 28, TypeRuntimeArray = 29, TypeStruct = 30, TypePointer = 32, TypeFunction = 33, ConstantTrue = 41, Constant = 43, Function = 54, FunctionEnd = 56, Variable = 59,
-    Load = 61, Store = 62, AccessChain = 65, Decorate = 71, MemberDecorate = 72, CompositeConstruct = 80, CompositeExtract = 81, SampleImplicit = 87, SampleExplicit = 88,
+    Load = 61, Store = 62, AccessChain = 65, Decorate = 71, MemberDecorate = 72, CompositeConstruct = 80, CompositeExtract = 81, SampleImplicit = 87, SampleExplicit = 88, Gather = 96, ImageOf = 100, QuerySize = 103,
     ConvertFToU = 109, ConvertFToS = 110, ConvertSToF = 111, ConvertUToF = 112, Bitcast = 124, FNegate = 127, IAdd = 128, FAdd = 129, IMul = 132, FMul = 133, FDiv = 136, LogicalAnd = 167, LogicalNot = 168, Select = 169,
     IEqual = 170, INotEqual = 171, ULess = 176, SGreater = 173, SGreaterEqual = 175, SLess = 177, SLessEqual = 179, FEqual = 180, FUnordNotEqual = 183, FLess = 184, FGreater = 186, FLessEqual = 188, FGreaterEqual = 190,
-    ShiftRight = 194, ShiftRightSigned = 195, ShiftLeft = 196, BitOr = 197, BitXor = 198, BitAnd = 199, DPdx = 207, DPdy = 208, LoopMerge = 246, SelectionMerge = 247, Label = 248, Branch = 249, BranchConditional = 250, Kill = 252, Return = 253,
+    ShiftRight = 194, ShiftRightSigned = 195, ShiftLeft = 196, BitOr = 197, BitXor = 198, BitAnd = 199, DPdxCoarse = 213, DPdyCoarse = 214, LoopMerge = 246, SelectionMerge = 247, Label = 248, Branch = 249, BranchConditional = 250, Kill = 252, Return = 253,
 };
 enum Std : u32 { RoundEven = 2, FAbs = 4, Floor = 8, Fract = 10, Exp2 = 29, Log2 = 30, InverseSqrt = 32, FMin = 37, FMax = 40, Fma = 50, PackHalf = 58, UnpackHalf = 62 };
 enum Storage : u32 { UniformConstant = 0, Input = 1, Uniform = 2, Output = 3, Private = 6, PushConstant = 9 };
@@ -57,6 +57,17 @@ public:
     const std::map<std::pair<Bank, u32>, u32>& regs() const { return regs_; }
     u32 load(Bank b, u32 n) override { return load_var(u32_, reg(b, n)); }
     void store(Bank b, u32 n, u32 x) override { store_var(reg(b, n), x); }
+    // The registers that programs step through are lists of uniforms, so those are read from the uniforms themselves.
+    u32 load_from(Bank b, u32 n, u32 more) override {
+        for (auto& c : program->containers) if (b == Bank::SA && c.index == gxp::Program::DEFAULT_UNIFORMS && n >= c.base && n < c.base + c.size) {
+            u32 i = op(IAdd, u32_, {more, const_u(n - c.base)}); i = op(Select, u32_, {op(ULess, bool_, {i, const_u(c.size)}), i, const_u(c.size - 1)});
+            return load_var(u32_, op(AccessChain, pointer(Uniform, u32_), {uniform_block(), const_u(0), op(ShiftRight, u32_, {i, const_u(2)}), op(BitAnd, u32_, {i, const_u(3)})}));
+        }
+        throw Error("a shader that picks from a list of registers isn't handled yet");
+    }
+    u32 uniform_block() { if (!block_) { u32 size = 0; for (auto& c : program->containers) if (c.index == gxp::Program::DEFAULT_UNIFORMS) size = c.size; block_ = uniforms(fragment_ ? 1 : 0, std::max(program->default_uniforms, size)); } return block_; }
+    const gxp::Program* program = nullptr;
+    u32 front_facing() override { if (!facing_) { facing_ = variable(Input, bool_); decorate(facing_, {11, 17}); } return op(Select, u32_, {load_var(bool_, facing_), const_u(1), const_u(0)}); }
     u32 pred(u32 n) { u32& v = preds_[n]; if (!v) v = variable(Private, bool_); return v; }
     u32 load_pred(u32 n) override { return load_var(bool_, pred(n)); }
     void store_pred(u32 n, u32 x) override { store_var(pred(n), x); }
@@ -71,7 +82,7 @@ public:
         switch (f) {
         case F1::Neg: return op(FNegate, f32_, {a}); case F1::Abs: return std(FAbs, f32_, {a}); case F1::Fract: return std(Fract, f32_, {a}); case F1::Rcp: return op(FDiv, f32_, {const_f(1.f), a});
         case F1::Rsq: return std(InverseSqrt, f32_, {a}); case F1::Log2: return std(Log2, f32_, {a}); case F1::Exp2: return std(Exp2, f32_, {a}); case F1::Floor: return std(Floor, f32_, {a}); case F1::Round: return std(RoundEven, f32_, {a});
-        case F1::Dx: return op(DPdx, f32_, {a}); default: return op(DPdy, f32_, {a});
+        case F1::Dx: rough_ = true; return op(DPdxCoarse, f32_, {a}); default: rough_ = true; return op(DPdyCoarse, f32_, {a}); // one answer for each four pixels, as the Vita has it
         }
     }
     u32 f2(F2 f, u32 a, u32 b) override { return f == F2::Add ? op(FAdd, f32_, {a, b}) : f == F2::Mul ? op(FMul, f32_, {a, b}) : std(f == F2::Min ? FMin : FMax, f32_, {a, b}); }
@@ -93,12 +104,21 @@ public:
         else r = texture(l.unit, l.cube, at);
         for (u32 i = 0; i < 4; i++) rgba[i] = component(r, i);
     }
+    void corners(const Look& l, u32* dots, u32* shares) override {
+        asks_ = true; u32 at = op(CompositeConstruct, vec2_, {l.at[0], l.at[1]}), t = picture(l.unit, false), all = op(Gather, vec4_, {t, at, const_u(0)}), size = op(QuerySize, uvec2(), {op(ImageOf, image_ids_[0], {t}), const_u(0)});
+        static const u32 WHERE[4] = {3, 2, 0, 1}; for (u32 i = 0; i < 4; i++) dots[i] = component(all, WHERE[i]);
+        u32 part[2], rest[2]; for (u32 i = 0; i < 2; i++) {
+            u32 n = op(ConvertUToF, f32_, {op(CompositeExtract, u32_, {size, i})}); part[i] = std(Fract, f32_, {op(FAdd, f32_, {op(FMul, f32_, {l.at[i], n}), const_f(-.5f)})}); rest[i] = op(FAdd, f32_, {const_f(1.f), op(FNegate, f32_, {part[i]})}); }
+        for (u32 i = 0; i < 4; i++) shares[i] = op(FMul, f32_, {i & 1 ? part[0] : rest[0], i & 2 ? part[1] : rest[1]});
+    }
+    u32 uvec2() { if (!uvec2_) { uvec2_ = id(); emit(types_, TypeVector, {uvec2_, u32_, 2}); } return uvec2_; }
+    u32 uvec2_ = 0, image_ids_[2]{}; bool asks_ = false;
     u32 texture(u32 unit, bool cube, u32 coords) { return op(SampleImplicit, vec4_, {picture(unit, cube), coords}); }
     u32 picture(u32 unit, bool cube) {
         u32& v = textures_[unit];
         if (!v) {
             u32& si = image_types_[cube];         // one type for each shape, however many textures
-            if (!si) { u32 im = id(); emit(types_, TypeImage, {im, f32_, cube ? 3u : 1u, 0, 0, 0, 1, 0}); si = id(); emit(types_, TypeSampledImage, {si, im}); }
+            if (!si) { u32 im = id(); image_ids_[cube] = im; emit(types_, TypeImage, {im, f32_, cube ? 3u : 1u, 0, 0, 0, 1, 0}); si = id(); emit(types_, TypeSampledImage, {si, im}); }
             v = variable(UniformConstant, si); decorate(v, {34, 0}); decorate(v, {33, (fragment_ ? 2 : VERTEX_TEXTURES) + unit}); sampled_[unit] = si;
         }
         return load_var(sampled_[unit], v);
@@ -119,6 +139,13 @@ public:
         return load_var(u32_, op(AccessChain, pointer(Uniform, u32_), {memory_, const_u(0), n}));
     }
     u32 memory_size = 0;
+    u32 own_ = 0;
+    u32 own_at(u32 n) {
+        if (!own_) { u32 arr = id(); emit(types_, TypeArray, {arr, u32_, const_u(OWN)}); own_ = variable(Private, arr); }
+        return op(AccessChain, pointer(Private, u32_), {own_, op(BitAnd, u32_, {n, const_u(OWN - 1)})});
+    }
+    u32 own(u32 n) override { return load_var(u32_, own_at(n)); }
+    void own(u32 n, u32 x) override { u32 at = own_at(n); store_var(at, x); }
     // Loops, with a limit: a graphics chip that never finishes takes the whole app with it.
     void loop_begin() override {
         Loop l{id(), id(), id(), variable(Private, u32_)}; u32 body = id(); store_var(l.count, const_u(0));
@@ -135,7 +162,7 @@ public:
     Words finish() {
         u32 fn = id(), ft = id(), start = id(); emit(types_, TypeFunction, {ft, void_});
         Words w{0x07230203, 0x00010000, 0, 0, 0};
-        emit(w, Capability, {1});
+        emit(w, Capability, {1}); if (rough_) emit(w, Capability, {51}); if (asks_) emit(w, Capability, {50});
         { Words a{glsl_}; text(a, "GLSL.std.450"); emit(w, ExtInstImport, a); }
         emit(w, MemoryModel, {0, 1});
         { Words a{fragment_ ? 4u : 0u, fn}; text(a, "main"); a.insert(a.end(), interface_.begin(), interface_.end()); emit(w, EntryPoint, a); }
@@ -156,27 +183,27 @@ private:
         for (auto& [b, c] : floats_) if (c == v) return true;
         return false;
     }
-    struct Loop { u32 head, more, out, count; }; std::vector<Loop> loops_;
+    bool rough_ = false; u32 block_ = 0, facing_ = 0; struct Loop { u32 head, more, out, count; }; std::vector<Loop> loops_;
     bool fragment_; u32 memory_ = 0, next_ = 1, glsl_, true_ = 0; Words prologue_, body_, *cur_; std::vector<u32> interface_;
     std::map<std::pair<u32, u32>, u32> pointers_; std::map<u32, u32> uints_, floats_, textures_, sampled_, kinds_; std::map<std::pair<Bank, u32>, u32> regs_; std::map<u32, u32> preds_; u32 image_types_[2]{}; size_t scanned_[2]{};
 };
 
 // Uniforms and literals, for the registers that the program turned out to use.
-static void fill_uniforms(Module& m, const gxp::Program& p, u32 binding) {
-    u32 block = 0, zero = m.const_u(0);
+static void fill_uniforms(Module& m, const gxp::Program& p) {
+    u32 zero = m.const_u(0);
     auto used = m.regs();
     for (auto& [k, var] : used) {
         if (k.first != Bank::SA) { if (k.first != Bank::PA || !p.fragment) m.store_var(var, zero); continue; }
         u32 value = zero;
         for (auto& c : p.containers) {
             if (k.second < c.base || k.second >= c.base + c.size) continue;
-            if (c.index == gxp::Program::DEFAULT_UNIFORMS) { if (!block) block = m.uniforms(binding, std::max(p.default_uniforms, c.size)); value = m.uniform_word(block, k.second - c.base); }
+            if (c.index == gxp::Program::DEFAULT_UNIFORMS) value = m.uniform_word(m.uniform_block(), k.second - c.base);
             else if (c.index == gxp::Program::LITERALS) { for (auto& b : p.blocks) if (b.reg == k.second) value = m.const_u(b.at + u32(b.bias)); for (auto& l : p.literals) if (c.base + l.reg == k.second) value = m.const_u(l.value); }
         }
         m.store_var(var, value);
     }
 }
-static void carry_out(Module& m, const gxp::Program& p) { m.memory_size = p.blocks_size; usse::translate(p, true, m); usse::translate(p, false, m); }
+static void carry_out(Module& m, const gxp::Program& p) { m.program = &p; m.memory_size = p.blocks_size; usse::translate(p, true, m); usse::translate(p, false, m); }
 
 std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& attributes) {
     if (p.fragment) throw Error("a fragment program where a vertex program should be");
@@ -202,7 +229,7 @@ std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& att
     }
     // The beginning, now that it's known which registers matter
     m.in_prologue();
-    fill_uniforms(m, p, 0);
+    fill_uniforms(m, p);
     auto used = m.regs(); u32 ivec4 = 0;
     for (u32 i = 0; i < attributes.size(); i++) {
         const Attribute& a = attributes[i]; u32 type = m.vec4_, comp = m.f32_;
@@ -238,10 +265,13 @@ std::vector<u32> fragment(const gxp::Program& p) {
     m.store_var(out, m.make4(c[0], c[1], c[2], c[3]));
 
     m.in_prologue();
-    fill_uniforms(m, p, 1);
+    fill_uniforms(m, p);
     auto used = m.regs(); u32 in[VARYINGS]{}, at = 0;
     for (auto& [k, var] : used) if (k.first == Bank::PA) m.store_var(var, m.const_u(0));
-    auto varying = [&](int v) { u32 l = v >= 10 ? u32(v - 10) : u32(v) + 3; if (l >= VARYINGS) throw Error("an unknown varying"); if (!in[l]) in[l] = m.load_var(m.vec4_, m.location(Input, m.vec4_, l)); return in[l]; };
+    u32 where = 0;
+    auto varying = [&](int v) {
+        if (v == 13) { if (!where) { u32 i = m.variable(Input, m.vec4_); m.decorate(i, {11, 15}); where = m.load_var(m.vec4_, i); } return where; } // this pixel's place in the picture, its depth, and 1 / w
+        u32 l = v >= 10 ? u32(v - 10) : u32(v) + 3; if (l >= VARYINGS) throw Error("an unknown varying"); if (!in[l]) in[l] = m.load_var(m.vec4_, m.location(Input, m.vec4_, l)); return in[l]; };
     for (auto& i : p.inputs) {
         auto place = [&](u32 v, u32 regs, bool half) {
             for (u32 k = 0; k < regs; k++) if (used.count({Bank::PA, at + k})) m.store(Bank::PA, at + k, half ? m.halves(m.component(v, k * 2), m.component(v, k * 2 + 1)) : m.as_bits(m.component(v, k)));

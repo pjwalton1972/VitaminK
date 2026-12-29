@@ -29,6 +29,8 @@ struct Numbers final : usse::Builder {
 
     u32 load(usse::Bank b, u32 n) override { return put(regs[key(b, n)]); }
     void store(usse::Bank b, u32 n, u32 x) override { regs[key(b, n)] = v[x]; }
+    u32 load_from(usse::Bank b, u32 n, u32 more) override { return put(regs[key(b, n + v[more])]); }
+    u32 front_facing() override { return put(1u); }
     u32 load_pred(u32 n) override { return put(u32(preds[n])); }
     void store_pred(u32 n, u32 x) override { preds[n] = v[x]; }
     u32 constant(u32 b) override { return put(b); }
@@ -57,7 +59,11 @@ struct Numbers final : usse::Builder {
     u32 select(u32 c, u32 a, u32 b) override { return v[c] ? a : b; }
     Look last{}; float extra[6]{};
     void sample(const Look& l, u32* out) override { float xyz[3] = {F(l.at[0]), F(l.at[1]), F(l.at[2])}, r[4]; last = l; for (int i = 0; i < 6; i++) extra[i] = l.extra[i] ? F(l.extra[i]) : 0; texture(l.unit, xyz, r); for (int i = 0; i < 4; i++) out[i] = put(r[i]); }
+    void corners(const Look&, u32* dots, u32* shares) override { for (int i = 0; i < 4; i++) dots[i] = put(float(i)), shares[i] = put(i == 3 ? .4f : .2f); }
     u32 memory(u32 a) override { u32 x = 0, at = v[a] & ~3u; if (at + 4 <= blocks.size()) std::memcpy(&x, &blocks[at], 4); return put(x); }
+    std::map<u32, u32> mine;
+    u32 own(u32 n) override { return put(mine[v[n] % OWN]); }
+    void own(u32 n, u32 x) override { mine[v[n] % OWN] = v[x]; }
     void loop_begin() override {}
     bool loop_end(u32 c) override { return v[c] && ++rounds < 100000; }
     void kill(u32 c) override { killed |= !c || v[c]; }

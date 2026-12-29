@@ -42,4 +42,7 @@ jobs:
       - run: build/vitamink --data "$RUNNER_TEMP/vita" --press 12:4000 vitamink-selftest.vpk | python3 tests/selftest/compare.py
       - run: build/vitamink --data "$RUNNER_TEMP/vita" --press 20:8 --answer 2 --type Vita vitamink-graphics.vpk | python3 tests/graphics/compare.py
       - run: build/vitamink --data "$RUNNER_TEMP/vita" --press 50:4000 vitamink-text.vpk | tee text.txt && grep -q "13 passed, 0 failed" text.txt
+      - run: |
+          D="$RUNNER_TEMP/vita/ux0/data/vitamink-shaders"; mkdir -p "$D"; tests/shadertest/compare.py --strip tests/shadertest/vita.bin.xz "$D/results.bin"
+          build/vitamink --seconds 400 --data "$RUNNER_TEMP/vita" --press 390:4000 vitamink-shadertest.vpk > shaders.txt; tests/shadertest/compare.py tests/shadertest/vita.bin.xz "$D/results.bin"
       - run: unzip -q vitamink-text.vpk eboot.bin && tests/import.sh build/vitamink eboot.bin

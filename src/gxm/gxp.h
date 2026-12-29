@@ -14,13 +14,13 @@ struct Container { u32 index, base, size; };        // a uniform buffer's place 
 struct Literal { u32 reg, value; };
 // One thing the hardware prepares before a fragment program starts, in the primary attributes, in order.
 struct Input {
-    int varying = -1;                               // 0-9 texture coordinate, 10-11 colour, or none
+    int varying = -1;                               // 0-9 texture coordinate, 10-11 colour, 12 fog, 13 the place in the picture, or none
     u32 varying_regs = 0; bool varying_half = false;
     int coord = -1; u32 unit = 0; bool cube = false; // a texture read with this texture coordinate, or none
     u32 texture_regs = 0;                           // 4: 32-bit floats; 2: 16-bit floats; 1: bytes
 };
 struct Program {
-    static constexpr u32 DEFAULT_UNIFORMS = 14, LITERALS = 19;
+    static constexpr u32 DEFAULT_UNIFORMS = 14, LITERALS = 19, OWN_MEMORY = 18;
     bool fragment; u32 size, flags;
     std::vector<Parameter> parameters; std::vector<Container> containers; std::vector<Literal> literals; std::vector<Input> inputs;
     std::vector<u64> primary, secondary;
