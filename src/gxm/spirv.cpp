@@ -84,18 +84,24 @@ public:
     u32 logic_not(u32 a) override { return op(LogicalNot, bool_, {a}); }
     u32 logic_and(u32 a, u32 b) override { return op(LogicalAnd, bool_, {a, b}); }
     u32 select(u32 c, u32 a, u32 b) override { u32 t = u32_; if (is_float(a)) t = f32_; return op(Select, t, {c, a, b}); }
-    void sample(u32 unit, u32 dims, bool cube, const u32* c, u32* rgba) override {
-        u32 r = texture(unit, cube, dims < 3 ? op(CompositeConstruct, vec2_, {c[0], c[1]}) : op(CompositeConstruct, vec3_, {c[0], c[1], c[2]}));
+    void sample(const Look& l, u32* rgba) override {
+        auto join = [&](const u32* c) { return l.cube ? op(CompositeConstruct, vec3_, {c[0], c[1], c[2]}) : op(CompositeConstruct, vec2_, {c[0], c[1]}); };
+        u32 at = join(l.at), r;
+        if (l.how == Look::Slopes) { u32 dx = join(l.extra), dy = join(l.extra + (l.cube ? 3 : 2)), t = picture(l.unit, l.cube); r = op(SampleExplicit, vec4_, {t, at, 4, dx, dy}); }
+        else if (l.how == Look::Level || !fragment_) { u32 level = l.how == Look::Plain ? const_f(0.f) : l.extra[0], t = picture(l.unit, l.cube); r = op(SampleExplicit, vec4_, {t, at, 2, level}); } // (only pixels have neighbours to reckon a level from)
+        else if (l.how == Look::Bias) { u32 t = picture(l.unit, l.cube); r = op(SampleImplicit, vec4_, {t, at, 1, l.extra[0]}); }
+        else r = texture(l.unit, l.cube, at);
         for (u32 i = 0; i < 4; i++) rgba[i] = component(r, i);
     }
-    u32 texture(u32 unit, bool cube, u32 coords) {
+    u32 texture(u32 unit, bool cube, u32 coords) { return op(SampleImplicit, vec4_, {picture(unit, cube), coords}); }
+    u32 picture(u32 unit, bool cube) {
         u32& v = textures_[unit];
         if (!v) {
             u32& si = image_types_[cube];         // one type for each shape, however many textures
             if (!si) { u32 im = id(); emit(types_, TypeImage, {im, f32_, cube ? 3u : 1u, 0, 0, 0, 1, 0}); si = id(); emit(types_, TypeSampledImage, {si, im}); }
-            v = variable(UniformConstant, si); decorate(v, {34, 0}); decorate(v, {33, 2 + unit}); sampled_[unit] = si;
+            v = variable(UniformConstant, si); decorate(v, {34, 0}); decorate(v, {33, (fragment_ ? 2 : VERTEX_TEXTURES) + unit}); sampled_[unit] = si;
         }
-        return op(SampleImplicit, vec4_, {load_var(sampled_[unit], v), coords});
+        return load_var(sampled_[unit], v);
     }
     void kill(u32 c) override {
         if (!c) { if (!true_) { true_ = id(); emit(types_, ConstantTrue, {bool_, true_}); } c = true_; }

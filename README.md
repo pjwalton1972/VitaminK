@@ -37,7 +37,7 @@ Programs that use the graphics processor need Vulkan (`apt install mesa-vulkan-d
     cmake -S tests/selftest -B build-selftest -G Ninja && cmake --build build-selftest
     build/vitamink --data /tmp/vita --press 12:4000 build-selftest/vitamink-selftest.vpk | tests/selftest/compare.py
 
-`tests/graphics` does the same for drawing, message boxes, the keyboard and the network, and `tests/shaders` checks translated shaders against their source.
+`tests/graphics` does the same for drawing, message boxes, the keyboard and the network, and `tests/shaders` checks translated shaders against their source. `tests/shadertest` has a real Vita compile and draw small shaders, for VitaminK to be compared with (it needs Sony's shader compiler, `libshacccg.suprx`, on the Vita, and doesn't come with it).
 
 ## Licence
 

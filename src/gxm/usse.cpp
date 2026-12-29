@@ -327,28 +327,57 @@ struct Translator {
         }
     }
 
-    // ---- 0x50: bitwise. So far only as the compiler uses it to move one register: combined with an immediate 0.
-    void bitwise() {
-        predicate3(h(26, 24));
-        if (!hb(16) || f(29, 28) != 2 || f(6, 0)) unknown("a bitwise instruction");
-        Operand d = dest7(h(1, 0), hb(19), f(27, 21), 1), s = source7(f(31, 30), hb(17), f(13, 7), 1);
-        if (s.bank == Bank::Const || s.bank == Bank::Imm) unknown("a bitwise instruction");
+    // ---- 0x50 to 0x68: bitwise and shifts, on whole registers. The compiler also moves single registers with an "or".
+    void bitwise(u32 group) {
+        predicate3(h(26, 24)); using U2 = Builder::U2;
+        if (hb(2)) unknown("a bitwise instruction on parts");
+        bool other = hb(3); if (group == 0x0B && other) unknown("a bitwise instruction");
+        Operand d = dest7(h(1, 0), hb(19), f(27, 21), 1), s = source7(f(31, 30), hb(17), f(13, 7), 1), e = source7(f(29, 28), hb(16), f(6, 0), 1);
+        u32 reps = h(14, 12);
         // An internal register can only be meant whole here, so this must be its first part.
-        if (d.bank == Bank::I) d.n *= 4;
-        if (s.bank == Bank::I) s.n *= 4;
-        if ((d.bank == Bank::I || s.bank == Bank::I) && h(14, 12)) unknown("a bitwise instruction");
-        for (u32 i = 0; i <= h(14, 12); i++) { Operand x = advance(d, DEST, i, 1), y = advance(s, SRC1, i, 1); put(x.bank, x.n, b.load(y.bank, y.n)); }
+        for (Operand* o : {&d, &s, &e}) if (o->bank == Bank::I) { if (reps) unknown("a bitwise instruction"); o->n *= 4; }
+        for (u32 i = 0; i <= reps; i++) {
+            Operand to = advance(d, DEST, i, 1); V x = register_bits(advance(s, SRC1, i, 1)), y;
+            if (e.bank == Bank::Imm) { u32 v = f(6, 0) | f(20, 14) << 7 | h(5, 4) << 14, r = h(10, 6); if (r) v = v << r | v >> (32 - r); y = b.constant(hb(11) ? ~v : v); if (group == 0x0A && other && !v && !hb(11)) { put(to.bank, to.n, x); continue; } }
+            else { y = register_bits(advance(e, SRC2, i, 1)); if (h(10, 6)) unknown("a turned operand"); if (hb(11)) y = b.u2(U2::Xor, y, b.constant(~0u)); }
+            put(to.bank, to.n, bit_op(group == 0x0A ? (other ? 1 : 0) : group == 0x0B ? 2 : group == 0x0C ? (other ? 5 : 3) : other ? 7 : 4, x, y));
+        }
+    }
+    V register_bits(const Operand& o) { if (o.bank == Bank::Imm) return b.constant(o.n); if (o.bank == Bank::Const) return b.constant(CONST32[0][o.n]); return b.load(o.bank, o.n); }
+    // Numbered as in a test: and, or, xor, shift left, shift right, turn left, -, shift right keeping the sign
+    V bit_op(u32 op, V x, V y) {
+        using U2 = Builder::U2; V n31 = b.constant(31);
+        if (op < 3) return b.u2(op == 0 ? U2::And : op == 1 ? U2::Or : U2::Xor, x, y);
+        V by = b.u2(U2::And, y, n31);
+        if (op == 5) return b.u2(U2::Or, b.u2(U2::Shl, x, by), b.u2(U2::Shr, x, b.u2(U2::And, b.u2(U2::Add, b.u2(U2::Xor, by, b.constant(~0u)), b.constant(1)), n31)));
+        V big = b.compare_int(Cmp::Ne, b.u2(U2::Shr, y, b.constant(5)), b.constant(0)); // 32 or more isn't taken as a remainder: everything's shifted out
+        if (op == 7) return b.u2(U2::Asr, x, b.select(big, n31, by));
+        return b.select(big, b.constant(0), b.u2(op == 3 ? U2::Shl : U2::Shr, x, by));
     }
 
     // ---- 0x48: add or subtract, and set a predicate from what the answer's like
     void test() {
         predicate3(h(26, 24));
         u32 op = f(17, 14), ch = h(6, 4), sign = h(11, 10), zero = h(9, 8);
+        if (u32 kind = f(19, 18); kind == 1 || kind == 3) { // on whole numbers, or bits
+            if (h(14, 12) || f(20, 20) || hb(21) || ch || hb(18)) unknown("a test of this kind");
+            Operand s1 = source7(f(31, 30), hb(17), f(13, 7), 1), s2 = source7(f(29, 28), hb(16), f(6, 0), 1); for (Operand* o : {&s1, &s2}) if (o->bank == Bank::I) o->n *= 4;
+            V x = register_bits(s1), y = register_bits(s2), r;
+            if (kind == 3) { if (op > 7 || op == 6) unknown("a test of this kind"); r = bit_op(op, x, y); }
+            else if (op == 12 || op == 13) r = b.u2(Builder::U2::Add, x, y);
+            else unknown("a test on 16-bit numbers");
+            V n = b.constant(0);
+            return decide(sign ? b.compare_int(sign == 1 ? Cmp::Lt : Cmp::Ge, r, n) : 0, zero ? b.compare_int(zero == 1 ? Cmp::Eq : Cmp::Ne, r, n) : 0, sign, zero);
+        }
         if (!hb(15) || h(13, 12) || h(1, 0) != 1 || ch > 1 || hb(14) != (ch == 1) || (op != 14 && op != 2)) unknown("a test of this kind");
         Operand s1 = source7(f(31, 30), false, f(13, 7), 2), s2 = source7(f(29, 28), hb(16), f(6, 0), 2);
         V x = source_mod(read(s1, ch, false), false, hb(18)), y = source_mod(read(s2, 0, false), false, op == 14), r = b.f2(F2::Add, x, y), n = num(0);
-        V a = sign ? b.compare(sign == 1 ? Cmp::Lt : sign == 2 ? Cmp::Gt : Cmp::Ne, r, n) : 0, z = zero ? b.compare(zero == 1 ? Cmp::Eq : Cmp::Ne, r, n) : 0;
-        if (!sign && !zero) unknown("a test of nothing");
+        V a = sign ? b.compare(sign == 1 ? Cmp::Lt : sign == 2 ? Cmp::Ge : Cmp::Ne, r, n) : 0, z = zero ? b.compare(zero == 1 ? Cmp::Eq : Cmp::Ne, r, n) : 0;
+        decide(a, z, sign, zero);
+    }
+    // Sets the predicate from the two halves of a test, either of which may be missing.
+    void decide(V a, V z, u32 sign, u32 zero) {
+        if (sign == 3 || zero == 3 || (!sign && !zero)) unknown("a test of nothing");
         V yes = !sign ? z : !zero ? a : hb(7) ? b.logic_and(a, z) : b.logic_not(b.logic_and(b.logic_not(a), b.logic_not(z)));
         V c; u32 to = h(3, 2);
         if (condition(c)) { V old = b.load_pred(to); yes = b.logic_not(b.logic_and(b.logic_not(b.logic_and(c, yes)), b.logic_not(b.logic_and(b.logic_not(c), old)))); }
@@ -358,14 +387,21 @@ struct Translator {
     // ---- 0xE0: read a texture
     void texture() {
         predicate3(h(26, 24));
-        u32 format = h(15, 14), dims = h(11, 10), kind = h(9, 8); (void)kind; // plain, biased, at a level, or with slopes: all read alike for now
+        u32 format = h(15, 14), dims = h(11, 10), kind = h(9, 8), n = 1 + dims;
         if (dims == 0 || dims == 3) unknown("a texture of this shape");
         if (hb(17) || f(31, 30) != 3) unknown("a texture from elsewhere");
+        if (hb(4) || hb(5) || hb(6)) unknown("a texture read of this kind");
         Operand s = source7(hb(2) ? 2 : 0, false, f(20, 14), 2), d{hb(7) ? main(Bank::PA) : Bank::R, f(27, 21)};
         auto it = samplers ? samplers->find(f(13, 7) * 2) : std::map<u32, u32>::const_iterator{};
         if (!samplers || it == samplers->end()) unknown("a texture we can't find");
-        V xyz[3], out[4]; for (u32 c = 0; c < 3; c++) xyz[c] = c < 1 + dims ? read(s, c, false) : num(0);
-        b.sample(it->second, dims == 2 ? 3 : 2, dims == 2, xyz, out);
+        Builder::Look l{it->second, dims == 2, Builder::Look::How(kind), {}, {}}; V out[4]; bool half = hb(3);
+        for (u32 c = 0; c < 3; c++) l.at[c] = c < n ? read(s, c, half) : num(0);
+        if (kind) {
+            Operand e = source7(f(29, 28), hb(16), f(6, 0), 2);
+            if (kind < 3) l.extra[0] = read(e, 0, false);
+            else for (u32 i = 0; i < 2 * n; i++) { Operand x = e; if (x.bank == Bank::I) x.n += i / n; else x.n += i / n * 2 * ((n + 1) / 2); l.extra[i] = read(x, i % n, false); } // each slope starts at an even register
+        }
+        b.sample(l, out);
         if (format != 2 && format != 3) unknown("a texture read as bytes");
         write(d, 15, out, format == 2);
     }
@@ -429,7 +465,7 @@ struct Translator {
         case 0x07: return move();
         case 0x08: return pack();
         case 0x09: return test();
-        case 0x0A: return bitwise();
+        case 0x0A: case 0x0B: case 0x0C: case 0x0D: return bitwise(op);
         case 0x15: return whole_mad();
         case 0x1C: return texture();
         case 0x1D: return read_memory();

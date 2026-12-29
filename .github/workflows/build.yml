@@ -21,7 +21,7 @@ jobs:
           sudo install -d -o "$USER" "$(dirname "$VITASDK")"
           ./bootstrap-vitasdk.sh
           echo "$VITASDK/bin" >> "$GITHUB_PATH"
-      - run: for t in selftest graphics text; do cmake -S tests/$t -B build-$t && cmake --build build-$t && cp build-$t/vitamink-$t.vpk .; done
+      - run: for t in selftest graphics text shadertest; do cmake -S tests/$t -B build-$t && cmake --build build-$t && cp build-$t/vitamink-$t.vpk .; done
       - uses: actions/upload-artifact@v4
         with:
           name: vitamink-selftest

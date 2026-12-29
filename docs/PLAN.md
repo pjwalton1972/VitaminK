@@ -53,7 +53,7 @@ Also unproven until `tests/graphics` has been run on a real Vita: every SEEN lin
 
 Each scene is drawn when it ends, waited for, and copied back into the Vita's own memory. That's simple and always right, but it's the first thing to change for speed.
 
-Shaders so far: everything in the 43 test programs, each checked against its source: arithmetic, paired instructions, comparisons, forward branches (carried out as conditions), throwing pixels away, reading textures, reading uniform buffers from memory (which animated characters use), and the whole-number multiply-add that finds the place. Loops work too, but only on programs written by hand (`tests/shaders`), as none of the public ones has any; each is stopped after 65,536 rounds. Still to do: other whole-number and bitwise instructions, and reading a texture at a chosen level of detail. Any instruction that isn't known is reported by name, and that object isn't drawn.
+Shaders so far: everything in the 43 test programs, each checked against its source: arithmetic, paired instructions, comparisons, forward branches (carried out as conditions), throwing pixels away, reading textures, reading uniform buffers from memory (which animated characters use), and the whole-number multiply-add that finds the place. Loops work too, but only on programs written by hand (`tests/shaders`), as none of the public ones has any; each is stopped after 65,536 rounds. Bitwise instructions and shifts, tests on whole numbers and bits, and texture reads at a chosen level, with a bias or with given slopes, are there too, but unproven: their fields come from the open [powervr_sgx](https://github.com/The1TrueJoe/powervr_sgx) driver's notes on the SGX545, a close relative, which agree with the public Vita shaders wherever both have something to say. `tests/shadertest` is to settle it: on a real Vita it has Sony's compiler compile about 90 small shaders of ours, two ways each, draws with them, and keeps the lot in one file for VitaminK to be compared with. Still to do: sums on 16-bit numbers, bytes and fixed point, and 32-bit multiplication. Any instruction that isn't known is reported by name, and that object isn't drawn.
 
 VitaGXM's five samples run: a lit cube, 300 moving blocks, sprites, video and shadows. Distances can be kept and read back.
 
@@ -61,7 +61,9 @@ Smoothed edges: the scene is drawn with two or four samples for each pixel (four
 
 Mipmaps: each smaller copy follows the one before; faces of cubes then start every 2048 bytes. The layouts, and when each copy is used, are as `tests/graphics` found them on a real Vita (`tests/graphics/vita.txt`), but for cubes. Two differences remain: the Vita reckons sizes a little more roughly between copies, and leaves odd values in the parts of a colour that a texture doesn't have.
 
-Also still to do: 16-bit float surfaces, and textures in vertex shaders.
+Vertex programs can read textures as well; with no neighbours to reckon a level from, they get the largest copy unless they ask.
+
+Still to do: 16-bit float surfaces.
 
 What else `tests/graphics/vita.txt` shows that we don't do yet: address modes 4 to 7 on swizzled textures read a differently laid out texture, with a border round it; a tiled texture of 16 x 8 is refused; and a real Vita refuses to bind a socket to 127.0.0.1 (8041010d).
 

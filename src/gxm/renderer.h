@@ -26,7 +26,7 @@ struct FragmentProgram {
 };
 struct Draw {
     u32 primitive, index_format, indices, count, instances = 1; const VertexProgram* vp; const FragmentProgram* fp;
-    u32 streams[16]{}, vertex_uniforms = 0, fragment_uniforms = 0; const u32 *vertex_blocks = nullptr, *fragment_blocks = nullptr; Texture textures[16]{}; const State* state;
+    u32 streams[16]{}, vertex_uniforms = 0, fragment_uniforms = 0; const u32 *vertex_blocks = nullptr, *fragment_blocks = nullptr; Texture textures[16]{}; const State* state; const Texture* vertex_textures = nullptr; // 16 of them
 };
 class Renderer {
 public:

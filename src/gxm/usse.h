@@ -35,7 +35,10 @@ struct Builder {
     virtual V logic_not(V b) = 0;
     virtual V logic_and(V a, V b) = 0;
     virtual V select(V cond, V a, V b) = 0;             // raw bits or floats, both alike
-    virtual void sample(u32 unit, u32 dims, bool cube, const V* coords, V* rgba) = 0; // floats
+    // Reading a texture. `extra` is how much to add to the level of detail (Bias), the level itself (Level), or how fast the
+    // coordinates change across and then down the screen (Slopes: two of each, or three for a cube). All floats.
+    struct Look { u32 unit; bool cube; enum How { Plain, Bias, Level, Slopes } how; V at[3], extra[6]; };
+    virtual void sample(const Look& l, V* rgba) = 0;
     virtual V memory(V address) = 0;                    // 32 bits, from the program's blocks (see gxp::Program::blocks)
     virtual void loop_begin() = 0;                      // everything from here to loop_end happens again while its condition holds
     virtual bool loop_end(V again) = 0;                 // whether the caller should go back itself (the builder can't)

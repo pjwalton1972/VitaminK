@@ -55,7 +55,8 @@ struct Numbers final : usse::Builder {
     u32 logic_not(u32 a) override { return put(u32(!v[a])); }
     u32 logic_and(u32 a, u32 b) override { return put(u32(v[a] && v[b])); }
     u32 select(u32 c, u32 a, u32 b) override { return v[c] ? a : b; }
-    void sample(u32 unit, u32, bool, const u32* c, u32* out) override { float xyz[3] = {F(c[0]), F(c[1]), F(c[2])}, r[4]; texture(unit, xyz, r); for (int i = 0; i < 4; i++) out[i] = put(r[i]); }
+    Look last{}; float extra[6]{};
+    void sample(const Look& l, u32* out) override { float xyz[3] = {F(l.at[0]), F(l.at[1]), F(l.at[2])}, r[4]; last = l; for (int i = 0; i < 6; i++) extra[i] = l.extra[i] ? F(l.extra[i]) : 0; texture(l.unit, xyz, r); for (int i = 0; i < 4; i++) out[i] = put(r[i]); }
     u32 memory(u32 a) override { u32 x = 0, at = v[a] & ~3u; if (at + 4 <= blocks.size()) std::memcpy(&x, &blocks[at], 4); return put(x); }
     void loop_begin() override {}
     bool loop_end(u32 c) override { return v[c] && ++rounds < 100000; }

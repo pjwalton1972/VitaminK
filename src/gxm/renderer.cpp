@@ -165,11 +165,12 @@ private:
             check(vkCreateRenderPass(dev_, &r2, nullptr, &pass_[4 + k]), "make a render pass");
         }
 
-        VkDescriptorSetLayoutBinding lb[4 + spirv::TEXTURES];
+        VkDescriptorSetLayoutBinding lb[spirv::BINDINGS];
         lb[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr}; lb[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         for (u32 i = 0; i < spirv::TEXTURES; i++) lb[2 + i] = {2 + i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        for (u32 i = 0; i < spirv::TEXTURES; i++) lb[spirv::VERTEX_TEXTURES + i] = {spirv::VERTEX_TEXTURES + i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
         for (u32 i : {spirv::VERTEX_MEMORY, spirv::FRAGMENT_MEMORY}) lb[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1, VkShaderStageFlags(i == spirv::VERTEX_MEMORY ? VK_SHADER_STAGE_VERTEX_BIT : VK_SHADER_STAGE_FRAGMENT_BIT), nullptr};
-        VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = 4 + spirv::TEXTURES; li.pBindings = lb; check(vkCreateDescriptorSetLayout(dev_, &li, nullptr, &set_layout_), "make a layout");
+        VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = spirv::BINDINGS; li.pBindings = lb; check(vkCreateDescriptorSetLayout(dev_, &li, nullptr, &set_layout_), "make a layout");
         VkPushConstantRange pr{VK_SHADER_STAGE_VERTEX_BIT, 0, 32}; VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; pl.setLayoutCount = 1; pl.pSetLayouts = &set_layout_; pl.pushConstantRangeCount = 1; pl.pPushConstantRanges = &pr;
         check(vkCreatePipelineLayout(dev_, &pl, nullptr, &layout_), "make a layout");
     }
@@ -230,7 +231,7 @@ private:
         VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER}; bool in = to == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, tex = to == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         b.srcAccessMask = in ? 0 : VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = in ? VK_ACCESS_TRANSFER_WRITE_BIT : tex ? VK_ACCESS_SHADER_READ_BIT : VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
         b.oldLayout = from; b.newLayout = to; b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED; b.image = i; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, layers};
-        vkCmdPipelineBarrier(c, in ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT, in ? VK_PIPELINE_STAGE_TRANSFER_BIT : tex ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+        vkCmdPipelineBarrier(c, in ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT, in ? VK_PIPELINE_STAGE_TRANSFER_BIT : tex ? VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
     }
     void depth_move(VkImageLayout from, VkImageLayout to) {
         VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER}; bool in = to == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.srcAccessMask = in ? 0 : VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = in ? VK_ACCESS_TRANSFER_WRITE_BIT : VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
@@ -377,7 +378,7 @@ private:
     VkDescriptorSet new_set() {
         for (;; pool_i_++) {
             if (pool_i_ == pools_.size()) {
-                VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1024}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512 * spirv::TEXTURES}};
+                VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1024}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1024 * spirv::TEXTURES}};
                 VkDescriptorPoolCreateInfo i{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; i.maxSets = 512; i.poolSizeCount = 3; i.pPoolSizes = ps; VkDescriptorPool p; check(vkCreateDescriptorPool(dev_, &i, nullptr, &p), "make a pool"); pools_.push_back(p);
             }
             VkDescriptorSetAllocateInfo a{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; a.descriptorPool = pools_[pool_i_]; a.descriptorSetCount = 1; a.pSetLayouts = &set_layout_;
@@ -418,18 +419,18 @@ private:
         auto vu = uniforms(d.vertex_uniforms, d.vp->code->default_uniforms), fu = uniforms(d.fragment_uniforms, d.fp->code->default_uniforms);
         auto vm = blocks(*d.vp->code, d.vertex_blocks, d.vertex_uniforms), fm = blocks(*d.fp->code, d.fragment_blocks, d.fragment_uniforms);
         // Textures: those the program names
-        std::vector<u64> key{u64(vu.first), u64(fu.first), u64(vm.first), u64(fm.first), d.vp->code->default_uniforms, d.fp->code->default_uniforms, d.vp->code->blocks_size, d.fp->code->blocks_size}; std::vector<VkDescriptorImageInfo> ii; std::vector<u32> units; ii.reserve(16);
-        auto need = [&](u32 unit, bool cube) {
-            if (unit >= 16 || std::find(units.begin(), units.end(), unit) != units.end()) return;
-            Cached& t = texture(d.textures[unit]); if (t.bad) throw Error("a texture that can't be used"); if (t.cube != cube) throw Error("a cube texture where a flat one should be, or the other way about");
-            units.push_back(unit); ii.push_back({sampler(d.textures[unit]), t.im.v, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}); key.push_back(unit); key.push_back(u64(ii.back().imageView)); key.push_back(u64(ii.back().sampler)); };
-        for (auto& i : d.fp->code->inputs) if (i.coord >= 0) need(i.unit, i.cube);
-        for (auto& i : d.fp->code->reads) need(i.unit, i.cube);
-        if (!d.vp->code->reads.empty()) throw Error("a vertex program that reads a texture isn't handled yet");
+        std::vector<u64> key{u64(vu.first), u64(fu.first), u64(vm.first), u64(fm.first), d.vp->code->default_uniforms, d.fp->code->default_uniforms, d.vp->code->blocks_size, d.fp->code->blocks_size}; std::vector<VkDescriptorImageInfo> ii; std::vector<u32> units; ii.reserve(32);
+        auto need = [&](u32 unit, bool cube, const Texture* from, u32 binding) {
+            if (unit >= 16 || !from || std::find(units.begin(), units.end(), binding + unit) != units.end()) return;
+            Cached& t = texture(from[unit]); if (t.bad) throw Error("a texture that can't be used"); if (t.cube != cube) throw Error("a cube texture where a flat one should be, or the other way about");
+            units.push_back(binding + unit); ii.push_back({sampler(from[unit]), t.im.v, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}); key.push_back(binding + unit); key.push_back(u64(ii.back().imageView)); key.push_back(u64(ii.back().sampler)); };
+        for (auto& i : d.fp->code->inputs) if (i.coord >= 0) need(i.unit, i.cube, d.textures, 2);
+        for (auto& i : d.fp->code->reads) need(i.unit, i.cube, d.textures, 2);
+        for (auto& i : d.vp->code->reads) need(i.unit, i.cube, d.vertex_textures, spirv::VERTEX_TEXTURES);
         if (key != set_key_) {
             set_ = new_set(); set_key_ = key; std::vector<VkWriteDescriptorSet> w; VkDescriptorBufferInfo bi[4] = {{vu.first, 0, std::max(16u, (d.vp->code->default_uniforms * 4 + 15) & ~15u)}, {fu.first, 0, std::max(16u, (d.fp->code->default_uniforms * 4 + 15) & ~15u)}, {vm.first, 0, d.vp->code->blocks_size}, {fm.first, 0, d.fp->code->blocks_size}};
             for (u32 i = 0; i < 4; i++) { VkWriteDescriptorSet x{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; x.dstSet = set_; x.dstBinding = i < 2 ? i : spirv::VERTEX_MEMORY + i - 2; x.descriptorCount = 1; x.descriptorType = i < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC; x.pBufferInfo = &bi[i]; w.push_back(x); }
-            for (u32 i = 0; i < units.size(); i++) { VkWriteDescriptorSet x{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; x.dstSet = set_; x.dstBinding = 2 + units[i]; x.descriptorCount = 1; x.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; x.pImageInfo = &ii[i]; w.push_back(x); }
+            for (u32 i = 0; i < units.size(); i++) { VkWriteDescriptorSet x{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; x.dstSet = set_; x.dstBinding = units[i]; x.descriptorCount = 1; x.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; x.pImageInfo = &ii[i]; w.push_back(x); }
             vkUpdateDescriptorSets(dev_, u32(w.size()), w.data(), 0, nullptr);
         }
         if (p != bound_pipeline_) { vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p); bound_pipeline_ = p; }

@@ -163,6 +163,20 @@ static const std::vector<Hand> BY_HAND = {
     {"loop_with_two_ways_back", by_hand({add(0), below(0), jump(-2, 1), add(1), below(1), jump(-5, 1), add(2)}), {11, 6, 1, 0}},
     {"loop_never_done_after_jumping_it", by_hand({jump(4), add(0), below(0), jump(-2, 1), add(1)}), {0, 1, 0, 0}},
 };
+// Nor has any of them bitwise instructions, tests on whole numbers, or texture reads at a chosen level. Whether a real Vita agrees is for tests/shadertest to say.
+// The fields: which instruction, its variant, inverted, turned by; then where to, and from. Each writes a register from r8, and r9 or a number.
+constexpr u64 bits(u32 op, u32 other, u32 to, u32 imm, bool inv = false, u32 rot = 0) { return u64(op << 27 | 1 << 23 | 1 << 16 | u32(inv) << 11 | rot << 6 | (imm >> 14 & 3) << 4 | other << 3) << 32 | 2u << 28 | to << 21 | (imm >> 7 & 127) << 14 | 8 << 7 | (imm & 127); }
+constexpr u64 bits_r(u32 op, u32 other, u32 to, bool inv = false) { return u64(op << 27 | 1 << 23 | u32(inv) << 11 | other << 3) << 32 | to << 21 | 8 << 7 | 9; }
+constexpr u64 test_bits(u32 alu, u32 sign, u32 zero, bool both, u32 pred, u32 imm) { return u64(9u << 27 | 1 << 23 | 1 << 16 | sign << 10 | zero << 8 | u32(both) << 7 | pred << 2) << 32 | 2u << 28 | alu << 14 | 8 << 7 | imm; }
+constexpr u64 when(u64 w, u32 pred) { return w | u64(pred) << 56; }
+struct Bits { const char* name; std::vector<u64> code; std::vector<u32> r; };                                              // with r8 = f0f0ff05, r9 = 3c3c0ff4
+static const std::vector<Bits> BITWISE = {
+    {"and_or_xor", {bits_r(10, 0, 0), bits_r(10, 1, 1), bits_r(11, 0, 2), bits_r(10, 0, 3, true)}, {0x30300F04, 0xFCFCFFF5, 0xCCCCF0F1, 0xC0C0F001}},
+    {"numbers", {bits(10, 0, 0, 0xFF00), bits(10, 0, 1, 0xFF00, false, 16), bits(10, 0, 2, 1, true), bits(10, 1, 3, 0x3FF8)}, {0x0000FF00, 0xF0000000, 0xF0F0FF04, 0xF0F0FFFD}},
+    {"shifts", {bits(12, 0, 0, 4), bits(13, 0, 1, 4), bits(13, 1, 2, 4), bits(12, 1, 3, 4), bits(12, 0, 4, 33), bits(13, 1, 5, 40)}, {0x0F0FF050, 0x0F0F0FF0, 0xFF0F0FF0, 0x0F0FF05F, 0, 0xFFFFFFFF}},
+    {"tests", {test_bits(0x30, 0, 2, true, 0, 1), when(bits(10, 1, 0, 0), 1), test_bits(0x30, 0, 2, true, 1, 2), when(bits(10, 1, 1, 0), 2), test_bits(0x1C, 1, 0, true, 2, 0), when(bits(10, 1, 2, 0), 3)}, {0xF0F0FF05, 0, 0xF0F0FF05}},
+};
+constexpr u64 look(u32 kind, u32 shape = 1) { return u64(0x1Cu << 27 | 3u << 14 | shape << 10 | kind << 8 | (kind ? 0 : 1 << 16)) << 32 | 3u << 30 | (kind ? 0u : 2u) << 28 | 4 << 14 | 2 << 7 | (kind ? 8 : 0); } // r0 from the texture at r8, and r16
 static void save(const std::string& dir, const std::string& name, const gxp::Program& p) { // to look at, or for spirv-val
     if (dir.empty()) return;
     std::vector<spirv::Attribute> at; for (auto& q : p.parameters) if (q.category == gxp::Parameter::Attribute) at.push_back({u16(q.resource), u8(q.components), q.type == 1, false, false});
@@ -174,6 +188,16 @@ int main(int argc, char** argv) {
     for (auto& h : BY_HAND) {
         Numbers n; n.reg(Bank::PA, 0, 1); n.reg(Bank::SA, 0, 5.5f); usse::translate(h.p, false, n); bool ok = true; for (u32 i = 0; i < 4; i++) ok &= n.reg(Bank::R, i * 2) == h.r[i];
         printf("%s %s\n", ok ? "ok     " : "WRONG  ", h.name); if (!ok) printf("          got %g %g %g\n", n.reg(Bank::R, 0), n.reg(Bank::R, 2), n.reg(Bank::R, 4)); ok ? good++ : wrong++; save(out, h.name, h.p);
+    }
+    for (auto& h : BITWISE) {
+        Numbers n; n.regs[Numbers::key(Bank::R, 8)] = 0xF0F0FF05; n.regs[Numbers::key(Bank::R, 9)] = 0x3C3C0FF4; auto p = by_hand(h.code); usse::translate(p, false, n); bool ok = true; for (u32 i = 0; i < h.r.size(); i++) ok &= n.regs[Numbers::key(Bank::R, i)] == h.r[i];
+        printf("%s %s\n", ok ? "ok     " : "WRONG  ", h.name); if (!ok) for (u32 i = 0; i < h.r.size(); i++) printf("          r%u got %08x want %08x\n", i, n.regs[Numbers::key(Bank::R, i)], h.r[i]); ok ? good++ : wrong++; save(out, h.name, p);
+    }
+    for (u32 k = 0; k < 8; k++) { // plain, biased, at a level, with slopes; flat, then cube
+        Numbers n; n.texture = fake_texture; for (u32 i = 0; i < 16; i++) n.reg(Bank::R, 8 + i, float(i) * .25f); u32 kind = k & 3; bool cube = k > 3; auto p = by_hand({look(kind, cube ? 2 : 1)}); p.samplers[4] = 5; usse::translate(p, false, n);
+        vec want = tex({0, .25f, 0, 0}, 5), at{8, 9, 10, 0}; const std::vector<float> extra[2][4] = {{{}, {2}, {2}, {2, 2.25f, 2.5f, 2.75f}}, {{}, {2}, {2}, {2, 2.25f, 2.5f, 3, 3.25f, 3.5f}}}; bool ok = u32(n.last.how) == kind && n.last.unit == 5 && n.last.cube == cube; (void)at;
+        for (u32 i = 0; i < 4; i++) ok &= n.reg(Bank::R, i) == want[i]; for (u32 i = 0; i < extra[cube][kind].size(); i++) ok &= n.extra[i] == extra[cube][kind][i];
+        std::string name = fmt("look_%u%s", kind, cube ? "_cube" : ""); printf("%s %s\n", ok ? "ok     " : "WRONG  ", name.c_str()); ok ? good++ : wrong++; save(out, name + "_v", p); p.fragment = true; p.result = {0, 0, 4}; save(out, name + "_f", p);
     }
     std::vector<std::filesystem::path> files; for (auto& e : std::filesystem::directory_iterator(dir)) if (e.path().extension() == ".gxp") files.push_back(e.path()); std::sort(files.begin(), files.end());
     for (auto& f : files) {
