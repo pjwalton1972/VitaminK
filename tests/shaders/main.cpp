@@ -81,17 +81,15 @@ static const std::vector<Expect> SOURCES = {
     {"lit_phong_v", [](const Run& r, Pairs& p) { same(p, r.position, mul(xyz(r.a("a_pos"), 1), r, "u_mvp")); same(p, r.coord[0], mul(xyz(r.a("a_pos"), 1), r, "u_model"), 3); same(p, r.coord[1], mul(xyz(r.a("a_nrm"), 0), r, "u_model"), 3); same(p, r.coord[2], r.a("a_uv"), 2); }},
     {"skybox_cube_f", [](const Run& r, Pairs& p) { same(p, r.out, tex(r.varying[0]) * r.u("u_tint")); }},
     {"skybox_cube_v", [](const Run& r, Pairs& p) { vec q = mul(xyz(r.a("a_pos"), 1), r, "u_vp_rot"); same(p, r.position, {q[0], q[1], q[3], q[3]}); same(p, r.coord[0], r.a("a_pos"), 3); }},
-    {"cube_v", [](const Run& r, Pairs& p) { (void)r; (void)p; }},
     {"post_fx_f", [](const Run& r, Pairs& p) {
         vec s = tex(r.varying[0]), k = r.u("u_params"), c = s * std::max(k[0], .001f), o; for (auto& x : c) x = x / (1 + x);
         float l = dot3(c, {.2126f, .7152f, .0722f}), dx = r.varying[0][0] * 2 - 1, dy = r.varying[0][1] * 2 - 1, v = sat(1 - (dx * dx + dy * dy) * k[2]);
         for (int i = 0; i < 3; i++) o[i] = std::pow(std::max((l + (c[i] - l) * k[3]) * v, 0.f), k[1]); o[3] = s[3]; same(p, r.out, o); }},
-    {"post_fx_v", [](const Run&, Pairs&) {}}, {"quad_v", [](const Run&, Pairs&) {}}, {"quad_f", [](const Run& r, Pairs& p) { (void)r; (void)p; }},
 };
 
 int main(int argc, char** argv) {
     std::string dir = argc > 1 ? argv[1] : "tests/shaders/programs"; int good = 0, wrong = 0, later = 0;
-    std::vector<std::filesystem::path> files; for (auto& e : std::filesystem::directory_iterator(dir)) files.push_back(e.path()); std::sort(files.begin(), files.end());
+    std::vector<std::filesystem::path> files; for (auto& e : std::filesystem::directory_iterator(dir)) if (e.path().extension() == ".gxp") files.push_back(e.path()); std::sort(files.begin(), files.end());
     for (auto& f : files) {
         std::string name = f.stem().string(); auto e = std::find_if(SOURCES.begin(), SOURCES.end(), [&](auto& x) { return x.name == name; });
         try {

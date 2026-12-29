@@ -22,6 +22,14 @@ object Native {
     external fun ending(): String
     external fun printed(): String
     external fun missing(): String
+    /** Things that couldn't be drawn or done properly, a line each. */
+    external fun problems(): String
+    /** A web page the program wants opened, once. */
+    external fun page(): String
+    /** What the program's asking, or null: number, kind, title, text, progress, longest, kind of input, password, several lines, then the buttons. */
+    external fun dialog(): ByteArray?
+    /** Button 0 is none of them; otherwise they count from 1. */
+    external fun answer(id: Long, button: Int, text: ByteArray)
     external fun fps(): Float
     /** How much of a frame's time the work takes, at worst: 1 is all of it. */
     external fun load(): Float

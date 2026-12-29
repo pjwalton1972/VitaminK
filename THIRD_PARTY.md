@@ -18,6 +18,15 @@ By Jean-loup Gailly and Mark Adler, zlib licence.
     
     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+## Vulkan headers
+By the Khronos Group, Apache-2.0 or MIT licence. Used when building, not included here.
+
+## How the Vita's graphics processor is programmed
+The shader translator in `src/gxm` was written from the Vita Development Wiki's SGX543 page (https://wiki.henkaku.xyz/vita/SGX543, CC BY 4.0), which `src/gxm/constants.inc` also takes its tables from, and from compiled shaders whose source is public.
+
+## Shaders used only for testing
+`tests/shaders/programs/sdl_*.gxp` come from SDL (Copyright (C) 1997-2026 Sam Lantinga and contributors, zlib licence). The others there come from VitaGXM (https://github.com/hypnomalice/VitaGXM), by hypnomalice, MIT licence. Neither is part of the app, except that the graphics test that comes with it uses SDL's.
+
 ## Screen font
 `tests/selftest/font8x8.h` comes from the PSPSDK.
 

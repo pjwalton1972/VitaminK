@@ -133,5 +133,20 @@ FN(jstring, title)(JNIEnv* e, jobject) { auto s = now(); return java(e, s ? s->t
 FN(jstring, ending)(JNIEnv* e, jobject) { auto s = now(); return java(e, s ? s->ending() : ""); }
 FN(jstring, printed)(JNIEnv* e, jobject) { auto s = now(); return java(e, s ? s->printed() : ""); }
 FN(jstring, missing)(JNIEnv* e, jobject) { std::string r; if (auto s = now()) for (auto& n : s->missing()) r += n + "\n"; return java(e, r); }
+FN(jstring, problems)(JNIEnv* e, jobject) { std::string r; if (auto s = now()) for (auto& n : s->problems()) r += n + "\n"; return java(e, r); }
+FN(jstring, page)(JNIEnv* e, jobject) { auto s = now(); return java(e, s ? s->page() : ""); }
+// What the program's asking, as UTF-8, with a zero between each part.
+FN(jbyteArray, dialog)(JNIEnv* e, jobject) {
+    auto s = now(); if (!s) return nullptr;
+    Dialog d = s->dialog(); if (!d.kind) return nullptr;
+    std::string r = std::to_string(d.id); auto add = [&r](const std::string& x) { r += '\0'; r += x; };
+    add(d.kind == Dialog::Keyboard ? "keyboard" : "message"); add(d.title); add(d.text); add(std::to_string(d.progress)); add(std::to_string(d.max)); add(std::to_string(d.input)); add(d.password ? "1" : "0"); add(d.multiline ? "1" : "0");
+    for (auto& b : d.buttons) add(b);
+    jbyteArray a = e->NewByteArray(jsize(r.size())); if (a) e->SetByteArrayRegion(a, 0, jsize(r.size()), reinterpret_cast<const jbyte*>(r.data())); return a;
+}
+FN(void, answer)(JNIEnv* e, jobject, jlong id, jint button, jbyteArray text) {
+    std::string t(size_t(e->GetArrayLength(text)), 0); e->GetByteArrayRegion(text, 0, jsize(t.size()), reinterpret_cast<jbyte*>(t.data()));
+    if (auto s = now()) s->answer(u64(id), button, t);
+}
 FN(jfloat, fps)(JNIEnv*, jobject) { auto s = now(); return s ? s->fps() : 0; }
 FN(jfloat, load)(JNIEnv*, jobject) { auto s = now(); return s ? s->load() : 0; }

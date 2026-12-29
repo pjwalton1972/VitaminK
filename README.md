@@ -2,13 +2,13 @@
 
 A PlayStation Vita emulator, written from scratch. Android first, other systems to follow.
 
-**Early days.** It runs simple homebrew that draws straight to the screen. It doesn't run commercial games or anything in 3D. [The plan](docs/PLAN.md) says what's next.
+**Early days.** It runs homebrew made with SDL, such as [RetroBeeb](https://github.com/pjwalton1972/RetroBeeb-Public), and programs that draw straight to the screen. It doesn't run commercial games, and hardly anything in 3D. [The plan](docs/PLAN.md) says what's next.
 
 VitaminK shares no code with any other Vita emulator. It contains no Sony software and no keys, and can't open encrypted files. Later stages will use system modules and fonts that you've dumped from your own Vita.
 
 ## The Android app
 
-Get VitaminK.apk from the [latest build](https://github.com/pjwalton1972/VitaminK/releases/tag/latest). It needs a 64-bit device with Android 9 or later.
+Get VitaminK.apk from the [latest build](https://github.com/pjwalton1972/VitaminK/releases/tag/latest). It needs a 64-bit device with Android 9 or later, and Vulkan for most programs. It asks for the network because some programs use it.
 
 Put `.vpk` files in a folder called `VitaminK` in the device's storage, or open them from anywhere with Open file. What programs save goes in `VitaminK/ux0`.
 
@@ -18,11 +18,13 @@ Put `.vpk` files in a folder called `VitaminK` in the device's storage, or open 
 
 ## Building the command-line version
 
-You need CMake, Ninja, a C++20 compiler, zlib and the Boost headers (`apt install cmake ninja-build g++ zlib1g-dev libboost-dev`).
+You need CMake, Ninja, a C++20 compiler, zlib, and the Boost and Vulkan headers (`apt install cmake ninja-build g++ zlib1g-dev libboost-dev libvulkan-dev`).
 
     cmake -B build -G Ninja
     cmake --build build
     build/vitamink --screenshot screen.png program.vpk
+
+Programs that use the graphics processor need Vulkan (`apt install mesa-vulkan-drivers` for one in software).
 
 `build/vitamink` with no arguments lists the options.
 
@@ -32,6 +34,8 @@ You need CMake, Ninja, a C++20 compiler, zlib and the Boost headers (`apt instal
 
     cmake -S tests/selftest -B build-selftest -G Ninja && cmake --build build-selftest
     build/vitamink --data /tmp/vita --press 12:4000 build-selftest/vitamink-selftest.vpk | tests/selftest/compare.py
+
+`tests/graphics` does the same for drawing, message boxes, the keyboard and the network, and `tests/shaders` checks translated shaders against their source.
 
 ## Licence
 

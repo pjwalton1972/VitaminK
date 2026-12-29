@@ -1,10 +1,10 @@
 # The plan
 
 1. **Load and run** (done): homebrew packages, relocation, linking, the ARM CPU, and enough of the kernel for threads, locks, memory, files and the clock.
-2. **More kernel**: message pipes, read/write locks, timers, callbacks, loading extra modules, variable imports. Correct the self-test's differences from a real Vita.
+2. **More kernel**: read/write locks, timers, callbacks, loading extra modules, variable imports. Correct the self-test's differences from a real Vita.
 3. **An app** (first version done): Android with screen, buttons, touch and sound.
 4. **Sony's modules**: import decrypted modules and fonts from the user's own Vita, and run them on our kernel. Needs the compact relocation forms (2-9).
-5. **Graphics**: the GXM library and the GPU's shaders, translated to Vulkan. By far the biggest piece.
+5. **Graphics** (started: enough for SDL programs): the GXM library and the GPU's shaders, translated to Vulkan. By far the biggest piece.
 6. **Speed, compatibility, polish**, then desktop systems.
 
 # How it fits together
@@ -39,8 +39,24 @@ Still guesses, for the next version of the self-test:
 - `st_attr` for folders, and making, removing or renaming things in `app0:`
 - the smallest stack a thread can really have: 0x100 bytes is accepted, but how much do you get?
 
+Also unproven until `tests/graphics` has been run on a real Vita: every SEEN line in its `expected.txt` is only what VitaminK does. The ones most open to doubt are which way round culling goes, whether the viewport and clipping are reset by each scene, the odd texture orders (U8 variants, 5551), filtering when nothing's been asked for, and what the pipe modes mean.
+
+# Graphics
+
+| Part | Where |
+|---|---|
+| Compiled shaders: what's in the file | `src/gxm/gxp` |
+| Their instructions | `src/gxm/usse`, which describes each to a `Builder`. One builder writes Vulkan's shaders (`spirv`); the tests' one just does the sums. |
+| Textures and surfaces | `src/gxm/texture` |
+| Drawing, with Vulkan | `src/gxm/renderer` |
+| The SceGxm functions, and the queue of frames | `src/hle/gxm` |
+
+Each scene is drawn when it ends, waited for, and copied back into the Vita's own memory. That's simple and always right, but it's the first thing to change for speed.
+
+Shaders so far: arithmetic, dot products, reciprocals, logs, moves, packing and texture reads made before the shader starts. That's all of SDL's and 10 more of the 36 test programs. Still to do: comparing (group 48), paired instructions (20 and 28), textures read by the shader itself (E0), loading from memory (E8), repeated packing, branches, and throwing pixels away.
+
+Also still to do: smoothed edges, mipmaps, depth pictures (for shadows), keeping depth between scenes, 16-bit float surfaces, and textures in vertex shaders.
+
 # First big target: RetroBeeb
 
-RetroBeeb's Vita version is a 10 MB SDL program, and exercises most of what 2D homebrew needs. On 28 December 2026 it loads, starts, gets through its own setup and stops at its first screen texture. Of the 227 system functions it uses, 145 are still to do: 52 of those are GXM (graphics) and 32 networking. The rest are sound, dialogs, power, motion, camera, keyboard, mouse, and odds and ends of the kernel.
-
-SDL draws with a few small fixed shaders, so this needs only a corner of stage 5.
+It runs. All 227 system functions it uses are there, and it draws everything with real shaders. The network uses the host's own sockets. There's no camera or tilt sensor yet, and nothing is ever plugged in.

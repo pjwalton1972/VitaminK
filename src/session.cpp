@@ -88,7 +88,6 @@ bool Session::round() {
 Dialog Session::dialog() { std::lock_guard g(lock_); return state_ != State::Running || dialog_.done ? Dialog{} : dialog_; }
 void Session::answer(u64 id, int button, const std::string& text) { std::lock_guard g(lock_); if (dialog_.id == id) { dialog_.done = true; answers_.push_back({id, button, text}); } }
 std::string Session::page() { std::lock_guard g(lock_); return std::exchange(page_, {}); }
-void Session::motion(const float* a, const float* r) { std::lock_guard g(lock_); std::copy(a, a + 3, input_.accel); std::copy(r, r + 3, input_.gyro); }
 std::vector<std::string> Session::problems() {
     std::lock_guard g(lock_);
     if (state_ != State::Running) { problems_.clear(); for (auto& [n, c] : machine_->env.problems) problems_.push_back(n); }

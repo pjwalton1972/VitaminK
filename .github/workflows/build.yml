@@ -21,11 +21,11 @@ jobs:
           sudo install -d -o "$USER" "$(dirname "$VITASDK")"
           ./bootstrap-vitasdk.sh
           echo "$VITASDK/bin" >> "$GITHUB_PATH"
-      - run: cmake -S tests/selftest -B build-selftest && cmake --build build-selftest
+      - run: for t in selftest graphics; do cmake -S tests/$t -B build-$t && cmake --build build-$t && cp build-$t/vitamink-$t.vpk .; done
       - uses: actions/upload-artifact@v4
         with:
           name: vitamink-selftest
-          path: build-selftest/vitamink-selftest.vpk
+          path: vitamink-*.vpk
   emulator:
     needs: selftest
     strategy:
@@ -34,9 +34,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build zlib1g-dev libboost-dev
-      - run: cmake -B build -G Ninja && cmake --build build
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build zlib1g-dev libboost-dev libvulkan-dev mesa-vulkan-drivers
+      - run: cmake -B build -G Ninja && cmake --build build --target vitamink shader-tests && build/shader-tests
       - uses: actions/download-artifact@v4
         with:
           name: vitamink-selftest
       - run: build/vitamink --data "$RUNNER_TEMP/vita" --press 12:4000 vitamink-selftest.vpk | python3 tests/selftest/compare.py
+      - run: build/vitamink --data "$RUNNER_TEMP/vita" --press 20:8 --answer 2 --type Vita vitamink-graphics.vpk | python3 tests/graphics/compare.py

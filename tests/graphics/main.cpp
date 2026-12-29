@@ -99,7 +99,6 @@ static void shape(SceGxmPrimitiveType prim, std::vector<ColorVertex> v, SceGxmFr
 static void box(float x0, float y0, float x1, float y1, unsigned c, SceGxmFragmentProgram* f = nullptr) { shape(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, {{x0, y1, c}, {x1, y1, c}, {x0, y0, c}, {x1, y0, c}}, f); }
 static unsigned at(int x, int y) { return image[y * W + x]; }
 static void fill(unsigned v) { for (int i = 0; i < W * H; i++) image[i] = v; }
-static unsigned sum(const void* p, unsigned n) { unsigned h = 2166136261u; for (unsigned i = 0; i < n; i++) h = (h ^ ((const unsigned char*)p)[i]) * 16777619u; return h; }
 
 static void drawing() {
     begin(); clear(1, 0.5f, 0.25f, 1); end(); seen("clear to 1, .5, .25, 1", at(5, 5)); check("a clear reaches every corner", at(0, 0) == at(5, 5) && at(63, 63) == at(5, 5) && at(63, 0) == at(5, 5));

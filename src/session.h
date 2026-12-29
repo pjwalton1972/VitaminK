@@ -29,7 +29,6 @@ public:
     Dialog dialog();                            // what the program is asking; kind is None if it isn't
     void answer(u64 id, int button, const std::string& text);
     std::string page();                         // a web page it wants opened, once
-    void motion(const float* accel, const float* gyro); // in g, and radians a second
     float fps() const { return fps_; }          // frames the program made in the last second
     float load() const { return load_; }        // the most of a frame's time that the work took lately: 1 is all of it
     // Called on the machine's thread: once at the start with 0, then with each frame's work, in microseconds.

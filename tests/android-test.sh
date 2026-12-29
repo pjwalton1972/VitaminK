@@ -60,5 +60,20 @@ adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/g
 shot 18-selftest
 adb pull /sdcard/VitaminK/ux0/data/vitamink-selftest/results.txt shots/results.txt
 python3 tests/selftest/compare.py --slow < shots/results.txt
+# drawing, message boxes and the keyboard
+adb shell am force-stop $P; adb logcat -c
+adb push programs/vitamink-graphics.vpk /sdcard/VitaminK/games/graphics.vpk
+adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/games/graphics.vpk -t application/octet-stream -n $P/.MainActivity; sleep 25
+shot 19-message; key DPAD_DOWN BUTTON_A; sleep 3
+shot 20-keyboard; adb shell input text a; sleep 1; key ENTER; sleep 3
+shot 21-graphics
+adb logcat -d -s VitaminK | tail -20
+adb pull /sdcard/VitaminK/ux0/data/vitamink-graphics/results.txt shots/graphics.txt
+python3 tests/graphics/compare.py < shots/graphics.txt || echo "(not the same as on Linux)"
+if [ -f RetroBeeb.vpk ]; then
+  adb shell am force-stop $P; adb push RetroBeeb.vpk /sdcard/VitaminK/games/RetroBeeb.vpk
+  adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/games/RetroBeeb.vpk -t application/octet-stream -n $P/.MainActivity; sleep 30
+  shot 22-retrobeeb; key BUTTON_START; sleep 3; shot 23-retrobeeb-menu; alive
+fi
 adb logcat -d | grep -E "FATAL|Fatal signal" && exit 1
 true

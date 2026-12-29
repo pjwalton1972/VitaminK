@@ -31,7 +31,8 @@ jobs:
         run: |
           mkdir programs
           PATH="$VITASDK/bin:$PATH"
-          for p in demo selftest; do cmake -S tests/$p -B "$RUNNER_TEMP/$p" && cmake --build "$RUNNER_TEMP/$p" && cp "$RUNNER_TEMP/$p"/vitamink-$p.vpk programs/; done
+          for p in demo selftest graphics; do cmake -S tests/$p -B "$RUNNER_TEMP/$p" && cmake --build "$RUNNER_TEMP/$p" && cp "$RUNNER_TEMP/$p"/vitamink-$p.vpk programs/; done
+          curl -sfL -o RetroBeeb.vpk https://github.com/pjwalton1972/RetroBeeb-Public/releases/latest/download/RetroBeeb-Vita.vpk || rm -f RetroBeeb.vpk # a real program to try; not put in the app
           mkdir -p notices && cp LICENSE THIRD_PARTY.md notices/
       - name: Boost's headers, for dynarmic
         run: |

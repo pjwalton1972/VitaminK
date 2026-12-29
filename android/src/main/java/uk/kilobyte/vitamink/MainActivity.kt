@@ -4,6 +4,7 @@ package uk.kilobyte.vitamink
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -18,6 +19,8 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.InputFilter
+import android.text.InputType
 import android.view.Display
 import android.view.Gravity
 import android.view.InputDevice
@@ -29,6 +32,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
 import java.io.File
@@ -65,6 +70,9 @@ class MainActivity : Activity() {
     private var gamepad = false                // the last thing used
     private var cutouts = Rect()
     private var refresh = 0
+    private var asked = ""                     // what the program's asking, as last shown
+    private var asking = 0L                    // its number, while our panel shows it
+    private var typing: AlertDialog? = null
 
     private var keyBits = 0; private var hatBits = 0; private var triggerBits = 0; private var select = 0
     private val sticks = intArrayOf(128, 128, 128, 128)
@@ -143,14 +151,19 @@ class MainActivity : Activity() {
         super.onResume(); resumed = true
         hideSystemUi(window)
         placeScreens(); running(); loadHome()
-        handler.removeCallbacks(tick); handler.post(tick)
+        handler.removeCallbacks(tick); handler.post(tick); handler.removeCallbacks(listen); handler.post(listen)
     }
-    override fun onPause() { resumed = false; running(); handler.removeCallbacks(tick); shortcuts.clear(); super.onPause() }
+    override fun onPause() { resumed = false; running(); handler.removeCallbacks(tick); handler.removeCallbacks(listen); shortcuts.clear(); super.onPause() }
     override fun onDestroy() { if (isFinishing) Native.stop(); worker.shutdown(); super.onDestroy() }
     override fun onWindowFocusChanged(on: Boolean) { super.onWindowFocusChanged(on); if (on) hideSystemUi(window) }
     override fun onRequestPermissionsResult(code: Int, p: Array<String>, r: IntArray) { super.onRequestPermissionsResult(code, p, r); loadHome() }
 
-    private fun running() = Native.pause(!(resumed && playing != null && panel.visibility != View.VISIBLE))
+    private val broadcasts by lazy { (applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager)?.createMulticastLock("VitaminK")?.apply { setReferenceCounted(false) } }
+    private fun running() {
+        val on = resumed && playing != null
+        try { broadcasts?.let { if (on && !it.isHeld) it.acquire() else if (!on && it.isHeld) it.release() } } catch (_: Exception) {}
+        Native.pause(!(resumed && playing != null && (panel.visibility != View.VISIBLE || asking != 0L)))
+    }
 
     // ---- The two screens. The program goes on the bigger one unless they've been swapped.
     private fun other(): Display? = displays().getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull { it.displayId != windowManager.defaultDisplay.displayId }
@@ -247,7 +260,7 @@ class MainActivity : Activity() {
 
     private fun start(p: Program) {
         if (starting) return
-        starting = true
+        starting = true; forget()
         playing = p; told = false
         panel.visibility = View.GONE; placeScreens()
         val dir = folder
@@ -261,15 +274,58 @@ class MainActivity : Activity() {
         }
     }
     private fun stop() {
-        playing = null; shortcuts.clear(); keyBits = 0; hatBits = 0; triggerBits = 0
+        forget(); playing = null; shortcuts.clear(); keyBits = 0; hatBits = 0; triggerBits = 0
         panel.visibility = View.GONE; placeScreens(); loadHome()
         worker.execute { Native.stop() }
+    }
+
+    // ---- What the program asks: the Vita would draw these itself
+    private val listen = object : Runnable { override fun run() { handler.postDelayed(this, 100); if (playing != null && !starting) listenOnce() } }
+    private fun forget() { typing?.dismiss(); typing = null; asked = ""; asking = 0 }
+    private fun listenOnce() {
+        val page = Native.page()
+        if (page.startsWith("http://") || page.startsWith("https://")) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page))) } catch (_: Exception) {}
+        val all = Native.dialog()?.toString(Charsets.UTF_8)
+        if (all == null) { if (asked.isNotEmpty()) { val ours = asking != 0L; forget(); if (ours) { panel.visibility = View.GONE; hideSystemUi(window) }; running() }; return }
+        if (all == asked || (panel.visibility == View.VISIBLE && asking == 0L)) return // (our own menu's open: it can wait)
+        val p = all.split('\u0000'); val id = p[0].toLong(); asked = all
+        if (p[1] == "keyboard") return type(id, p[2], p[3], p[5].toInt(), p[6].toInt(), p[7] == "1", p[8] == "1")
+        val buttons = p.drop(9); val progress = p[4].toInt()
+        asking = id
+        panel(playing?.title ?: "", p[3] + if (progress >= 0) "\n\n$progress%" else "", buttons.mapIndexed { i, b -> Row(b) { reply(id, i + 1) } })
+    }
+    private fun reply(id: Long, button: Int, text: String = "") {
+        Native.answer(id, button, text.toByteArray()); forget()
+        if (panel.visibility == View.VISIBLE) panel.visibility = View.GONE
+        hideSystemUi(window); running()
+    }
+    private fun type(id: Long, title: String, text: String, longest: Int, kind: Int, secret: Boolean, lines: Boolean) {
+        val box = EditText(this).apply {
+            inputType = when { kind == 2 -> InputType.TYPE_CLASS_NUMBER; kind == 3 -> InputType.TYPE_CLASS_PHONE; secret -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                kind == 4 -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; kind == 5 -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                else -> InputType.TYPE_CLASS_TEXT or if (lines) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0 }
+            imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or if (lines) 0 else EditorInfo.IME_ACTION_DONE
+            filters = arrayOf(InputFilter.LengthFilter(longest)); setText(text); setSelection(this.text.length)
+        }
+        var done = false
+        fun finish(button: Int) { if (!done) { done = true; typing = null; reply(id, button, box.text.toString()) } }
+        if (!lines) box.setOnEditorActionListener { _, _, _ -> val d = typing; finish(1); d?.dismiss(); true }
+        typing = AlertDialog.Builder(this).setTitle(title).setView(FrameLayout(this).apply { val m = (20 * dp).toInt(); setPadding(m, 0, m, 0); addView(box) })
+            .setPositiveButton("OK") { _, _ -> finish(1) }.setNegativeButton("Cancel") { _, _ -> finish(0) }.setOnCancelListener { finish(0) }.create().also {
+                @Suppress("DEPRECATION") it.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                it.show(); box.requestFocus()
+            }
     }
 
     // ---- Menus
     private fun panel(title: String, text: String, rows: List<Row>, select: Int = 0) { panel.show(title, text, rows, select); running() }
     private fun say(title: String, text: String) = panel(title, text, listOf(Row("OK") { back() }))
     private fun back() {
+        if (asking != 0L) { // the last button is the one that says no, if any does
+            val n = asked.split('\u0000').size - 9
+            if (n > 0) reply(asking, n)
+            return
+        }
         if (playing != null && Native.state() != Native.RUNNING) return stop()
         panel.visibility = View.GONE; hideSystemUi(window); running()
     }
@@ -290,13 +346,15 @@ class MainActivity : Activity() {
     }
     private fun details() {
         val missing = Native.missing().trim().lines().filter { it.isNotEmpty() }
+        val problems = Native.problems().trim().lines().filter { it.isNotEmpty() }
         val printed = Native.printed().trim().lines().filter { it.isNotEmpty() }.takeLast(60)
         val again = { if (Native.state() == Native.RUNNING) menu() else ended() }
         panel("Details", if (missing.isEmpty()) "It hasn't asked for anything that VitaminK doesn't have." else "${missing.size} functions it asked for aren't in VitaminK yet.",
-            listOf(Row("Back") { again() }) + missing.map { Row(it.substringAfter(':'), it.substringBefore(':')) { again() } } + printed.map { Row(it, "Printed") { again() } })
+            listOf(Row("Back") { again() }) + problems.map { Row(it) { again() } } + missing.map { Row(it.substringAfter(':'), it.substringBefore(':')) { again() } } + printed.map { Row(it, "Printed") { again() } })
     }
     private fun ended() {
         val p = playing ?: return
+        forget()
         val failed = Native.state() == Native.FAILED
         panel(if (failed) "${p.title} stopped" else p.title, Native.ending(), listOf(Row("Back to the programs") { stop() }, Row("Run it again") { start(p) }, Row("Details") { details() }))
     }
