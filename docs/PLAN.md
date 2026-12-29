@@ -53,11 +53,15 @@ Also unproven until `tests/graphics` has been run on a real Vita: every SEEN lin
 
 Each scene is drawn when it ends, waited for, and copied back into the Vita's own memory. That's simple and always right, but it's the first thing to change for speed.
 
-Shaders so far: everything in 42 of the 43 test programs, each checked against its source: arithmetic, paired instructions, comparisons, forward branches (carried out as conditions), throwing pixels away, and reading textures. Still to do: loops, reading memory (which animated characters use), and whole-number arithmetic. Any instruction that isn't known is reported by name, and that object isn't drawn.
+Shaders so far: everything in the 43 test programs, each checked against its source: arithmetic, paired instructions, comparisons, forward branches (carried out as conditions), throwing pixels away, reading textures, reading uniform buffers from memory (which animated characters use), and the whole-number multiply-add that finds the place. Loops work too, but only on programs written by hand (`tests/shaders`), as none of the public ones has any; each is stopped after 65,536 rounds. Still to do: other whole-number and bitwise instructions, and reading a texture at a chosen level of detail. Any instruction that isn't known is reported by name, and that object isn't drawn.
 
 VitaGXM's five samples run: a lit cube, 300 moving blocks, sprites, video and shadows. Distances can be kept and read back.
 
-Also still to do: smoothed edges, mipmaps, 16-bit float surfaces, and textures in vertex shaders.
+Smoothed edges: the scene is drawn with two or four samples for each pixel (four, where the device has no two), and averaged at the end. Still to do: pictures and distances that keep every sample.
+
+Mipmaps: each smaller copy follows the one before; faces of cubes then start every 2048 bytes. How textures that aren't powers of two are laid out, when the smaller copies are used, and what the detail bias means, are our best guess until `tests/graphics` has been run on a real Vita.
+
+Also still to do: 16-bit float surfaces, and textures in vertex shaders.
 
 # Text
 

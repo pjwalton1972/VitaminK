@@ -28,7 +28,7 @@ By the Khronos Group, Apache-2.0 or MIT licence. Used when building, not include
 The shader translator in `src/gxm` was written from the Vita Development Wiki's SGX543 page (https://wiki.henkaku.xyz/vita/SGX543, CC BY 4.0), which `src/gxm/constants.inc` also takes its tables from, and from compiled shaders whose source is public.
 
 ## Shaders used only for testing
-`tests/shaders/programs/sdl_*.gxp` come from SDL (Copyright (C) 1997-2026 Sam Lantinga and contributors, zlib licence). `vita2d_*.gxp` come from libvita2d (https://github.com/xerpi/libvita2d), Copyright (c) 2015 Sergi Granell, MIT licence. The others there come from VitaGXM (https://github.com/hypnomalice/VitaGXM), by hypnomalice, MIT licence. None of them are part of the app, except that the graphics test that comes with it uses SDL's.
+`tests/shaders/programs/sdl_*.gxp` come from SDL (Copyright (C) 1997-2026 Sam Lantinga and contributors, zlib licence). `vita2d_*.gxp` come from libvita2d (https://github.com/xerpi/libvita2d), Copyright (c) 2015 Sergi Granell, MIT licence. The others there come from VitaGXM (https://github.com/hypnomalice/VitaGXM), by hypnomalice, MIT licence. None of them are part of the app, except that the graphics test that comes with it uses SDL's and VitaGXM's `skinned_lit_v`.
 
 ## Screen font
 `tests/selftest/font8x8.h` comes from the PSPSDK.
