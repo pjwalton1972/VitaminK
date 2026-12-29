@@ -27,6 +27,9 @@ struct Program {
     std::map<u32, u32> samplers;                    // secondary attribute -> the texture unit whose description starts there
     struct Read { u32 unit; bool cube; }; std::vector<Read> reads; // textures that the code itself reads
     struct Result { u32 reg = 0, type = 1, components = 4; } result; // a fragment program's colour, in the primary attributes; types as in Parameter
+    // Buffers that the code reads from memory itself, laid out one after another as it will see them. `reg` is the secondary attribute that
+    // holds the address, less a little (`bias`); `at` is where we put it, in bytes. The first 16 bytes are kept as zeros, for reads that miss.
+    struct Block { u32 index, reg; i32 bias; u32 at, size; }; std::vector<Block> blocks; u32 blocks_size = 16;
     u32 pa_count, sa_count, default_uniforms;       // the last in registers
     u32 varyings_out, coords_out;                   // which outputs a vertex program has
     struct Out { int position, color[2], fog, coord[10], coord_n[10], psize; u32 total; } out{};

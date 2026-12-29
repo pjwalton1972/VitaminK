@@ -6,7 +6,7 @@
 #include <map>
 
 struct Numbers final : usse::Builder {
-    std::vector<u32> v{0}; std::map<u64, u32> regs; bool preds[4]{}, killed = false;
+    std::vector<u32> v{0}; std::map<u64, u32> regs; std::map<u32, bool> preds; Bytes blocks; int rounds = 0; bool killed = false;
     std::function<void(u32 unit, const float* xyz, float* rgba)> texture;
     static float fl(u32 b) { float x; std::memcpy(&x, &b, 4); return x; }
     static u32 bi(float x) { u32 b; std::memcpy(&b, &x, 4); return b; }
@@ -29,8 +29,8 @@ struct Numbers final : usse::Builder {
 
     u32 load(usse::Bank b, u32 n) override { return put(regs[key(b, n)]); }
     void store(usse::Bank b, u32 n, u32 x) override { regs[key(b, n)] = v[x]; }
-    u32 load_pred(u32 n) override { return put(u32(preds[n & 3])); }
-    void store_pred(u32 n, u32 x) override { preds[n & 3] = v[x]; }
+    u32 load_pred(u32 n) override { return put(u32(preds[n])); }
+    void store_pred(u32 n, u32 x) override { preds[n] = v[x]; }
     u32 constant(u32 b) override { return put(b); }
     u32 as_float(u32 x) override { return x; }
     u32 as_bits(u32 x) override { return x; }
@@ -48,7 +48,7 @@ struct Numbers final : usse::Builder {
     u32 compare_int(Cmp op, u32 a, u32 b) override { return put(u32(cmp(op, i32(v[a]), i32(v[b])))); }
     u32 u2(U2 op, u32 a, u32 c) override {
         u32 x = v[a], y = v[c];
-        switch (op) { case U2::Add: return put(x + y); case U2::And: return put(x & y); case U2::Or: return put(x | y); case U2::Xor: return put(x ^ y); case U2::Shl: return put(y > 31 ? 0u : x << y); case U2::Shr: return put(y > 31 ? 0u : x >> y); default: return put(u32(i32(x) >> std::min(y, 31u))); }
+        switch (op) { case U2::Mul: return put(x * y); case U2::Add: return put(x + y); case U2::And: return put(x & y); case U2::Or: return put(x | y); case U2::Xor: return put(x ^ y); case U2::Shl: return put(y > 31 ? 0u : x << y); case U2::Shr: return put(y > 31 ? 0u : x >> y); default: return put(u32(i32(x) >> std::min(y, 31u))); }
     }
     u32 to_int(u32 a, bool s) override { return put(s ? u32(i32(F(a))) : u32(F(a))); }
     u32 from_int(u32 a, bool s) override { return put(s ? float(i32(v[a])) : float(v[a])); }
@@ -56,5 +56,8 @@ struct Numbers final : usse::Builder {
     u32 logic_and(u32 a, u32 b) override { return put(u32(v[a] && v[b])); }
     u32 select(u32 c, u32 a, u32 b) override { return v[c] ? a : b; }
     void sample(u32 unit, u32, bool, const u32* c, u32* out) override { float xyz[3] = {F(c[0]), F(c[1]), F(c[2])}, r[4]; texture(unit, xyz, r); for (int i = 0; i < 4; i++) out[i] = put(r[i]); }
+    u32 memory(u32 a) override { u32 x = 0, at = v[a] & ~3u; if (at + 4 <= blocks.size()) std::memcpy(&x, &blocks[at], 4); return put(x); }
+    void loop_begin() override {}
+    bool loop_end(u32 c) override { return v[c] && ++rounds < 100000; }
     void kill(u32 c) override { killed |= !c || v[c]; }
 };

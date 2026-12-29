@@ -112,7 +112,7 @@ private:
         if (!n) throw Error("Vulkan found no graphics processor");
         VkPhysicalDeviceProperties props{}; int best = -1;
         for (auto p : all) { VkPhysicalDeviceProperties q; vkGetPhysicalDeviceProperties(p, &q); int score = q.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : q.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : q.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0 : 1; if (score > best) { best = score; phy_ = p; props = q; } }
-        name_ = props.deviceName; ubo_align_ = std::max<VkDeviceSize>(16, props.limits.minUniformBufferOffsetAlignment); ubo_max_ = std::min<u32>(65536, props.limits.maxUniformBufferRange);
+        name_ = props.deviceName; ubo_align_ = std::max({VkDeviceSize(16), props.limits.minUniformBufferOffsetAlignment, props.limits.minStorageBufferOffsetAlignment}); ubo_max_ = std::min<u32>(65536, props.limits.maxUniformBufferRange);
         vkGetPhysicalDeviceMemoryProperties(phy_, &memory_);
         vkGetPhysicalDeviceQueueFamilyProperties(phy_, &n, nullptr); std::vector<VkQueueFamilyProperties> q(n); vkGetPhysicalDeviceQueueFamilyProperties(phy_, &n, q.data());
         u32 family = 0; while (family < n && !(q[family].queueFlags & VK_QUEUE_GRAPHICS_BIT)) family++;
@@ -147,10 +147,11 @@ private:
             check(vkCreateRenderPass(dev_, &rp, nullptr, &pass_[k]), "make a render pass");
         }
 
-        VkDescriptorSetLayoutBinding lb[2 + spirv::TEXTURES];
+        VkDescriptorSetLayoutBinding lb[4 + spirv::TEXTURES];
         lb[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr}; lb[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         for (u32 i = 0; i < spirv::TEXTURES; i++) lb[2 + i] = {2 + i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-        VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = 2 + spirv::TEXTURES; li.pBindings = lb; check(vkCreateDescriptorSetLayout(dev_, &li, nullptr, &set_layout_), "make a layout");
+        for (u32 i : {spirv::VERTEX_MEMORY, spirv::FRAGMENT_MEMORY}) lb[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1, VkShaderStageFlags(i == spirv::VERTEX_MEMORY ? VK_SHADER_STAGE_VERTEX_BIT : VK_SHADER_STAGE_FRAGMENT_BIT), nullptr};
+        VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = 4 + spirv::TEXTURES; li.pBindings = lb; check(vkCreateDescriptorSetLayout(dev_, &li, nullptr, &set_layout_), "make a layout");
         VkPushConstantRange pr{VK_SHADER_STAGE_VERTEX_BIT, 0, 32}; VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; pl.setLayoutCount = 1; pl.pSetLayouts = &set_layout_; pl.pushConstantRangeCount = 1; pl.pPushConstantRanges = &pr;
         check(vkCreatePipelineLayout(dev_, &pl, nullptr, &layout_), "make a layout");
     }
@@ -200,7 +201,7 @@ private:
     // Space for this scene's vertices, uniforms and pictures
     Buffer& take(VkDeviceSize n, VkDeviceSize align, VkDeviceSize& off) {
         for (;; chunk_++) {
-            if (chunk_ == chunks_.size()) chunks_.push_back(buffer(std::max(n, CHUNK), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT));
+            if (chunk_ == chunks_.size()) chunks_.push_back(buffer(std::max(n, CHUNK), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT));
             Buffer& c = chunks_[chunk_]; off = (c.used + align - 1) / align * align;
             if (off + n <= c.size) { c.used = off + n; return c; }
         }
@@ -328,8 +329,8 @@ private:
     VkDescriptorSet new_set() {
         for (;; pool_i_++) {
             if (pool_i_ == pools_.size()) {
-                VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1024}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512 * spirv::TEXTURES}};
-                VkDescriptorPoolCreateInfo i{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; i.maxSets = 512; i.poolSizeCount = 2; i.pPoolSizes = ps; VkDescriptorPool p; check(vkCreateDescriptorPool(dev_, &i, nullptr, &p), "make a pool"); pools_.push_back(p);
+                VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1024}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512 * spirv::TEXTURES}};
+                VkDescriptorPoolCreateInfo i{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; i.maxSets = 512; i.poolSizeCount = 3; i.pPoolSizes = ps; VkDescriptorPool p; check(vkCreateDescriptorPool(dev_, &i, nullptr, &p), "make a pool"); pools_.push_back(p);
             }
             VkDescriptorSetAllocateInfo a{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; a.descriptorPool = pools_[pool_i_]; a.descriptorSetCount = 1; a.pSetLayouts = &set_layout_;
             VkDescriptorSet s; if (vkAllocateDescriptorSets(dev_, &a, &s) == VK_SUCCESS) return s;
@@ -339,6 +340,16 @@ private:
         VkDeviceSize n = std::max(16u, (regs * 4 + 15) & ~15u), off; if (n > ubo_max_) throw Error("a program with more uniforms than this device allows");
         Buffer& b = take(n, ubo_align_, off); std::memset(b.p + off, 0, n);
         if (addr && regs) std::memcpy(b.p + off, mem_.host(addr, regs * 4), regs * 4);
+        return {b.b, u32(off)};
+    }
+    // The buffers that a program reads for itself, one after another as gxp::Program::blocks says.
+    std::pair<VkBuffer, u32> blocks(const gxp::Program& p, const u32* from, u32 defaults) {
+        if (p.blocks_size > 128 << 20) throw Error("a program with too many uniform buffers");
+        VkDeviceSize off; Buffer& b = take(p.blocks_size, ubo_align_, off); std::memset(b.p + off, 0, 16);
+        for (auto& k : p.blocks) {
+            u32 a = k.index == gxp::Program::DEFAULT_UNIFORMS ? defaults : from && k.index < 14 ? from[k.index] : 0; u8* to = b.p + off + k.at;
+            if (!a) std::memset(to, 0, k.size); else std::memcpy(to, mem_.host(a, k.size), k.size);
+        }
         return {b.b, u32(off)};
     }
     void put(const Draw& d) {
@@ -357,8 +368,9 @@ private:
             std::memcpy(b.p + off, mem_.host(d.streams[i] + first * stride, u32(bytes)), bytes); vbs.push_back({i, {b.b, off}});
         }
         auto vu = uniforms(d.vertex_uniforms, d.vp->code->default_uniforms), fu = uniforms(d.fragment_uniforms, d.fp->code->default_uniforms);
+        auto vm = blocks(*d.vp->code, d.vertex_blocks, d.vertex_uniforms), fm = blocks(*d.fp->code, d.fragment_blocks, d.fragment_uniforms);
         // Textures: those the program names
-        std::vector<u64> key{u64(vu.first), u64(fu.first), d.vp->code->default_uniforms, d.fp->code->default_uniforms}; std::vector<VkDescriptorImageInfo> ii; std::vector<u32> units; ii.reserve(16);
+        std::vector<u64> key{u64(vu.first), u64(fu.first), u64(vm.first), u64(fm.first), d.vp->code->default_uniforms, d.fp->code->default_uniforms, d.vp->code->blocks_size, d.fp->code->blocks_size}; std::vector<VkDescriptorImageInfo> ii; std::vector<u32> units; ii.reserve(16);
         auto need = [&](u32 unit, bool cube) {
             if (unit >= 16 || std::find(units.begin(), units.end(), unit) != units.end()) return;
             Cached& t = texture(d.textures[unit]); if (t.bad) throw Error("a texture that can't be used"); if (t.cube != cube) throw Error("a cube texture where a flat one should be, or the other way about");
@@ -367,13 +379,13 @@ private:
         for (auto& i : d.fp->code->reads) need(i.unit, i.cube);
         if (!d.vp->code->reads.empty()) throw Error("a vertex program that reads a texture isn't handled yet");
         if (key != set_key_) {
-            set_ = new_set(); set_key_ = key; std::vector<VkWriteDescriptorSet> w; VkDescriptorBufferInfo bi[2] = {{vu.first, 0, std::max(16u, (d.vp->code->default_uniforms * 4 + 15) & ~15u)}, {fu.first, 0, std::max(16u, (d.fp->code->default_uniforms * 4 + 15) & ~15u)}};
-            for (u32 i = 0; i < 2; i++) { VkWriteDescriptorSet x{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; x.dstSet = set_; x.dstBinding = i; x.descriptorCount = 1; x.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC; x.pBufferInfo = &bi[i]; w.push_back(x); }
+            set_ = new_set(); set_key_ = key; std::vector<VkWriteDescriptorSet> w; VkDescriptorBufferInfo bi[4] = {{vu.first, 0, std::max(16u, (d.vp->code->default_uniforms * 4 + 15) & ~15u)}, {fu.first, 0, std::max(16u, (d.fp->code->default_uniforms * 4 + 15) & ~15u)}, {vm.first, 0, d.vp->code->blocks_size}, {fm.first, 0, d.fp->code->blocks_size}};
+            for (u32 i = 0; i < 4; i++) { VkWriteDescriptorSet x{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; x.dstSet = set_; x.dstBinding = i < 2 ? i : spirv::VERTEX_MEMORY + i - 2; x.descriptorCount = 1; x.descriptorType = i < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC; x.pBufferInfo = &bi[i]; w.push_back(x); }
             for (u32 i = 0; i < units.size(); i++) { VkWriteDescriptorSet x{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; x.dstSet = set_; x.dstBinding = 2 + units[i]; x.descriptorCount = 1; x.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; x.pImageInfo = &ii[i]; w.push_back(x); }
             vkUpdateDescriptorSets(dev_, u32(w.size()), w.data(), 0, nullptr);
         }
         if (p != bound_pipeline_) { vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p); bound_pipeline_ = p; }
-        u32 dyn[2] = {vu.second, fu.second}; vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 2, dyn);
+        u32 dyn[4] = {vu.second, fu.second, vm.second, fm.second}; vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 4, dyn);
         for (auto& [i, b] : vbs) vkCmdBindVertexBuffers(c, i, 1, &b.first, &b.second);
         vkCmdBindIndexBuffer(c, ibuf, ioff, d.index_format ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
         // Vulkan's clip space, from the Vita's: window = offset + scale * position / w

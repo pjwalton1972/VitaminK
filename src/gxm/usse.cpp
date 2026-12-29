@@ -28,16 +28,21 @@ struct Translator {
     enum : u32 { SRC2, SRC1, SRC0, DEST };
     // How a repeated instruction steps through registers: for each source and the destination, either an
     // amount to add each time, or (where `listed`) four 2-bit offsets, one for each time round.
-    u8 steps[4] = {1, 1, 1, 1}; u32 listed = 0;
-    const std::map<u32, u32>* samplers = nullptr;       // which texture each group of secondary registers describes
-    // Branches only ever go forward so far. Rather than really jumping, everything between is carried out with its
-    // results thrown away for whoever jumped: `skips` has where each jump lands, and who took it.
-    size_t at = 0; std::vector<std::pair<size_t, V>> skips; V live = 0; bool guarded = false; bool jumped = false;
+    std::array<u8, 4> steps{1, 1, 1, 1}; u32 listed = 0;
+    bool reads_memory = false; const std::map<u32, u32>* samplers = nullptr;       // which texture each group of secondary registers describes
+    // Forward branches don't really jump: everything between is carried out with its results thrown away for whoever
+    // jumped. Each has a flag (kept with the predicates, after the real ones) that's set by jumping and cleared on landing.
+    // Backward ones are loops, found before starting. Leaving a loop early is a forward jump past its end.
+    struct Skip { size_t to; u32 flag; };
+    size_t at = 0; std::vector<Skip> skips; V live = 0; bool guarded = false, stale = false;
     void settle() {                                      // before each instruction
-        if (!std::erase_if(skips, [this](auto& s) { return s.first <= at; }) && !jumped) return;
-        guarded = !skips.empty(); jumped = false;
-        for (size_t i = 0; i < skips.size(); i++) { V n = b.logic_not(skips[i].second); live = i ? b.logic_and(live, n) : n; }
+        for (size_t i = 0; i < skips.size();) if (skips[i].to <= at) { b.store_pred(skips[i].flag, never()); skips.erase(skips.begin() + std::ptrdiff_t(i)); stale = true; } else i++;
+        if (!stale) return;
+        guarded = !skips.empty(); stale = false;
+        for (size_t i = 0; i < skips.size(); i++) { V n = b.logic_not(b.load_pred(skips[i].flag)); live = i ? b.logic_and(live, n) : n; }
     }
+    V always() { return b.compare_int(Cmp::Eq, b.constant(0), b.constant(0)); }
+    V never() { return b.compare_int(Cmp::Ne, b.constant(0), b.constant(0)); }
     // Whether this instruction counts: its own predicate, and not having been jumped over. False if it always does.
     bool condition(V& c) { if (has_pred && guarded) c = b.logic_and(pred, live); else if (has_pred) c = pred; else if (guarded) c = live; return has_pred || guarded; }
     Operand advance(Operand o, u32 slot, u32 i, u32 unit = 2) const {
@@ -369,19 +374,47 @@ struct Translator {
     void control() {
         u32 hi = u32(w >> 32), kind = hi & 0xFFF00000;
         if (kind == 0xFA400000) return;                                    // the start of a part
-        if (kind == 0xFA100000) { for (int i = 0; i < 4; i++) steps[i] = u8(w >> (i * 8)); listed = hi & 15; return; }
+        if (kind == 0xFA100000) { for (size_t i = 0; i < 4; i++) steps[i] = u8(w >> (i * 8)); listed = hi & 15; return; }
         if (kind == 0xFB200000) return;                                    // hand over the vertex
         if (kind == 0xF9200000) return;                                    // wait for a texture or memory
         if (kind == 0xF9300000) {
             u32 p = h(10, 9); has_pred = p != 0; if (p) { pred = b.load_pred(p == 2); if (p != 3) pred = b.logic_not(pred); }
             V c = 0; b.kill(condition(c) ? c : 0); return;
         }
-        if (h(21, 20) || (h(8, 6) != 1 && h(8, 6) != 5)) unknown("a control instruction");
+        if (h(22, 20) || (h(8, 6) != 1 && h(8, 6) != 5)) unknown("a control instruction");
         if (hb(8)) return;                                                 // nothing, or the end of a part
         predicate3(h(26, 24));
-        i32 by = i32(f(19, 0) << 12) >> 12; if (by <= 0) unknown("a loop");
-        V c; if (!condition(c)) c = b.compare_int(Cmp::Eq, b.constant(0), b.constant(0));
-        skips.push_back({at + size_t(by), c}); jumped = true;
+        i32 by = distance(w); V c; if (!condition(c)) c = always();
+        if (by <= 0) { again = c; return; }
+        b.store_pred(u32(at) + 4, c); skips.push_back({at + size_t(by), u32(at) + 4}); stale = true;
+    }
+
+    static i32 distance(u64 word) { return i32(u32(word) << 12) >> 12; }
+    static bool is_branch(u64 word) { u32 hi = u32(word >> 32); return hi >> 27 == 0x1F && !(hi >> 20 & 7) && (hi >> 6 & 7) == 1; }
+    V again = 0;
+
+    // ---- 0xA8: whole numbers: 16 bits times 16 bits, plus 32
+    static Bank plain(bool wide, bool high) { return wide ? (high ? Bank::SA : Bank::O) : high ? Bank::PA : Bank::R; }
+    V whole(const Operand& o) { if (o.bank == Bank::Imm) return b.constant(o.n); if (o.bank == Bank::Const || o.bank == Bank::I) unknown("whole numbers from here"); return b.load(o.bank, o.n); }
+    void whole_mad() {
+        u32 p = h(26, 25); has_pred = p != 0; if (p) { pred = b.load_pred(p == 2); if (p == 3) pred = b.logic_not(pred); }
+        if (!hb(7) || !hb(23) || hb(10) || h(22, 19) || h(15, 12) || h(9, 8) || h(6, 3)) unknown("whole-number arithmetic of this kind");
+        auto low = [&](V v, bool high) { return b.u2(hb(11) ? Builder::U2::Asr : Builder::U2::Shr, high ? v : b.u2(Builder::U2::Shl, v, b.constant(16)), b.constant(16)); };
+        Operand s0{main(plain(hb(18), hb(2))), f(20, 14)}, s1 = source7(f(31, 30), hb(17), f(13, 7), 1), s2 = source7(f(29, 28), hb(16), f(6, 0), 1), d = dest7(h(1, 0), false, f(27, 21), 1);
+        if (d.bank == Bank::I) unknown("whole numbers to an internal register");
+        put(d.bank, d.n, b.u2(Builder::U2::Add, b.u2(Builder::U2::Mul, low(whole(s0), hb(24)), low(whole(s1), false)), whole(s2)));
+    }
+
+    // ---- 0xE8: read memory, one or more registers' worth
+    void read_memory() {
+        predicate3(h(26, 24));
+        if (!hb(23) || h(22, 19) || h(11, 8) || h(6, 3) || hb(1) || !hb(17) || f(31, 30) != 2 || !hb(16) || f(29, 28) != 2 || f(6, 0)) unknown("a read from memory of this kind");
+        if (!reads_memory) unknown("a read from memory that isn't a uniform buffer");
+        Operand s{main(plain(hb(18), hb(2))), f(20, 14)}, d{hb(7) ? main(Bank::PA) : Bank::R, f(27, 21)};
+        u32 n = h(15, 12) + 1; V from = whole(s), got[16];
+        // The address is moved on before each read, which is why the hardware's given one that's 4 too low.
+        for (u32 i = 0; i < n; i++) got[i] = b.memory(b.u2(Builder::U2::Add, from, b.constant((f(13, 7) + i + 1) * 4)));
+        for (u32 i = 0; i < n; i++) put(d.bank, d.n + i, got[i]);
     }
 
     void one(u64 word) {
@@ -397,7 +430,9 @@ struct Translator {
         case 0x08: return pack();
         case 0x09: return test();
         case 0x0A: return bitwise();
+        case 0x15: return whole_mad();
         case 0x1C: return texture();
+        case 0x1D: return read_memory();
         case 0x1F: return control();
         default: unknown(fmt("group %02x", op << 3).c_str());
         }
@@ -405,7 +440,24 @@ struct Translator {
 };
 
 void translate(const gxp::Program& p, bool secondary, Builder& b) {
-    Translator t{b, secondary}; t.samplers = &p.samplers;
-    for (u64 w : secondary ? p.secondary : p.primary) { t.one(w); t.at++; }
+    Translator t{b, secondary}; t.samplers = &p.samplers; t.reads_memory = !p.blocks.empty(); const auto& code = secondary ? p.secondary : p.primary;
+    // The loops, in order of where they start, outer ones first. Each has to be wholly inside the one round it.
+    struct Loop { size_t from, to; }; std::vector<Loop> loops;
+    for (size_t i = 0; i < code.size(); i++) if (Translator::is_branch(code[i])) if (i32 by = Translator::distance(code[i]); by <= 0) {
+        if (size_t(-by) > i) throw Error("a shader that jumps out of itself");
+        loops.push_back({i - size_t(-by), i}); }
+    std::stable_sort(loops.begin(), loops.end(), [](auto& x, auto& y) { return x.from != y.from ? x.from < y.from : x.to > y.to; });
+    for (auto& x : loops) for (auto& y : loops) if (x.from < y.from && y.from <= x.to && y.to > x.to) throw Error("a shader whose loops overlap isn't handled yet");
+    struct Open { Loop loop; size_t next; std::vector<Translator::Skip> skips; std::array<u8, 4> steps; u32 listed; }; std::vector<Open> open; size_t next = 0;
+    while (t.at < code.size()) {
+        for (; next < loops.size() && loops[next].from == t.at; t.stale = true) { b.loop_begin(); open.push_back({loops[next], next + 1, t.skips, t.steps, t.listed}); next++; }
+        t.again = 0; t.one(code[t.at]);
+        if (!open.empty() && open.back().loop.to == t.at) {
+            t.stale = true;
+            if (b.loop_end(t.again)) { Open& o = open.back(); t.at = o.loop.from; next = o.next; t.skips = o.skips; t.steps = o.steps; t.listed = o.listed; continue; }
+            open.pop_back();
+        }
+        t.at++;
+    }
 }
 }

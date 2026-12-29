@@ -8,11 +8,11 @@ using usse::Bank; using Words = std::vector<u32>;
 
 enum Op : u16 {
     ExtInstImport = 11, ExtInst = 12, MemoryModel = 14, EntryPoint = 15, ExecutionMode = 16, Capability = 17, TypeVoid = 19, TypeBool = 20, TypeInt = 21, TypeFloat = 22, TypeVector = 23,
-    TypeImage = 25, TypeSampledImage = 27, TypeArray = 28, TypeStruct = 30, TypePointer = 32, TypeFunction = 33, ConstantTrue = 41, Constant = 43, Function = 54, FunctionEnd = 56, Variable = 59,
+    TypeImage = 25, TypeSampledImage = 27, TypeArray = 28, TypeRuntimeArray = 29, TypeStruct = 30, TypePointer = 32, TypeFunction = 33, ConstantTrue = 41, Constant = 43, Function = 54, FunctionEnd = 56, Variable = 59,
     Load = 61, Store = 62, AccessChain = 65, Decorate = 71, MemberDecorate = 72, CompositeConstruct = 80, CompositeExtract = 81, SampleImplicit = 87, SampleExplicit = 88,
-    ConvertFToU = 109, ConvertFToS = 110, ConvertSToF = 111, ConvertUToF = 112, Bitcast = 124, FNegate = 127, IAdd = 128, FAdd = 129, FMul = 133, FDiv = 136, LogicalAnd = 167, LogicalNot = 168, Select = 169,
-    IEqual = 170, INotEqual = 171, SGreater = 173, SGreaterEqual = 175, SLess = 177, SLessEqual = 179, FEqual = 180, FUnordNotEqual = 183, FLess = 184, FGreater = 186, FLessEqual = 188, FGreaterEqual = 190,
-    ShiftRight = 194, ShiftRightSigned = 195, ShiftLeft = 196, BitOr = 197, BitXor = 198, BitAnd = 199, DPdx = 207, DPdy = 208, SelectionMerge = 247, Label = 248, Branch = 249, BranchConditional = 250, Kill = 252, Return = 253,
+    ConvertFToU = 109, ConvertFToS = 110, ConvertSToF = 111, ConvertUToF = 112, Bitcast = 124, FNegate = 127, IAdd = 128, FAdd = 129, IMul = 132, FMul = 133, FDiv = 136, LogicalAnd = 167, LogicalNot = 168, Select = 169,
+    IEqual = 170, INotEqual = 171, ULess = 176, SGreater = 173, SGreaterEqual = 175, SLess = 177, SLessEqual = 179, FEqual = 180, FUnordNotEqual = 183, FLess = 184, FGreater = 186, FLessEqual = 188, FGreaterEqual = 190,
+    ShiftRight = 194, ShiftRightSigned = 195, ShiftLeft = 196, BitOr = 197, BitXor = 198, BitAnd = 199, DPdx = 207, DPdy = 208, LoopMerge = 246, SelectionMerge = 247, Label = 248, Branch = 249, BranchConditional = 250, Kill = 252, Return = 253,
 };
 enum Std : u32 { RoundEven = 2, FAbs = 4, Floor = 8, Fract = 10, Exp2 = 29, Log2 = 30, InverseSqrt = 32, FMin = 37, FMax = 40, Fma = 50, PackHalf = 58, UnpackHalf = 62 };
 enum Storage : u32 { UniformConstant = 0, Input = 1, Uniform = 2, Output = 3, Private = 6, PushConstant = 9 };
@@ -57,7 +57,7 @@ public:
     const std::map<std::pair<Bank, u32>, u32>& regs() const { return regs_; }
     u32 load(Bank b, u32 n) override { return load_var(u32_, reg(b, n)); }
     void store(Bank b, u32 n, u32 x) override { store_var(reg(b, n), x); }
-    u32 pred(u32 n) { u32& v = preds_[n & 3]; if (!v) v = variable(Private, bool_); return v; }
+    u32 pred(u32 n) { u32& v = preds_[n]; if (!v) v = variable(Private, bool_); return v; }
     u32 load_pred(u32 n) override { return load_var(bool_, pred(n)); }
     void store_pred(u32 n, u32 x) override { store_var(pred(n), x); }
 
@@ -78,7 +78,7 @@ public:
     u32 mad(u32 a, u32 b, u32 c) override { return op(FAdd, f32_, {op(FMul, f32_, {a, b}), c}); }
     u32 compare(Cmp c, u32 a, u32 b) override { static const Op o[] = {FLess, FLessEqual, FEqual, FUnordNotEqual, FGreater, FGreaterEqual}; return op(o[int(c)], bool_, {a, b}); }
     u32 compare_int(Cmp c, u32 a, u32 b) override { static const Op o[] = {SLess, SLessEqual, IEqual, INotEqual, SGreater, SGreaterEqual}; return op(o[int(c)], bool_, {a, b}); }
-    u32 u2(U2 f, u32 a, u32 b) override { static const Op o[] = {IAdd, BitAnd, BitOr, BitXor, ShiftLeft, ShiftRight, ShiftRightSigned}; return op(o[int(f)], u32_, {a, b}); }
+    u32 u2(U2 f, u32 a, u32 b) override { static const Op o[] = {IMul, IAdd, BitAnd, BitOr, BitXor, ShiftLeft, ShiftRight, ShiftRightSigned}; return op(o[int(f)], u32_, {a, b}); }
     u32 to_int(u32 a, bool s) override { return s ? op(Bitcast, u32_, {op(ConvertFToS, i32_, {a})}) : op(ConvertFToU, u32_, {a}); }
     u32 from_int(u32 a, bool s) override { return op(s ? ConvertSToF : ConvertUToF, f32_, {a}); }
     u32 logic_not(u32 a) override { return op(LogicalNot, bool_, {a}); }
@@ -103,6 +103,27 @@ public:
         emit(*cur_, SelectionMerge, {on, 0}); emit(*cur_, BranchConditional, {c, yes, on}); emit(*cur_, Label, {yes}); emit(*cur_, Kill, Words{}); emit(*cur_, Label, {on});
     }
 
+    // The program's memory: a read-only list of words. The first is always zero, and stands for anywhere outside it.
+    u32 memory(u32 a) override {
+        if (!memory_) {
+            u32 arr = id(); emit(types_, TypeRuntimeArray, {arr, u32_}); decorate(arr, {6, 4}); u32 st = id(); emit(types_, TypeStruct, {st, arr}); decorate(st, {3}); emit(decorations_, MemberDecorate, {st, 0, 35, 0}); emit(decorations_, MemberDecorate, {st, 0, 24});
+            memory_ = variable(Uniform, st); decorate(memory_, {34, 0}); decorate(memory_, {33, fragment_ ? FRAGMENT_MEMORY : VERTEX_MEMORY});
+        }
+        u32 n = op(ShiftRight, u32_, {a, const_u(2)}); n = op(Select, u32_, {op(ULess, bool_, {n, const_u(memory_size / 4)}), n, const_u(0)});
+        return load_var(u32_, op(AccessChain, pointer(Uniform, u32_), {memory_, const_u(0), n}));
+    }
+    u32 memory_size = 0;
+    // Loops, with a limit: a graphics chip that never finishes takes the whole app with it.
+    void loop_begin() override {
+        Loop l{id(), id(), id(), variable(Private, u32_)}; u32 body = id(); store_var(l.count, const_u(0));
+        emit(*cur_, Branch, {l.head}); emit(*cur_, Label, {l.head}); emit(*cur_, LoopMerge, {l.out, l.more, 0}); emit(*cur_, Branch, {body}); emit(*cur_, Label, {body}); loops_.push_back(l);
+    }
+    bool loop_end(u32 again) override {
+        Loop l = loops_.back(); loops_.pop_back(); emit(*cur_, Branch, {l.more}); emit(*cur_, Label, {l.more});
+        u32 n = op(IAdd, u32_, {load_var(u32_, l.count), const_u(1)}); store_var(l.count, n); u32 c = op(LogicalAnd, bool_, {again, op(ULess, bool_, {n, const_u(65536)})});
+        emit(*cur_, BranchConditional, {c, l.head, l.out}); emit(*cur_, Label, {l.out}); return false;
+    }
+
     void in_prologue() { cur_ = &prologue_; }
     void in_body() { cur_ = &body_; }
     Words finish() {
@@ -124,13 +145,14 @@ public:
 private:
     // Floats and raw bits are kept apart by SPIR-V, so select has to know which it was given.
     bool is_float(u32 v) {
-        for (size_t i = scanned_[cur_ == &body_]; i < cur_->size();) { u32 h = (*cur_)[i], n = h >> 16, o = h & 0xFFFF; if (n >= 3 && o != Store && o != EntryPoint && o < 247) kinds_[(*cur_)[i + 2]] = (*cur_)[i + 1]; i += n; scanned_[cur_ == &body_] = i; }
+        for (size_t i = scanned_[cur_ == &body_]; i < cur_->size();) { u32 h = (*cur_)[i], n = h >> 16, o = h & 0xFFFF; if (n >= 3 && o != Store && o != EntryPoint && o < 246) kinds_[(*cur_)[i + 2]] = (*cur_)[i + 1]; i += n; scanned_[cur_ == &body_] = i; }
         auto it = kinds_.find(v); if (it != kinds_.end()) return it->second == f32_;
         for (auto& [b, c] : floats_) if (c == v) return true;
         return false;
     }
-    bool fragment_; u32 next_ = 1, glsl_, true_ = 0; Words prologue_, body_, *cur_; std::vector<u32> interface_;
-    std::map<std::pair<u32, u32>, u32> pointers_; std::map<u32, u32> uints_, floats_, textures_, sampled_, kinds_; std::map<std::pair<Bank, u32>, u32> regs_; u32 preds_[4]{}, image_types_[2]{}; size_t scanned_[2]{};
+    struct Loop { u32 head, more, out, count; }; std::vector<Loop> loops_;
+    bool fragment_; u32 memory_ = 0, next_ = 1, glsl_, true_ = 0; Words prologue_, body_, *cur_; std::vector<u32> interface_;
+    std::map<std::pair<u32, u32>, u32> pointers_; std::map<u32, u32> uints_, floats_, textures_, sampled_, kinds_; std::map<std::pair<Bank, u32>, u32> regs_; std::map<u32, u32> preds_; u32 image_types_[2]{}; size_t scanned_[2]{};
 };
 
 // Uniforms and literals, for the registers that the program turned out to use.
@@ -143,12 +165,12 @@ static void fill_uniforms(Module& m, const gxp::Program& p, u32 binding) {
         for (auto& c : p.containers) {
             if (k.second < c.base || k.second >= c.base + c.size) continue;
             if (c.index == gxp::Program::DEFAULT_UNIFORMS) { if (!block) block = m.uniforms(binding, std::max(p.default_uniforms, c.size)); value = m.uniform_word(block, k.second - c.base); }
-            else if (c.index == gxp::Program::LITERALS) { for (auto& l : p.literals) if (c.base + l.reg == k.second) value = m.const_u(l.value); }
+            else if (c.index == gxp::Program::LITERALS) { for (auto& b : p.blocks) if (b.reg == k.second) value = m.const_u(b.at + u32(b.bias)); for (auto& l : p.literals) if (c.base + l.reg == k.second) value = m.const_u(l.value); }
         }
         m.store_var(var, value);
     }
 }
-static void carry_out(Module& m, const gxp::Program& p) { usse::translate(p, true, m); usse::translate(p, false, m); }
+static void carry_out(Module& m, const gxp::Program& p) { m.memory_size = p.blocks_size; usse::translate(p, true, m); usse::translate(p, false, m); }
 
 std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& attributes) {
     if (p.fragment) throw Error("a fragment program where a vertex program should be");

@@ -3,6 +3,7 @@
 // The programs are from VitaGXM (MIT, hypnomalice) and SDL (zlib): see THIRD_PARTY.md.
 #include "numbers.h"
 #include "formats.h"
+#include "gxm/spirv.h"
 #include <algorithm>
 #include <filesystem>
 #include <random>
@@ -22,9 +23,13 @@ static vec tex(vec c, u32 unit = 0) { vec r; fake_texture(unit, c.data(), r.data
 static void execute(const gxp::Program& p, Run& r, std::mt19937& rng, bool half_colour_out) {
     std::uniform_real_distribution<float> any(-2, 2), unit(0, 1); Numbers n; n.texture = fake_texture;
     for (auto& q : p.parameters) {
-        if (q.category == gxp::Parameter::Sampler) continue;
+        if (q.category == gxp::Parameter::Sampler || q.category == gxp::Parameter::UniformBuffer) continue;
         auto& x = (q.category == gxp::Parameter::Attribute ? r.attribute : r.uniform)[q.name]; x.resize(std::max(4u, q.array * 4));
         for (auto& f : x) f = any(rng);
+        if (q.name == "a_bones") for (auto& f : x) f = float(rng() % 32) + .3f;
+        if (q.category == gxp::Parameter::Uniform && q.container != gxp::Program::DEFAULT_UNIFORMS) { // it's in a buffer
+            n.blocks.resize(p.blocks_size); for (auto& k : p.blocks) if (k.index == q.container) { std::memcpy(&n.blocks.at(k.at + q.resource * 4 + x.size() * 4 - 1) - (x.size() * 4 - 1), x.data(), x.size() * 4); n.regs[Numbers::key(Bank::SA, k.reg)] = k.at + u32(k.bias); }
+            continue; }
         if (q.category == gxp::Parameter::Attribute) { for (u32 c = 0; c < q.components; c++) n.reg(Bank::PA, q.resource + c, x[c]); }
         else for (u32 k = 0; k < q.array * q.components; k++) n.reg(Bank::SA, q.resource + k, x[k]);
     }
@@ -126,6 +131,10 @@ static const std::vector<Expect> SOURCES = {
     {"cube_v", [](const Run& r, Pairs& p) { same(p, r.position, mul(xyz(r.a("a_pos"), 1), r, "u_mvp")); same(p, r.coord[0], mul(xyz(r.a("a_nrm"), 0), r, "u_model"), 3); same(p, r.coord[1], r.a("a_uv"), 2); }},
     {"quad_f", [](const Run& r, Pairs& p) { same(p, r.out, tex(r.varying[0])); }},
     {"quad_v", [](const Run& r, Pairs& p) { vec a = r.a("a_pos"); same(p, r.position, {a[0], a[1], 0, 1}); same(p, r.coord[0], r.a("a_uv"), 2); }},
+    {"skinned_lit_v", [](const Run& r, Pairs& p) {
+        vec b = r.a("a_bones"), k = r.a("a_weights"), sp{}, sn{}; auto by = [&](vec v, float bone) { int i = int(bone) * 4; return r.u("u_bones", i) * v[0] + r.u("u_bones", i + 1) * v[1] + r.u("u_bones", i + 2) * v[2] + r.u("u_bones", i + 3) * v[3]; };
+        for (size_t i = 0; i < 4; i++) { sp = sp + by(xyz(r.a("a_pos"), 1), b[i]) * k[i]; sn = sn + by(xyz(r.a("a_nrm"), 0), b[i]) * k[i]; }
+        same(p, r.position, mul(xyz(sp, 1), r, "u_mvp")); same(p, r.coord[0], mul(xyz(sp, 1), r, "u_model"), 3); same(p, r.coord[1], mul(xyz(sn, 0), r, "u_model"), 3); same(p, r.coord[2], r.a("a_uv"), 2); }},
     {"post_fx_v", [](const Run& r, Pairs& p) { vec a = r.a("a_pos"); same(p, r.position, {a[0], a[1], 0, 1}); same(p, r.coord[0], r.a("a_uv"), 2); }},
     {"shadow_depth_f", [](const Run& r, Pairs& p) { same(p, r.out, {1, 1, 1, 1}); }},
     {"depth_only_f", [](const Run& r, Pairs& p) { same(p, r.out, {0, 0, 0, 1}); }},
@@ -136,13 +145,41 @@ static const std::vector<Expect> SOURCES = {
         for (int i = 0; i < 3; i++) o[i] = std::pow(std::max((l + (c[i] - l) * k[3]) * v, 0.f), k[1]); o[3] = s[3]; same(p, r.out, o); }},
 };
 
+// None of the public shaders has a loop, so these are written by hand.
+static gxp::Program by_hand(std::vector<u64> code) {
+    gxp::Program p{}; p.fragment = false; p.size = 0; p.primary = std::move(code); p.pa_count = p.sa_count = p.default_uniforms = 4; p.containers = {{gxp::Program::DEFAULT_UNIFORMS, 0, 4}};
+    p.parameters = {{"a", gxp::Parameter::Attribute, 0, 4, 0, 0, 0, 1, 0}}; p.out.color[0] = p.out.color[1] = p.out.fog = p.out.psize = -1; for (int& c : p.out.coord) c = -1;
+    return p;
+}
+constexpr u64 add(u32 r, u32 pred = 0) { return u64(0x08800080 | pred << 24) << 32 | 0x20001000 | r << 22 | r << 6; }  // r[r * 2] += pa0
+constexpr u64 below(u32 r) { return u64(0x48808401) << 32 | 0x30038000 | r << 7; }                                      // p0 = r[r * 2] < sa0
+constexpr u64 jump(i32 by, u32 pred = 0) { return u64(0xF8000040 | pred << 24) << 32 | (u32(by) & 0xFFFFF); }          // pred: 1 is p0, 5 is not p0
+struct Hand { const char* name; gxp::Program p; float r[4]; };                                                           // with pa0 = 1 and sa0 = 5.5
+static const std::vector<Hand> BY_HAND = {
+    {"loop", by_hand({add(0), below(0), jump(-2, 1), add(1)}), {6, 1, 0, 0}},
+    {"loop_left_early", by_hand({add(0), below(0), jump(3, 5), add(1), jump(-4), add(2)}), {6, 5, 1, 0}},
+    {"loop_entered_at_its_test", by_hand({jump(2), add(0), below(0), jump(-2, 1), add(1)}), {6, 1, 0, 0}},
+    {"loop_in_a_loop", by_hand({add(0), add(1), below(0), jump(-3, 1), add(2), below(2), jump(-6, 1)}), {11, 11, 6, 0}},
+    {"loop_with_two_ways_back", by_hand({add(0), below(0), jump(-2, 1), add(1), below(1), jump(-5, 1), add(2)}), {11, 6, 1, 0}},
+    {"loop_never_done_after_jumping_it", by_hand({jump(4), add(0), below(0), jump(-2, 1), add(1)}), {0, 1, 0, 0}},
+};
+static void save(const std::string& dir, const std::string& name, const gxp::Program& p) { // to look at, or for spirv-val
+    if (dir.empty()) return;
+    std::vector<spirv::Attribute> at; for (auto& q : p.parameters) if (q.category == gxp::Parameter::Attribute) at.push_back({u16(q.resource), u8(q.components), q.type == 1, false, false});
+    auto w = p.fragment ? spirv::fragment(p) : spirv::vertex(p, at); FILE* f = fopen((dir + "/" + name + ".spv").c_str(), "wb"); if (f) { fwrite(w.data(), 4, w.size(), f); fclose(f); }
+}
+
 int main(int argc, char** argv) {
-    std::string dir = argc > 1 ? argv[1] : "tests/shaders/programs"; int good = 0, wrong = 0, later = 0;
+    std::string dir = "tests/shaders/programs", out = argc > 2 && std::string(argv[1]) == "--save" ? argv[2] : ""; int good = 0, wrong = 0, later = 0;
+    for (auto& h : BY_HAND) {
+        Numbers n; n.reg(Bank::PA, 0, 1); n.reg(Bank::SA, 0, 5.5f); usse::translate(h.p, false, n); bool ok = true; for (u32 i = 0; i < 4; i++) ok &= n.reg(Bank::R, i * 2) == h.r[i];
+        printf("%s %s\n", ok ? "ok     " : "WRONG  ", h.name); if (!ok) printf("          got %g %g %g\n", n.reg(Bank::R, 0), n.reg(Bank::R, 2), n.reg(Bank::R, 4)); ok ? good++ : wrong++; save(out, h.name, h.p);
+    }
     std::vector<std::filesystem::path> files; for (auto& e : std::filesystem::directory_iterator(dir)) if (e.path().extension() == ".gxp") files.push_back(e.path()); std::sort(files.begin(), files.end());
     for (auto& f : files) {
         std::string name = f.stem().string(); auto e = std::find_if(SOURCES.begin(), SOURCES.end(), [&](auto& x) { return x.name == name; });
         try {
-            Bytes d = read_file(f.string()); gxp::Program p = gxp::parse(d.data(), d.size()); std::mt19937 rng(7); float worst = 0; int bad = 0; Pairs first;
+            Bytes d = read_file(f.string()); gxp::Program p = gxp::parse(d.data(), d.size()); save(out, name, p); std::mt19937 rng(7); float worst = 0; int bad = 0; Pairs first;
             for (int i = 0; i < 200; i++) {
                 Run r; execute(p, r, rng, true); if (e == SOURCES.end()) continue;
                 Pairs v; e->check(r, v); bool ok = true;

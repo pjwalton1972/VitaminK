@@ -23,7 +23,7 @@ struct Builder {
     enum class F1 { Neg, Abs, Fract, Rcp, Rsq, Log2, Exp2, Floor, Round, Dx, Dy };
     enum class F2 { Add, Mul, Min, Max };
     enum class Cmp { Lt, Le, Eq, Ne, Gt, Ge };
-    enum class U2 { Add, And, Or, Xor, Shl, Shr, Asr };
+    enum class U2 { Mul, Add, And, Or, Xor, Shl, Shr, Asr };
     virtual V f1(F1 op, V a) = 0;
     virtual V f2(F2 op, V a, V b) = 0;
     virtual V mad(V a, V b, V c) = 0;
@@ -36,6 +36,9 @@ struct Builder {
     virtual V logic_and(V a, V b) = 0;
     virtual V select(V cond, V a, V b) = 0;             // raw bits or floats, both alike
     virtual void sample(u32 unit, u32 dims, bool cube, const V* coords, V* rgba) = 0; // floats
+    virtual V memory(V address) = 0;                    // 32 bits, from the program's blocks (see gxp::Program::blocks)
+    virtual void loop_begin() = 0;                      // everything from here to loop_end happens again while its condition holds
+    virtual bool loop_end(V again) = 0;                 // whether the caller should go back itself (the builder can't)
     virtual void kill(V cond) = 0;                      // 0 means always
 };
 

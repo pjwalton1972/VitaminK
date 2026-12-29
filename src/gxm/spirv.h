@@ -11,6 +11,7 @@ namespace spirv {
 //   set 0, binding 2+  fragment textures, by unit
 //   push constants     scale.xyzw, offset.xyzw, for turning clip space into Vulkan's
 constexpr u32 VARYINGS = 13, TEXTURES = 16;
+constexpr u32 VERTEX_MEMORY = 2 + TEXTURES, FRAGMENT_MEMORY = 3 + TEXTURES; // where the programs find their uniform buffers
 struct Attribute { u32 reg, components; bool half; bool integer, is_signed; }; // what arrives: floats, or whole numbers to convert
 
 std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& attributes);

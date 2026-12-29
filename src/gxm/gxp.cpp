@@ -31,6 +31,14 @@ Program parse(const u8* d, size_t size) {
     u32 base = 0; for (auto& c : p.containers) if (c.index == Program::LITERALS) base = c.base;
     u32 descs = w(0x80); if (descs) at = ptr(0x84);
     for (u32 i = 0; i < descs && i < 256; i++) { u32 x = w(at + i * 4); if ((x & 3) == 0) p.samplers[base + (x >> 16)] = (x & 0xFFFF) / 4; }
+    u32 blocks = w(0x78); if (blocks) at = ptr(0x7C);
+    for (u32 i = 0; i < blocks && i < 32; i++) {
+        gxp::Program::Block k{rd<u16>(d, size, at + i * 8), base + rd<u16>(d, size, at + i * 8 + 2), i32(w(at + i * 8 + 4)), p.blocks_size, 0};
+        if (k.index == Program::DEFAULT_UNIFORMS) k.size = p.default_uniforms * 4;
+        else for (auto& q : p.parameters) if (q.category == Parameter::UniformBuffer && q.resource == k.index) k.size = q.array;
+        if (!k.size || k.size > 1 << 20) throw Error("a shader's uniform buffer isn't described");
+        p.blocks_size += (k.size + 15) & ~15u; p.blocks.push_back(k);
+    }
     for (auto* part : {&p.secondary, &p.primary}) for (u64 x : *part) if (x >> 59 == 0x1C)
         if (auto it = p.samplers.find(u32(x >> 7 & 127) * 2); it != p.samplers.end()) p.reads.push_back({it->second, (x >> 42 & 3) == 2});
     size_t v = ptr(0x2C);
