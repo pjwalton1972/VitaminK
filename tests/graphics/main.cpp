@@ -50,7 +50,7 @@ static SceGxmFragmentProgram* fragment(const unsigned char* g, const unsigned ch
 static void start() {
     SceGxmInitializeParams ip{}; ip.displayQueueMaxPendingCount = 2; ip.displayQueueCallback = on_flip; ip.displayQueueCallbackDataSize = 4; ip.parameterBufferSize = SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE;
     check("sceGxmInitialize", sceGxmInitialize(&ip) == 0);
-    pool = (unsigned char*)block(SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 0x400000); sceGxmMapMemory(pool, 0x400000, SCE_GXM_MEMORY_ATTRIB_RW);
+    pool = (unsigned char*)block(SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 0x800000); sceGxmMapMemory(pool, 0x800000, SCE_GXM_MEMORY_ATTRIB_RW);
     SceGxmContextParams cp{}; cp.hostMem = malloc(SCE_GXM_MINIMUM_CONTEXT_HOST_MEM_SIZE); cp.hostMemSize = SCE_GXM_MINIMUM_CONTEXT_HOST_MEM_SIZE;
     auto ring = [](void*& p, SceSize& n, unsigned size) { p = block(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, size); n = size; sceGxmMapMemory(p, size, SCE_GXM_MEMORY_ATTRIB_READ); };
     ring(cp.vdmRingBufferMem, cp.vdmRingBufferMemSize, SCE_GXM_DEFAULT_VDM_RING_BUFFER_SIZE); ring(cp.vertexRingBufferMem, cp.vertexRingBufferMemSize, SCE_GXM_DEFAULT_VERTEX_RING_BUFFER_SIZE); ring(cp.fragmentRingBufferMem, cp.fragmentRingBufferMemSize, SCE_GXM_DEFAULT_FRAGMENT_RING_BUFFER_SIZE);
@@ -134,14 +134,14 @@ static void drawing() {
     for (auto& t : fm) { fill(0); begin(t.f); clear(0.2f, 0.4f, 0.8f, 1); end(); char n[64]; snprintf(n, sizeof n, ".2 .4 .8 1 drawn as %s", t.n); seen(n, t.px == 2 ? ((unsigned short*)image)[0] : image[0]); }
     for (int t = 0; t < 3; t++) { fill(0); begin(SCE_GXM_COLOR_FORMAT_U8U8U8U8_ABGR, (SceGxmColorSurfaceType)(t << 26)); shape(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, {{-1, 1, 0xFF000000}, {1, 1, 0xFF0000FF}, {-1, -1, 0xFF00FF00}, {1, -1, 0xFF00FFFF}}); end(); seen(t == 0 ? "a slope of colours, in rows: pixel 100" : t == 1 ? "... in tiles: pixel 100" : "... swizzled: pixel 100", image[100]); }
 }
-static unsigned char* pixels; static SceGxmTexture tx;
+static unsigned char *pixels, *texels; static SceGxmTexture tx;
 static unsigned sample(float u, float v) { // the colour at one place
     fill(0); auto* p = (TextureVertex*)gpu(4 * sizeof(TextureVertex)); const TextureVertex t[4] = {{-1, 1, u, v, 1, 1, 1, 1}, {1, 1, u, v, 1, 1, 1, 1}, {-1, -1, u, v, 1, 1, 1, 1}, {1, -1, u, v, 1, 1, 1, 1}}; memcpy(p, t, sizeof t);
     begin(); use(texture_vp, texture_fp, texture_v); sceGxmSetFragmentTexture(ctx, 0, &tx); sceGxmSetVertexStream(ctx, 0, p); sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, SCE_GXM_INDEX_FORMAT_U16, indices, 4); end(); return at(32, 32);
 }
-static void words(const char* n) { unsigned w[4]; memcpy(w, &tx, 16); out("SEEN  %-28s %08x %08x %s %08x", n, w[0], w[1], (w[2] & ~3u) == (unsigned)(uintptr_t)pixels ? "address " : "elsewhere", w[3] & ~0x3FFFFFFu); }
+static void words(const char* n) { unsigned w[4]; memcpy(w, &tx, 16); out("SEEN  %-28s %08x %08x %s %08x", n, w[0], w[1], (w[2] & ~3u) == (unsigned)(uintptr_t)texels ? "address " : "elsewhere", w[3] & ~0x3FFFFFFu); }
 static void textures() {
-    pixels = (unsigned char*)gpu(0x10000, 256); for (int i = 0; i < 0x10000; i++) pixels[i] = (unsigned char)(i * 37 + (i >> 8) * 11 + 5);
+    texels = pixels = (unsigned char*)gpu(0x10000, 256); for (int i = 0; i < 0x10000; i++) pixels[i] = (unsigned char)(i * 37 + (i >> 8) * 11 + 5);
     const struct { const char* n; unsigned f; } fm[] = {{"U8 R", SCE_GXM_TEXTURE_FORMAT_U8_R}, {"U8 000R", SCE_GXM_TEXTURE_FORMAT_U8_000R}, {"U8 111R", SCE_GXM_TEXTURE_FORMAT_U8_111R}, {"U8 RRRR", SCE_GXM_TEXTURE_FORMAT_U8_RRRR}, {"U8 0RRR", SCE_GXM_TEXTURE_FORMAT_U8_0RRR}, {"U8 1RRR", SCE_GXM_TEXTURE_FORMAT_U8_1RRR}, {"U8 R000", SCE_GXM_TEXTURE_FORMAT_U8_R000}, {"U8 R111", SCE_GXM_TEXTURE_FORMAT_U8_R111}, {"S8 R", SCE_GXM_TEXTURE_FORMAT_S8_R},
         {"U4U4U4U4 ABGR", SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_ABGR}, {"U4U4U4U4 RGBA", SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_RGBA}, {"U8U3U3U2", SCE_GXM_TEXTURE_FORMAT_U8U3U3U2_ARGB}, {"U1U5U5U5 ABGR", SCE_GXM_TEXTURE_FORMAT_U1U5U5U5_ABGR}, {"U1U5U5U5 ARGB", SCE_GXM_TEXTURE_FORMAT_U1U5U5U5_ARGB}, {"U5U5U5U1 RGBA", SCE_GXM_TEXTURE_FORMAT_U5U5U5U1_RGBA}, {"U5U5U5U1 BGRA", SCE_GXM_TEXTURE_FORMAT_U5U5U5U1_BGRA}, {"U5U6U5 BGR", SCE_GXM_TEXTURE_FORMAT_U5U6U5_BGR}, {"U5U6U5 RGB", SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB},
         {"U8U8 GR", SCE_GXM_TEXTURE_FORMAT_U8U8_GR}, {"U8U8 00GR", SCE_GXM_TEXTURE_FORMAT_U8U8_00GR}, {"U8U8 GRRR", SCE_GXM_TEXTURE_FORMAT_U8U8_GRRR}, {"U8U8 RGGG", SCE_GXM_TEXTURE_FORMAT_U8U8_RGGG}, {"U8U8 GRGR", SCE_GXM_TEXTURE_FORMAT_U8U8_GRGR}, {"U8U8 00RG", SCE_GXM_TEXTURE_FORMAT_U8U8_00RG}, {"U16 R", SCE_GXM_TEXTURE_FORMAT_U16_R}, {"F32 R", SCE_GXM_TEXTURE_FORMAT_F32_R},
@@ -162,6 +162,49 @@ static void textures() {
     sceGxmTextureSetMagFilter(&tx, SCE_GXM_TEXTURE_FILTER_POINT); sceGxmTextureSetMinFilter(&tx, SCE_GXM_TEXTURE_FILTER_POINT);
     for (int m = 0; m < 8; m++) { if (m == 4 || m == 5 || m == 6) continue; sceGxmTextureSetUAddrMode(&tx, (SceGxmTextureAddrMode)m); sceGxmTextureSetVAddrMode(&tx, (SceGxmTextureAddrMode)m); char n[64]; snprintf(n, sizeof n, "address mode %d, beyond the right", m); seen(n, sample(19.5f / 16, 2.5f / 8)); snprintf(n, sizeof n, "address mode %d, before the left", m); seen(n, sample(-3.5f / 16, 2.5f / 8)); }
     words("address mode 7");
+}
+// Smoothed edges: several samples for each pixel, averaged at the end
+static void smoothing() {
+    for (int mode = 1; mode <= 2; mode++) {
+        const int S = mode == 1 ? 2 : 4; SceGxmRenderTargetParams tp{}; tp.width = W; tp.height = H; tp.scenesPerFrame = 1; tp.multisampleMode = mode; tp.driverMemBlock = -1; SceGxmRenderTarget* rt = nullptr; char n[64];
+        snprintf(n, sizeof n, "%d samples: a target", S); check(n, sceGxmCreateRenderTarget(&tp, &rt) == 0);
+        SceGxmFragmentProgram* fp = nullptr; sceGxmShaderPatcherCreateFragmentProgram(patcher, id_of(color_f), SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, (SceGxmMultisampleMode)mode, nullptr, (const SceGxmProgram*)color_v, &fp); snprintf(n, sizeof n, "%d samples: a program", S); check(n, fp != nullptr); if (!rt || !fp) continue;
+        SceGxmDepthStencilSurface ds; sceGxmDepthStencilSurfaceInit(&ds, SCE_GXM_DEPTH_STENCIL_FORMAT_S8D24, SCE_GXM_DEPTH_STENCIL_SURFACE_TILED, mode == 2 ? W * 2 : W, gpu(W * H * 4 * S, 4096), nullptr);
+        SceGxmColorSurface s; sceGxmColorSurfaceInit(&s, SCE_GXM_COLOR_FORMAT_U8U8U8U8_ABGR, SCE_GXM_COLOR_SURFACE_LINEAR, SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE, SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, W, H, W, image);
+        fill(0xFF000040); sceGxmBeginScene(ctx, 0, rt, nullptr, nullptr, nullptr, &s, &ds); shape(SCE_GXM_PRIMITIVE_TRIANGLES, {{-0.9f, -0.8f, 0xFF00FF00}, {0.8f, -0.7f, 0xFF00FF00}, {-0.6f, 0.9f, 0xFF00FF00}}, fp); end();
+        int whole = 0, part = 0; unsigned sum = 0; for (int i = 0; i < W * H; i++) { unsigned g = image[i] >> 8 & 255; whole += g == 255; part += g && g != 255; sum += g; }
+        snprintf(n, sizeof n, "%d samples: what was there before", S); seen(n, at(62, 2)); snprintf(n, sizeof n, "%d samples: inside", S); seen(n, at(20, 40)); snprintf(n, sizeof n, "%d samples: pixels in it whole", S); seen(n, whole); snprintf(n, sizeof n, "%d samples: pixels in its edges", S); seen(n, part); snprintf(n, sizeof n, "%d samples: pixels in all, by weight", S); seen(n, sum / 255);
+        snprintf(n, sizeof n, "%d samples: an edge has shades", S); check(n, part > 40);
+        // Where the samples are: a box whose edge moves across a pixel, an eighth at a time
+        unsigned across = 0, down = 0; for (int k = 0; k < 8; k++) { float e = (32 + (k + 0.5f) / 8) / 32 - 1; for (int d = 0; d < 2; d++) { fill(0); sceGxmBeginScene(ctx, 0, rt, nullptr, nullptr, nullptr, &s, &ds); if (d) box(-1, -e, 1, 1, ~0u, fp); else box(-1, -1, e, 1, ~0u, fp); end(); unsigned v = (at(32, 32) & 255) * S / 255; (d ? down : across) = (d ? down : across) << 4 | v; } }
+        snprintf(n, sizeof n, "%d samples: covered, moving across", S); seen(n, across); snprintf(n, sizeof n, "%d samples: covered, moving down", S); seen(n, down);
+    }
+}
+// Smaller copies of a texture. Every pixel's colour is how many words into the texture it is, so that shows where each copy's kept.
+static void quad(int w, int h, float u0 = 0) {
+    fill(0); auto* p = (TextureVertex*)gpu(4 * sizeof(TextureVertex)); float x = w / 32.f - 1, y = 1 - h / 32.f; const TextureVertex t[4] = {{-1, 1, u0, 0, 1, 1, 1, 1}, {x, 1, u0 + 1, 0, 1, 1, 1, 1}, {-1, y, u0, 1, 1, 1, 1, 1}, {x, y, u0 + 1, 1, 1, 1, 1, 1}}; memcpy(p, t, sizeof t);
+    begin(); use(texture_vp, texture_fp, texture_v); sceGxmSetFragmentTexture(ctx, 0, &tx); sceGxmSetVertexStream(ctx, 0, p); sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, SCE_GXM_INDEX_FORMAT_U16, indices, 4); end();
+}
+static void mipmaps() {
+    unsigned* m = (unsigned*)gpu(0x20000, 4096); texels = (unsigned char*)m; for (int i = 0; i < 0x8000; i++) m[i] = 0xFF000000 | i; const SceGxmTextureFormat F = SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR; char n[64];
+    const struct { const char* n; int (*init)(SceGxmTexture*, const void*, SceGxmTextureFormat, unsigned, unsigned, unsigned); int w, h; } kinds[] = {{"rows, 64 x 64", sceGxmTextureInitLinear, 64, 64}, {"rows, 48 x 24", sceGxmTextureInitLinear, 48, 24}, {"swizzled, 32 x 32", sceGxmTextureInitSwizzled, 32, 32}, {"swizzled, 33 x 20", sceGxmTextureInitSwizzledArbitrary, 33, 20}, {"tiled, 64 x 64", sceGxmTextureInitTiled, 64, 64}};
+    auto plain = [] { sceGxmTextureSetMinFilter(&tx, SCE_GXM_TEXTURE_FILTER_POINT); sceGxmTextureSetMagFilter(&tx, SCE_GXM_TEXTURE_FILTER_POINT); sceGxmTextureSetMipFilter(&tx, SCE_GXM_TEXTURE_MIP_FILTER_DISABLED); };
+    for (auto& k : kinds) { if (k.init(&tx, m, F, k.w, k.h, 4)) { seen(k.n, ~0u); continue; } plain(); for (int l = 0; l < 4; l++) { int w = k.w >> l, h = k.h >> l; quad(w, h); snprintf(n, sizeof n, "copy %d, %s", l, k.n); out("SEEN  %-32s first %6x right %6x below %6x", n, at(0, 0) & 0xFFFFFF, at(1, 0) & 0xFFFFFF, at(0, 1) & 0xFFFFFF); } }
+    sceGxmTextureInitSwizzled(&tx, m, F, 32, 32, 4); words("4 copies"); sceGxmTextureInitSwizzled(&tx, m, F, 32, 32, 0); words("asked for 0 copies"); plain(); quad(16, 16); seen("asked for 0 copies, at half size", at(0, 0));
+    for (int f = 0; f < 4; f++) for (int b = 0; b < 2; b++) { sceGxmTextureInitSwizzled(&tx, m, F, 32, 32, 4); plain(); sceGxmTextureSetMinFilter(&tx, (SceGxmTextureFilter)f); sceGxmTextureSetMipFilter(&tx, b ? SCE_GXM_TEXTURE_MIP_FILTER_ENABLED : SCE_GXM_TEXTURE_MIP_FILTER_DISABLED); quad(16, 16); snprintf(n, sizeof n, "half size, filter %d, between copies %d", f, b); seen(n, at(3, 3)); }
+    for (int w : {31, 27, 24, 23, 22, 20, 17}) { sceGxmTextureInitSwizzled(&tx, m, F, 32, 32, 4); plain(); quad(w, w); snprintf(n, sizeof n, "32 drawn as %d: which copy?", w); seen(n, (at(0, 0) & 0xFFFFFF) >= 1024); }
+    for (int b : {0, 15, 27, 31, 34, 35, 36, 39, 43, 47, 63}) { sceGxmTextureInitSwizzled(&tx, m, F, 32, 32, 4); plain(); sceGxmTextureSetLodBias(&tx, b); quad(32, 32); unsigned v = at(0, 0) & 0xFFFFFF; snprintf(n, sizeof n, "same size, bias %d: which copy?", b); seen(n, v >= 1344 ? 3 : v >= 1280 ? 2 : v >= 1024); }
+}
+// Bones: matrices that the shader reads out of memory for itself
+static void bones() {
+    struct Vertex { float p[3], n[3], uv[2]; unsigned char bone[4]; float weight[4]; }; SceGxmVertexAttribute a[5] = {{0, 0, SCE_GXM_ATTRIBUTE_FORMAT_F32, 3, (unsigned short)reg(skinned_lit_v, "a_pos")}, {0, 12, SCE_GXM_ATTRIBUTE_FORMAT_F32, 3, (unsigned short)reg(skinned_lit_v, "a_nrm")}, {0, 24, SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, (unsigned short)reg(skinned_lit_v, "a_uv")}, {0, 32, SCE_GXM_ATTRIBUTE_FORMAT_U8, 4, (unsigned short)reg(skinned_lit_v, "a_bones")}, {0, 36, SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, (unsigned short)reg(skinned_lit_v, "a_weights")}};
+    SceGxmVertexStream s = {sizeof(Vertex), SCE_GXM_INDEX_SOURCE_INDEX_16BIT}; SceGxmVertexProgram* vp = nullptr; sceGxmShaderPatcherCreateVertexProgram(patcher, id_of(skinned_lit_v), a, 5, &s, 1, &vp); SceGxmFragmentProgram* fp = fragment(clear_f, skinned_lit_v, 0, 99, 0, 0); check("a program with bones", vp && fp); if (!vp || !fp) return;
+    float* m = (float*)gpu(2048, 256); for (int i = 0; i < 32; i++) { memcpy(m + i * 16, identity, 64); m[i * 16 + 12] = i * 0.0625f; } // bone n moves things n * 2 pixels right
+    auto* v = (Vertex*)gpu(4 * sizeof(Vertex)); for (int i = 0; i < 4; i++) v[i] = {{i & 1 ? -0.5f : -1.f, i & 2 ? -0.5f : 0.5f, 0.5f}, {0, 0, 1}, {0, 0}, {16, 8, 31, 0}, {0.5f, 0.5f, 0, 0}};
+    fill(0); begin(); sceGxmSetVertexProgram(ctx, vp); sceGxmSetFragmentProgram(ctx, fp); void* u; sceGxmReserveVertexDefaultUniformBuffer(ctx, &u); for (const char* k : {"u_mvp", "u_model"}) sceGxmSetUniformDataF(u, sceGxmProgramFindParameterByName((const SceGxmProgram*)skinned_lit_v, k), 0, 16, identity);
+    sceGxmReserveFragmentDefaultUniformBuffer(ctx, &u); const float c[4] = {1, 1, 0, 1}; sceGxmSetUniformDataF(u, sceGxmProgramFindParameterByName((const SceGxmProgram*)clear_f, "uClearColor"), 0, 4, c);
+    sceGxmSetVertexUniformBuffer(ctx, 0, m); sceGxmSetVertexStream(ctx, 0, v); sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, SCE_GXM_INDEX_FORMAT_U16, indices, 4); end();
+    int first = -1, last = -1; for (int x = 0; x < W; x++) if (at(x, 32)) { if (first < 0) first = x; last = x; } seen("half bone 16, half bone 8: from", first); seen("to", last); check("moved by both bones", first == 24 && last == 39);
 }
 static void queue() {
     unsigned d = 0x1234; int r = sceGxmDisplayQueueAddEntry(sync_a, sync_b, &d); d = 0x5678; r |= sceGxmDisplayQueueAddEntry(sync_b, sync_a, &d); check("display queue takes two", r == 0);
@@ -206,7 +249,7 @@ static void dialogs() {
     SceImeDialogResult ir{}; sceImeDialogGetResult(&ir); check("Vita was typed", ir.button == SCE_IME_DIALOG_BUTTON_ENTER && typed[0] == 'V' && typed[3] == 'a' && !typed[4]); sceImeDialogTerm();
 }
 int main() {
-    screen_open(); start(); if (!failed) { drawing(); textures(); queue(); } others(); dialogs();
+    screen_open(); start(); if (!failed) { drawing(); textures(); bones(); smoothing(); mipmaps(); queue(); } others(); dialogs();
     out("%d passed, %d failed", passed, failed);
     sceIoMkdir("ux0:data/vitamink-graphics", 0777); int f = sceIoOpen("ux0:data/vitamink-graphics/results.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777); sceIoWrite(f, report.data(), report.size()); sceIoClose(f);
     out("Saved to ux0:data/vitamink-graphics/results.txt"); out("Press Start to finish.");

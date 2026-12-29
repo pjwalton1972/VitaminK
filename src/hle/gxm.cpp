@@ -22,7 +22,7 @@ struct Gxm {
     u32 max_pending = 1, data_size = 0, callback = 0; std::deque<Flip> flips; bool flipping = false; u32 flip_old = 0, thread = 0, uid = 0, data_slots = 0, slot = 0, code = 0;
     std::map<u32, int> busy;                    // sync objects of buffers that are still on the screen
     std::map<u32, Context> contexts; std::map<u32, gxm::VertexProgram> vps; std::map<u32, gxm::FragmentProgram> fps; std::map<u32, u32> programs; // patcher id -> program
-    std::map<u32, std::pair<u32, u32>> targets; std::map<u64, std::shared_ptr<gxp::Program>> parsed; std::map<u32, u32> user_data;
+    struct Target { u32 width, height, samples; }; std::map<u32, Target> targets; std::map<u64, std::shared_ptr<gxp::Program>> parsed; std::map<u32, u32> user_data;
     std::unique_ptr<gxm::Renderer> renderer; bool tried = false; u32 notifications = 0;
     u32 ring = 0, ring_at = 0; static constexpr u32 RING = 0x400000;
     u32 handles = 0, next = 0; std::vector<u32> spare; // guest addresses that stand for our objects
@@ -131,10 +131,9 @@ static u32 create_vp(Env& e, u32, u32 id, u32 attrs, u32 n_attrs, u32 streams, u
     u64 h = gxm::hash(e.mem.host(v.header, v.code->size), v.code->size); add(&h, 8); add(v.attributes.data(), v.attributes.size() * 8); add(v.streams.data(), v.streams.size() * 4); k.push_back('v');
     v.id = gxm::hash(k.data(), k.size()); u32 handle = G.handle(e); G.vps[handle] = v; out.write(e, handle); return 0;
 }
-static u32 create_fp(Env& e, u32, u32 id, u32, u32 msaa, u32 blend, u32, Ptr<u32> out) {
+static u32 create_fp(Env& e, u32, u32 id, u32, u32 /*smoothing: the scene decides*/, u32 blend, u32, Ptr<u32> out) {
     auto it = G.programs.find(id); if (it == G.programs.end()) return BAD_VALUE;
     gxm::FragmentProgram f; f.header = it->second; f.code = parsed(e, f.header); if (!f.code->fragment) return BAD_VALUE;
-    if (msaa) e.problem("Smoothed edges (multisampling) aren't done yet, so edges look rougher than they should.");
     f.id = gxm::hash(e.mem.host(f.header, f.code->size), f.code->size) ^ 0x66;
     if (blend) { const u8* b = e.mem.host(blend, 4); f.blend = true; f.mask = b[0]; f.color_func = b[1] & 15; f.alpha_func = b[1] >> 4; f.color_src = b[2] & 15; f.color_dst = b[2] >> 4; f.alpha_src = b[3] & 15; f.alpha_dst = b[3] >> 4; }
     u32 handle = G.handle(e); G.fps[handle] = f; out.write(e, handle); return 0;
@@ -169,7 +168,9 @@ static u32 begin_scene(Env& e, u32 c, u32, u32 target, u32, u32, u32 sync, Ptr<u
     Context& x = ctx(e, c); if (x.in_scene) return IN_SCENE;
     gxm::Scene s; s.has_color = surface(e, color, s.color);
     if (s.has_color) { s.width = s.color.width; s.height = s.color.height; }
-    else { auto t = G.targets.find(target); if (t == G.targets.end()) return BAD_VALUE; s.width = t->second.first; s.height = t->second.second; }
+    auto t = G.targets.find(target); if (t != G.targets.end()) s.samples = t->second.samples; else if (!s.has_color) return BAD_VALUE;
+    if (!s.has_color) { s.width = t->second.width; s.height = t->second.height; }
+    if (s.samples > 1 && s.has_color && !(color.read(e, 0) & 1) && (s.width > t->second.width || s.height > t->second.height)) { s.samples = 1; e.problem("A picture that keeps all its samples for smoothing isn't handled yet."); }
     if (s.has_color && !gxm::surface_known(s.color.format)) { e.problem(fmt("Drawing onto a surface of format %08x isn't handled yet.", s.color.format)); s.has_color = false; }
     if (depth && depth.read(e, 0)) { float d = Ptr<float>{depth.addr}.read(e, 3); s.depth = d; s.stencil = u8(depth.read(e, 4));
         u32 z = depth.read(e, 0); s.kept = {depth.read(e, 1), z & 0x03EEE000, depth.read(e, 4) >> 8, (z & 0x11000) == 0x11000, (z & 2) != 0, (z & 4) != 0};
@@ -251,7 +252,7 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmCreateContext", create);
     h.add(X, "sceGxmDestroyContext", +[](Env& e, u32 c) { if (!G.contexts.erase(c)) return u32(BAD_VALUE); G.spare.push_back(c); return 0u; });
     h.add(X, "sceGxmGetRenderTargetMemSize", +[](Env& e, u32, Ptr<u32> n) { n.write(e, 0x10000); return 0u; });
-    h.add(X, "sceGxmCreateRenderTarget", +[](Env& e, u32 p, Ptr<u32> out) { u32 t = G.handle(e); G.targets[t] = {e.mem.read<u16>(p + 4), e.mem.read<u16>(p + 6)}; out.write(e, t); return 0u; });
+    h.add(X, "sceGxmCreateRenderTarget", +[](Env& e, u32 p, Ptr<u32> out) { u32 t = G.handle(e); G.targets[t] = {e.mem.read<u16>(p + 4), e.mem.read<u16>(p + 6), 1u << std::min<u32>(2, e.mem.read<u16>(p + 10))}; out.write(e, t); return 0u; });
     h.add(X, "sceGxmDestroyRenderTarget", +[](Env& e, u32 t) { if (!G.targets.erase(t)) return u32(BAD_VALUE); G.spare.push_back(t); return 0u; });
     h.add(X, "sceGxmBeginScene", begin_scene);
     h.add(X, "sceGxmEndScene", end_scene);

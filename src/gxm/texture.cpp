@@ -21,16 +21,23 @@ u32 bits_per_pixel(u32 b) {
 }
 static bool blocks(u32 b) { return b >= UBC1 && b <= SBC5; }
 static u32 pow2(u32 v) { u32 p = 1; while (p < v) p <<= 1; return p; }
-static u32 row_pixels(const Texture& t) {
-    switch (t.type()) { case Texture::Linear: return (t.width() + 7) & ~7u; case Texture::Tiled: return (t.width() + 31) & ~31u; case Texture::Swizzled: case Texture::Cube: return t.width(); default: return pow2(t.width()); }
+// Textures that aren't powers of two across are kept as if they were, and each level is half of that.
+static u32 row_pixels(const Texture& t, u32 w, u32 n) {
+    switch (t.type()) { case Texture::Linear: return (w + 7) & ~7u; case Texture::Tiled: return (w + 31) & ~31u; case Texture::Swizzled: case Texture::Cube: return w; case Texture::LinearStrided: return w; default: return std::max(1u, pow2(t.width()) >> n); }
 }
-u32 texture_bytes(const Texture& t) {
-    u32 b = bits_per_pixel(t.base()), h = t.height();
-    if (t.type() == Texture::LinearStrided) return t.stride() * h;
-    if (t.type() == Texture::Tiled) h = (h + 31) & ~31u; else if (t.type() == Texture::SwizzledArbitrary || t.type() == Texture::CubeArbitrary) h = pow2(h);
-    if (blocks(t.base())) return ((row_pixels(t) + 3) / 4) * ((h + 3) / 4) * b * 2;
-    return u32(u64(row_pixels(t)) * h * b / 8);
+static u32 column_pixels(const Texture& t, u32 h, u32 n) {
+    switch (t.type()) { case Texture::Tiled: return (h + 31) & ~31u; case Texture::SwizzledArbitrary: case Texture::CubeArbitrary: return std::max(1u, pow2(t.height()) >> n); default: return h; }
 }
+std::vector<Level> levels(const Texture& t) {
+    u32 b = bits_per_pixel(t.base()), W = t.width(), H = t.height(), at = 0; std::vector<Level> r; if (!b) return r;
+    for (u32 n = 0; n < t.mips() && (!n || W >> n || H >> n); n++) {
+        u32 w = std::max(1u, W >> n), h = std::max(1u, H >> n), row = row_pixels(t, w, n), rows = column_pixels(t, h, n);
+        u32 bytes = t.type() == Texture::LinearStrided ? t.stride() * h : blocks(t.base()) ? (row + 3) / 4 * ((rows + 3) / 4) * b * 2 : u32((u64(row) * rows * b + 7) / 8);
+        r.push_back({w, h, at, bytes}); at += bytes;
+    }
+    return r;
+}
+u32 face_bytes(const std::vector<Level>& l) { if (l.empty()) return 0; u32 n = l.back().at + l.back().bytes; return l.size() > 1 ? (n + 2047) & ~2047u : n; }
 u64 hash(const u8* p, size_t n) {
     u64 a = 0x9E3779B97F4A7C15ull ^ n, b = a * 3, c = a * 5, d = a * 7; const u64 M = 0xFF51AFD7ED558CCDull; size_t i = 0;
     auto w = [&](size_t o) { u64 v; std::memcpy(&v, p + o, 8); return v; };
@@ -104,15 +111,15 @@ static void colour_block(const u8* p, bool four, u32 (&o)[16]) {
     else { c[2] = rgba((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, 255); c[3] = 0; }
     for (int i = 0; i < 16; i++) o[i] = c[bits >> (i * 2) & 3];
 }
-bool decode(const Memory& m, const Texture& t, u32 face, u32* out) {
-    u32 b = t.base(), sw = t.swizzle(), w = t.width(), h = t.height(), bits = bits_per_pixel(b), type = t.type();
+bool decode(const Memory& m, const Texture& t, u32 face, const Level& l, u32 n, u32* out) {
+    u32 b = t.base(), sw = t.swizzle(), w = l.width, h = l.height, bits = bits_per_pixel(b), type = t.type();
     if (!bits) return false;
-    u32 size = texture_bytes(t), at = t.data() + size * face; const u8* src = m.host(at, size);
+    const u32 size = l.bytes, across = row_pixels(t, w, n); const u8* src = m.host(t.data() + (face ? face_bytes(levels(t)) * face : 0) + l.at, size);
     if (blocks(b)) {
-        bool swiz = type != Texture::Linear && type != Texture::LinearStrided; u32 bw = (row_pixels(t) + 3) / 4, bh = (h + 3) / 4, n = bits * 2;
+        bool swiz = type != Texture::Linear && type != Texture::LinearStrided; u32 bw = (across + 3) / 4, bh = (h + 3) / 4, each = bits * 2;
         auto [xs, ys] = morton(pow2(bw), pow2(bh));
         for (u32 by = 0; by < bh; by++) for (u32 bx = 0; bx < (w + 3) / 4; bx++) {
-            u32 off = (swiz ? xs[bx] | ys[by] : by * bw + bx) * n; if (off + n > size) continue;
+            u32 off = (swiz ? xs[bx] | ys[by] : by * bw + bx) * each; if (off + each > size) continue;
             const u8* p = src + off; u32 c[16]; u8 a[16], g[16];
             if (b == UBC1) colour_block(p, false, c);
             else if (b == UBC2) { colour_block(p + 8, true, c); for (int i = 0; i < 16; i++) c[i] = (c[i] & 0xFFFFFF) | u32(x4(p[i / 2] >> (i & 1) * 4)) << 24; }
@@ -125,7 +132,7 @@ bool decode(const Memory& m, const Texture& t, u32 face, u32* out) {
         return true;
     }
     if (b == YUV420P2 || b == YUV420P3) {
-        u32 stride = row_pixels(t); const u8 *uv = src + stride * h, *v2 = uv + stride / 2 * (h / 2);
+        u32 stride = across; const u8 *uv = src + stride * h, *v2 = uv + stride / 2 * (h / 2);
         for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) {
             u32 cx = x / 2, cy = y / 2; int Y = src[y * stride + x] - 16, U, V;
             if (b == YUV420P2) { const u8* c = uv + cy * stride + cx * 2; U = c[0]; V = c[1]; } else { U = uv[cy * stride / 2 + cx]; V = v2[cy * stride / 2 + cx]; }
@@ -136,8 +143,8 @@ bool decode(const Memory& m, const Texture& t, u32 face, u32* out) {
         return true;
     }
     u32 pal[256];
-    if (b == P8 || b == P4) { u32 n = b == P8 ? 256 : 16; const u8* p = m.host(t.palette(), n * 4); for (u32 i = 0; i < n; i++) pal[i] = texel(U8888, sw, p + i * 4); }
-    u32 px = bits / 8, row = type == Texture::LinearStrided ? t.stride() : row_pixels(t) * bits / 8;
+    if (b == P8 || b == P4) { u32 k = b == P8 ? 256 : 16; const u8* p = m.host(t.palette(), k * 4); for (u32 i = 0; i < k; i++) pal[i] = texel(U8888, sw, p + i * 4); }
+    u32 px = bits / 8, row = type == Texture::LinearStrided ? t.stride() : across * bits / 8;
     auto get = [&](u32 off_px, const u8* base) { return b == P8 ? pal[base[off_px]] : b == P4 ? pal[base[off_px / 2] >> (off_px & 1) * 4 & 15] : texel(b, sw, base + off_px * px); };
     switch (type) {
     case Texture::Linear: case Texture::LinearStrided:
@@ -150,11 +157,11 @@ bool decode(const Memory& m, const Texture& t, u32 face, u32* out) {
         }
         return true;
     case Texture::Tiled: { // 32 x 32 tiles, each in rows
-        u32 tiles = row_pixels(t) / 32;
+        u32 tiles = across / 32;
         for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) out[y * w + x] = get((y / 32 * tiles + x / 32) * 1024 + (y & 31) * 32 + (x & 31), src);
         return true; }
     default: {
-        auto [xs, ys] = morton(pow2(w), pow2(h));
+        auto [xs, ys] = morton(across, column_pixels(t, h, n));
         for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) out[y * w + x] = get(xs[x] | ys[y], src);
         return true; }
     }

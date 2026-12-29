@@ -197,10 +197,10 @@ std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& att
     // The beginning, now that it's known which registers matter
     m.in_prologue();
     fill_uniforms(m, p, 0);
-    auto used = m.regs();
+    auto used = m.regs(); u32 ivec4 = 0;
     for (u32 i = 0; i < attributes.size(); i++) {
         const Attribute& a = attributes[i]; u32 type = m.vec4_, comp = m.f32_;
-        if (a.integer) { comp = a.is_signed ? m.i32_ : m.u32_; type = m.id(); Module::emit(m.types_, TypeVector, {type, comp, 4}); if (!a.is_signed) { type = m.uvec4_; } }
+        if (a.integer) { comp = a.is_signed ? m.i32_ : m.u32_; if (a.is_signed && !ivec4) { ivec4 = m.id(); Module::emit(m.types_, TypeVector, {ivec4, comp, 4}); } type = a.is_signed ? ivec4 : m.uvec4_; }
         u32 all = 0, c[4];
         for (u32 k = 0; k < 4; k++) {
             c[k] = k == 3 ? one : zero;

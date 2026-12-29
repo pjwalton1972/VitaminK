@@ -9,7 +9,7 @@
 #include <memory>
 
 namespace gxm {
-struct Scene { Surface color; bool has_color = false; DepthSurface kept; float depth = 1; u8 stencil = 0; u32 width = 0, height = 0; };
+struct Scene { Surface color; bool has_color = false; DepthSurface kept; float depth = 1; u8 stencil = 0; u32 width = 0, height = 0, samples = 1; };
 struct Stencil { u32 func = 0x0E000000, fail = 0, depth_fail = 0, pass = 0; u8 compare = 255, write = 255, ref = 0; };
 struct State {                                   // the values are SceGxm's own
     Stencil stencil[2]; u32 depth_func = 0x00C00000; bool depth_write = true, fragment_on = true, two_sided = false, viewport_on = true;

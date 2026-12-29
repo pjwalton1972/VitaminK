@@ -22,13 +22,17 @@ struct Texture {
     u32 v_mode() const { return w[0] >> 3 & 7; }
     u32 mag() const { return w[0] >> 12 & 3; }
     u32 min() const { return type() == LinearStrided ? mag() : w[0] >> 10 & 3; }
-    u32 mips() const { return type() == LinearStrided ? 1 : (w[0] >> 17 & 15) + 1; }
+    u32 mips() const { u32 n = type() == LinearStrided ? 0 : w[0] >> 17 & 15; return n == 15 ? 1 : n + 1; } // (asked for none at all, it's 15)
+    bool mip_blend() const { return type() != LinearStrided && (w[0] >> 9 & 1); }
+    float bias() const { return type() == LinearStrided ? 0 : float(i32(w[0] >> 21 & 63) - 31) / 8; }
+    bool cube() const { return type() == Cube || type() == CubeArbitrary; }
 };
-struct Extent { u32 bytes, rows, row_bytes; };   // the first mip level
+struct Level { u32 width, height, at, bytes; }; // one size of a texture
 u32 bits_per_pixel(u32 base);                    // 0: we don't know this one
-u32 texture_bytes(const Texture& t);             // one face, first level
-// Gives width x height RGBA8. False if the format isn't handled.
-bool decode(const Memory& m, const Texture& t, u32 face, u32* out);
+std::vector<Level> levels(const Texture& t);     // of one face; none if the format isn't known
+u32 face_bytes(const std::vector<Level>& l);     // from one face to the next
+// Gives one level of one face, as RGBA8. False if the format isn't handled.
+bool decode(const Memory& m, const Texture& t, u32 face, const Level& l, u32 n, u32* out); // n: which level
 
 struct Surface { u32 data = 0, format = 0, type = 0, width = 0, height = 0, stride = 0; }; // stride in pixels
 struct DepthSurface { u32 data = 0, format = 0, stride = 0; bool tiled = false, load = false, store = false; };

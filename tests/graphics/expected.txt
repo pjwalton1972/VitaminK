@@ -113,6 +113,79 @@ SEEN  address mode 3, before the left              f4cfaa85
 SEEN  address mode 7, beyond the right             00000000
 SEEN  address mode 7, before the left              00000000
 SEEN  address mode 7               03e001f8 6c00f007 address  80000000
+PASS  a program with bones
+SEEN  half bone 16, half bone 8: from              00000018
+SEEN  to                                           00000027
+PASS  moved by both bones
+PASS  2 samples: a target
+PASS  2 samples: a program
+SEEN  2 samples: what was there before             ff000040
+SEEN  2 samples: inside                            ff00ff00
+SEEN  2 samples: pixels in it whole                00000574
+SEEN  2 samples: pixels in its edges               00000084
+SEEN  2 samples: pixels in all, by weight          000005b7
+PASS  2 samples: an edge has shades
+SEEN  2 samples: covered, moving across            00011112
+SEEN  2 samples: covered, moving down              00011112
+PASS  4 samples: a target
+PASS  4 samples: a program
+SEEN  4 samples: what was there before             ff000040
+SEEN  4 samples: inside                            ff00ff00
+SEEN  4 samples: pixels in it whole                00000574
+SEEN  4 samples: pixels in its edges               00000084
+SEEN  4 samples: pixels in all, by weight          000005b7
+PASS  4 samples: an edge has shades
+SEEN  4 samples: covered, moving across            01122224
+SEEN  4 samples: covered, moving down              01122224
+SEEN  copy 0, rows, 64 x 64            first      0 right      1 below     40
+SEEN  copy 1, rows, 64 x 64            first   1000 right   1001 below   1020
+SEEN  copy 2, rows, 64 x 64            first   1400 right   1401 below   1410
+SEEN  copy 3, rows, 64 x 64            first   1500 right   1501 below   1508
+SEEN  copy 0, rows, 48 x 24            first      0 right      1 below     30
+SEEN  copy 1, rows, 48 x 24            first    480 right    481 below    498
+SEEN  copy 2, rows, 48 x 24            first    5a0 right    5a1 below    5b0
+SEEN  copy 3, rows, 48 x 24            first    600 right    601 below    608
+SEEN  copy 0, swizzled, 32 x 32        first      0 right      2 below      1
+SEEN  copy 1, swizzled, 32 x 32        first    400 right    402 below    401
+SEEN  copy 2, swizzled, 32 x 32        first    500 right    502 below    501
+SEEN  copy 3, swizzled, 32 x 32        first    540 right    542 below    541
+SEEN  copy 0, swizzled, 33 x 20        first      0 right      2 below      1
+SEEN  copy 1, swizzled, 33 x 20        first    800 right    802 below    801
+SEEN  copy 2, swizzled, 33 x 20        first    a00 right    a02 below    a01
+SEEN  copy 3, swizzled, 33 x 20        first    a80 right    a82 below    a81
+SEEN  copy 0, tiled, 64 x 64           first      0 right      1 below     20
+SEEN  copy 1, tiled, 64 x 64           first   1000 right   1001 below   1020
+SEEN  copy 2, tiled, 64 x 64           first   1400 right   1401 below   1420
+SEEN  copy 3, tiled, 64 x 64           first   1800 right   1801 below   1820
+SEEN  4 copies                     03e60000 0c050005 address  80000000
+SEEN  asked for 0 copies           03e00000 0c050005 address  80000000
+SEEN  asked for 0 copies, at half size             ff000003
+SEEN  half size, filter 0, between copies 0        ff00040f
+SEEN  half size, filter 0, between copies 1        ff00040f
+SEEN  half size, filter 1, between copies 0        ff00040f
+SEEN  half size, filter 1, between copies 1        ff00040f
+SEEN  half size, filter 2, between copies 0        ff00040f
+SEEN  half size, filter 2, between copies 1        ff00040f
+SEEN  half size, filter 3, between copies 0        ff00040f
+SEEN  half size, filter 3, between copies 1        ff00040f
+SEEN  32 drawn as 31: which copy?                  00000000
+SEEN  32 drawn as 27: which copy?                  00000000
+SEEN  32 drawn as 24: which copy?                  00000000
+SEEN  32 drawn as 23: which copy?                  00000000
+SEEN  32 drawn as 22: which copy?                  00000001
+SEEN  32 drawn as 20: which copy?                  00000001
+SEEN  32 drawn as 17: which copy?                  00000001
+SEEN  same size, bias 0: which copy?               00000000
+SEEN  same size, bias 15: which copy?              00000000
+SEEN  same size, bias 27: which copy?              00000000
+SEEN  same size, bias 31: which copy?              00000000
+SEEN  same size, bias 34: which copy?              00000000
+SEEN  same size, bias 35: which copy?              00000000
+SEEN  same size, bias 36: which copy?              00000001
+SEEN  same size, bias 39: which copy?              00000001
+SEEN  same size, bias 43: which copy?              00000002
+SEEN  same size, bias 47: which copy?              00000002
+SEEN  same size, bias 63: which copy?              00000003
 PASS  display queue takes two
 PASS  both were shown, in order
 PASS  twelve frames take twelve frames
@@ -137,4 +210,4 @@ PASS  a message box
 PASS  the answer was No
 PASS  the keyboard
 PASS  Vita was typed
-22 passed, 0 failed
+30 passed, 0 failed
