@@ -36,7 +36,7 @@ jobs:
           mkdir -p notices && cp LICENSE THIRD_PARTY.md notices/
       - name: Boost's headers, for dynarmic
         run: |
-          sudo apt-get update && sudo apt-get install -y libboost-dev
+          sudo apt-get update && sudo apt-get install -y libboost-dev fonts-dejavu-extra fonts-liberation
           sudo mkdir -p "$BOOST_HEADERS" && sudo cp -r /usr/include/boost "$BOOST_HEADERS/"
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }

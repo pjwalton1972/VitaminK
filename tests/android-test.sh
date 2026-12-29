@@ -76,7 +76,7 @@ text() {
   adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/games/text.vpk -t application/octet-stream -n $P/.MainActivity; sleep 12
   shot $1; adb pull /sdcard/VitaminK/ux0/data/vitamink-text/results.txt shots/$1.txt; grep -q " 0 failed" shots/$1.txt; }
 text 24-text
-serif=$(find /usr/share/fonts -name '*Serif*Regular.ttf' -o -name 'DejaVuSerif.ttf' -o -name '*.ttf' | sort -r | head -1); mkdir -p 0fonts/sa0/data/font/pvf; cp "$serif" 0fonts/sa0/data/font/pvf/ltn0.pvf; echo no > 0fonts/sa0/data/font/pvf/jpn0.pvf
+serif=$(find /usr/share/fonts -name 'DejaVuSerif.ttf' -o -name 'LiberationSerif-Regular.ttf' | head -1); [ "$serif" ]; mkdir -p 0fonts/sa0/data/font/pvf; cp "$serif" 0fonts/sa0/data/font/pvf/ltn0.pvf; echo no > 0fonts/sa0/data/font/pvf/jpn0.pvf
 adb push 0fonts /sdcard/0fonts; adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity; sleep 5
 key DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT; sleep 1; shot 25-home; key BUTTON_A; sleep 2; shot 26-vita-files
 key BUTTON_A; sleep 1; shot 27-choose; key DPAD_DOWN BUTTON_A; sleep 1; key BUTTON_A; sleep 4; shot 28-brought-in; adb shell ls /sdcard/VitaminK/sa0/data/font/pvf/ltn0.pvf

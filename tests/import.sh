@@ -4,8 +4,9 @@
 # Usage: tests/import.sh path/to/vitamink path/to/some/unencrypted/eboot.bin
 set -e
 V=$(realpath "$1"); EBOOT=$(realpath "$2"); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; cd "$T"
-FONT=$(find /usr/share/fonts -name '*.ttf' | head -1); mkdir -p "from/sa0 copy/font/pvf" from/font/pgf from/FAGDec to
+FONT=$(find /usr/share/fonts -name 'DejaVuSans.ttf' | head -1); mkdir -p "from/sa0 copy/font/pvf" from/font/pgf from/FAGDec to
 for n in LTN0 ltn1 jpn0; do cp "$FONT" "from/sa0 copy/font/pvf/$n.pvf"; done
+head -c 20000 "$FONT" > "from/sa0 copy/font/pvf/ltn2.pvf" # starts like a font
 printf 'nothing of the sort' > "from/sa0 copy/font/pvf/kr0.pvf"; : > "from/sa0 copy/font/pvf/cn0.pvf"
 printf '\0\0\0\0PGF0 and so on' > from/font/pgf/ltn0.pgf
 cp "$EBOOT" from/FAGDec/libpgf.suprx
@@ -18,7 +19,7 @@ ln -s /etc/passwd from/ltn9.pvf
 "$V" --import from --data to | tee said.txt
 want() { grep -qF "$1" said.txt || { echo "Expected: $1"; exit 1; }; }
 want "Fonts: 3 are in and ready to use (Latin, Japanese)."; want "Older fonts (.pgf): 1 is in."; want "System modules: 1 is in"
-want "Still encrypted: libpvf.suprx."; want "left alone: cn0.pvf, kr0.pvf."; want "Missing: fonts for Korean, Chinese."
+want "Still encrypted: libpvf.suprx."; want "left alone: cn0.pvf, kr0.pvf, ltn2.pvf."; want "Missing: fonts for Korean, Chinese."
 [ "$(cd to && find . -type f | sort | tr '\n' ' ')" = "./sa0/data/font/pgf/ltn0.pgf ./sa0/data/font/pvf/jpn0.pvf ./sa0/data/font/pvf/ltn0.pvf ./sa0/data/font/pvf/ltn1.pvf ./vs0/sys/external/libpgf.suprx " ] || { find to; exit 1; }
 "$V" --import to --data to > said.txt; want "Fonts: 3 are in"; mkdir empty; "$V" --import empty --data to > said.txt; want "Missing: the fonts."; "$V" --import nowhere --data to > said.txt; want "Missing: the fonts."
 [ "$(find to -type f | wc -l)" = 5 ]; echo "Import: as expected."

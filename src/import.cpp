@@ -4,15 +4,17 @@
 #include <algorithm>
 #include <filesystem>
 #include <set>
+#include <ft2build.h>
+#include FT_FREETYPE_H
 namespace fs = std::filesystem;
 
 static std::string lower(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c = char(c + 32); return s; }
 static Bytes start_of(const fs::path& p, size_t n) { Bytes b(n); FILE* f = fopen(p.c_str(), "rb"); if (!f) return {}; b.resize(fread(b.data(), 1, n, f)); fclose(f); return b; }
-static bool outline_font(const Bytes& b) {
-    if (b.size() < 12) return false;
-    static const u8 T[4][4] = {{0, 1, 0, 0}, {'O', 'T', 'T', 'O'}, {'t', 't', 'c', 'f'}, {'t', 'r', 'u', 'e'}};
-    return std::any_of(T, T + 4, [&](auto& t) { return !std::memcmp(b.data(), t, 4); });
-}
+struct FontCheck { // really opens it: a file can start like a font and be damaged, or be nothing but pictures
+    FT_Library ft = nullptr; FontCheck() { if (FT_Init_FreeType(&ft)) ft = nullptr; } ~FontCheck() { if (ft) FT_Done_FreeType(ft); }
+    FontCheck(const FontCheck&) = delete; FontCheck& operator=(const FontCheck&) = delete;
+    bool operator()(const fs::path& p) { FT_Face f; if (!ft || FT_New_Face(ft, p.c_str(), 0, &f)) return false; bool ok = FT_IS_SCALABLE(f) && f->num_glyphs > 0 && f->charmap; FT_Done_Face(f); return ok; }
+};
 static bool locked(const Bytes& b) { // a SELF with any encrypted part
     auto r32 = [&](u64 a) { u32 v = 0; if (a <= b.size() && b.size() - a >= 4) std::memcpy(&v, &b[size_t(a)], 4); return v; }; auto r64 = [&](u64 a) { return r32(a) | u64(r32(a + 4)) << 32; };
     if (r32(0) != 0x00454353) return false;
@@ -22,7 +24,7 @@ static bool locked(const Bytes& b) { // a SELF with any encrypted part
 }
 
 SystemFiles look_through(const std::string& folder) {
-    SystemFiles r; std::set<std::string> have, shut; std::error_code e;
+    SystemFiles r; FontCheck usable; std::set<std::string> have, shut; std::error_code e;
     fs::recursive_directory_iterator i(folder, fs::directory_options::skip_permission_denied, e), end; // (links to folders aren't followed)
     std::vector<fs::path> files;
     for (; !e && i != end; i.increment(e)) {
@@ -37,7 +39,7 @@ SystemFiles look_through(const std::string& folder) {
         std::string name = p.filename().string(), n = lower(name), ext = lower(p.extension().string()), stem = lower(p.stem().string()); std::error_code x; u64 size = fs::file_size(p, x);
         if (x || !size || size > 64 << 20) { r.unreadable.push_back(name); continue; }
         if (ext == ".pvf" || ext == ".pgf") {
-            Bytes b = start_of(p, 16); bool pvf = ext == ".pvf", good = pvf ? outline_font(b) : b.size() >= 8 && !std::memcmp(&b[4], "PGF0", 4);
+            Bytes b = start_of(p, 16); bool pvf = ext == ".pvf", good = pvf ? usable(p) : b.size() >= 8 && !std::memcmp(&b[4], "PGF0", 4);
             if (!good) { r.unreadable.push_back(name); continue; }
             if (!have.insert(n).second) continue;
             (pvf ? r.fonts : r.old_fonts).push_back({p.string(), std::string("sa0/data/font/") + (pvf ? "pvf/" : "pgf/") + n});
