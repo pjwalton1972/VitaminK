@@ -1,9 +1,9 @@
+The drawing is done out of sight: these lines are what it found.
 PASS  sceGxmInitialize
 PASS  sceGxmCreateContext
 PASS  sceGxmShaderPatcherCreate
 PASS  sceGxmCreateRenderTarget
-SEEN  no program: mask f func 5 from 0 onto 0      805b0003
-FAIL  shader programs
+PASS  shader programs
 SEEN  clear to 1, .5, .25, 1                       ff4080ff
 PASS  a clear reaches every corner
 SEEN  what was there before, outside               ff123456
@@ -34,6 +34,7 @@ SEEN  the same distance again, with LESS_EQUAL     ff00ff00
 SEEN  20 80 C0 80 onto 10 20 30 40: add            c0f0a030
 SEEN  20 80 C0 80 onto 10 20 30 40: blend by alpha 60785018
 SEEN  20 80 C0 80 onto 10 20 30 40: subtract       40906010
+SEEN  20 80 C0 80 onto 10 20 30 40: the larger     80c08020
 SEEN  20 80 C0 80 onto 10 20 30 40: red and alpha only 80302020
 SEEN  .2 .4 .8 1 drawn as ARGB                     ff3366cc
 SEEN  .2 .4 .8 1 drawn as RGBA                     3366ccff
@@ -47,7 +48,7 @@ SEEN  .2 .4 .8 1 drawn as 4444 RGBA                000036cf
 SEEN  a slope of colours, in rows: pixel 100       ff000691
 SEEN  ... in tiles: pixel 100                      ff000e12
 SEEN  ... swizzled: pixel 100                      ff002a12
-SEEN  texture U8 R, linear, at 3, 2                ff005014
+SEEN  texture U8 R, linear, at 3, 2                ff000214
 SEEN  texture U8 000R, linear, at 3, 2             00000014
 SEEN  texture U8 111R, linear, at 3, 2             ffffff14
 SEEN  texture U8 RRRR, linear, at 3, 2             14141414
@@ -55,7 +56,7 @@ SEEN  texture U8 0RRR, linear, at 3, 2             00141414
 SEEN  texture U8 1RRR, linear, at 3, 2             ff141414
 SEEN  texture U8 R000, linear, at 3, 2             14000000
 SEEN  texture U8 R111, linear, at 3, 2             14ffffff
-SEEN  texture S8 R, linear, at 3, 2                14ff5028
+SEEN  texture S8 R, linear, at 3, 2                14ffff28
 SEEN  texture U4U4U4U4 ABGR, linear, at 3, 2       44882233
 SEEN  texture U4U4U4U4 RGBA, linear, at 3, 2       33228844
 SEEN  texture U8U3U3U2, linear, at 3, 2            48ff0024
@@ -71,7 +72,7 @@ SEEN  texture U8U8 GRRR, linear, at 3, 2           48232323
 SEEN  texture U8U8 RGGG, linear, at 3, 2           23484848
 SEEN  texture U8U8 GRGR, linear, at 3, 2           48234823
 SEEN  texture U8U8 00RG, linear, at 3, 2           00002348
-SEEN  texture U16 R, linear, at 3, 2               00005048
+SEEN  texture U16 R, linear, at 3, 2               00002348
 SEEN  texture F32 R, linear, at 3, 2               00005000
 SEEN  texture U8U8U8U8 ABGR, linear, at 3, 2       b08b6641
 SEEN  texture U8U8U8U8 ARGB, linear, at 3, 2       b041668b
@@ -113,6 +114,22 @@ SEEN  address mode 3, before the left              b08b6641
 SEEN  address mode 7, beyond the right             a07b5631
 SEEN  address mode 7, before the left              b08b6641
 SEEN  address mode 7               03e000d8 6c00f007 address  80000000
+SEEN  mode 0, tiled    00000000  b08b6641 e4bf9a75 f4cfaa85
+SEEN  mode 0, swizzled 00000000  8c67421d 4f2a05e0 c49f7a55
+SEEN  mode 1, tiled    00000000  4f2a05e0 8c67421d 17f2cda8
+SEEN  mode 1, swizzled 00000000  4f2a05e0 8c67421d 17f2cda8
+SEEN  mode 2, tiled    00000000  17f2cda8 c49f7a55 17f2cda8
+SEEN  mode 2, swizzled 00000000  17f2cda8 c49f7a55 17f2cda8
+SEEN  mode 3, tiled    00000000  17f2cda8 8c67421d 17f2cda8
+SEEN  mode 3, swizzled 00000000  17f2cda8 8c67421d 17f2cda8
+SEEN  mode 4, tiled    00000000  623d18f3 300be6c1 9a75502b
+SEEN  mode 4, swizzled 00000000  623d18f3 300be6c1 9a75502b
+SEEN  mode 5, tiled    00000000  f2cda883 b28d6843 f2cda883
+SEEN  mode 5, swizzled 00000000  f2cda883 b28d6843 f2cda883
+SEEN  mode 6, tiled    00000000  f8d3ae89 9a75502b f8d3ae89
+SEEN  mode 6, swizzled 00000000  f8d3ae89 9a75502b f8d3ae89
+SEEN  mode 7, tiled    00000000  f8d3ae89 9a75502b f8d3ae89
+SEEN  mode 7, swizzled 00000000  f8d3ae89 9a75502b f8d3ae89
 PASS  a program with bones
 SEEN  half bone 16, half bone 8: from              00000018
 SEEN  to                                           00000027
@@ -125,8 +142,8 @@ SEEN  2 samples: pixels in it whole                00000598
 SEEN  2 samples: pixels in its edges               00000043
 SEEN  2 samples: pixels in all, by weight          000005b9
 PASS  2 samples: an edge has shades
-SEEN  2 samples: covered, moving across            00000022
-SEEN  2 samples: covered, moving down              00000022
+SEEN  2 samples: covered, moving across            00111122
+SEEN  2 samples: covered, moving down              00111122
 PASS  4 samples: a target
 PASS  4 samples: a program
 SEEN  4 samples: what was there before             ff000040
@@ -135,8 +152,8 @@ SEEN  4 samples: pixels in it whole                00000575
 SEEN  4 samples: pixels in its edges               00000085
 SEEN  4 samples: pixels in all, by weight          000005b8
 PASS  4 samples: an edge has shades
-SEEN  4 samples: covered, moving across            00011224
-SEEN  4 samples: covered, moving down              00011224
+SEEN  4 samples: covered, moving across            01122334
+SEEN  4 samples: covered, moving down              01122334
 SEEN  copy 0, rows, 64 x 64            first      0 right      1 below     40
 SEEN  copy 1, rows, 64 x 64            first   1000 right   1001 below   1020
 SEEN  copy 2, rows, 64 x 64            first   1400 right   1401 below   1410
@@ -153,7 +170,7 @@ SEEN  copy 0, swizzled, 33 x 20        first      0 right      2 below      1
 SEEN  copy 1, swizzled, 33 x 20        first    800 right    802 below    801
 SEEN  copy 2, swizzled, 33 x 20        first    a00 right    a02 below    a01
 SEEN  copy 3, swizzled, 33 x 20        first    a80 right    a82 below    a81
-SEEN  tiled, 64 x 64                               ffffffff
+SEEN  tiled, 64 x 64                               805b0003
 SEEN  4 copies                     03e60090 0c050005 address  80000000
 SEEN  asked for 0 copies           03fe0090 0c050005 address  80000000
 SEEN  asked for 0 copies, at half size             ff000003
@@ -204,6 +221,22 @@ SEEN  ask for 5 of 3, mode 20    80020010 got 119 free 4093
 PASS  sceKernelGetSemaInfo
 PASS  a small heap
 PASS  a small heap, emptied
-PASS  sceNetInit
-FAIL  a datagram to ourselves
+PASS  a message box
+PASS  the answer was No
+PASS  the keyboard
+PASS  Vita was typed
+SEEN  sceNetInit                                   00000000
+SEEN  sceNetCtlInit                                00000000
+SEEN  connected?                                   00000003
+PASS  two datagram sockets
+SEEN  bind                                         8041010d
+SEEN  send 5 to ourselves                          00000005
+SEEN  receive them                                 80410123
+SEEN  the first letter                             00000000
 SEEN  nothing to read                              80410123
+SEEN  bind                                         8041010d
+SEEN  listen                                       00000000
+SEEN  connect                                      8041013d
+26 passed, 0 failed
+Saved to ux0:data/vitamink-graphics/results.txt
+Press Start to finish.

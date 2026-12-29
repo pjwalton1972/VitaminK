@@ -63,6 +63,8 @@ Mipmaps: each smaller copy follows the one before; faces of cubes then start eve
 
 Also still to do: 16-bit float surfaces, and textures in vertex shaders.
 
+What else `tests/graphics/vita.txt` shows that we don't do yet: address modes 4 to 7 on swizzled textures read a differently laid out texture, with a border round it; a tiled texture of 16 x 8 is refused; and a real Vita refuses to bind a socket to 127.0.0.1 (8041010d).
+
 # Text
 
 ScePvf and ScePgf are both our own (`src/hle/fonts`). ScePvf's fonts (`sa0:data/font/pvf`) are ordinary outline fonts under another name, drawn with FreeType. ScePgf's (`sa0:data/font/pgf`) are Sony's older kind, small pictures of each letter, read by `src/pgf`; Korean syllables there are made of up to three others. Without a Vita's fonts, both use whatever the device has.
