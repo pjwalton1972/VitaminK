@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "texture.h"
+#include "formats.h"
 #include <algorithm>
 #include <cmath>
 
 namespace gxm {
-enum : u32 { U8 = 0, S8, U4444, U8332, U1555, U565, S556, U88, S88, U16, S16, F16, U8888, S8888, U2101010, U1616, S1616, F1616, F32, F32M, X8S8S8U8, X8U24, U32 = 0x17, S32, SE5M9, F111110, F16X4, U16X4, S16X4, F3232, U3232,
-    UBC1 = 0x85, UBC2, UBC3, UBC4, SBC4, UBC5, SBC5, YUV420P2 = 0x90, YUV420P3, P4 = 0x94, P8, U888 = 0x98, S888 };
-
 u32 bits_per_pixel(u32 b) {
     switch (b) {
     case U8: case S8: case P8: case UBC2: case UBC3: case UBC5: case SBC5: return 8;
     case UBC1: case UBC4: case SBC4: case P4: return 4;
     case U4444: case U8332: case U1555: case U565: case S556: case U88: case S88: case U16: case S16: case F16: return 16;
     case U888: case S888: return 24;
-    case U8888: case S8888: case U2101010: case U1616: case S1616: case F1616: case F32: case F32M: case SE5M9: case F111110: case X8U24: return 32;
+    case U8888: case S8888: case U2101010: case U1616: case S1616: case F1616: case F32: case F32M: case U2F10: case SE5M9: case F111110: case X8U24: return 32;
     case F16X4: case U16X4: case S16X4: case F3232: return 64;
     case YUV420P2: case YUV420P3: return 12;
     default: return 0;
@@ -59,8 +56,6 @@ static u32 rgba(u32 r, u32 g, u32 b, u32 a) { return r | g << 8 | b << 16 | a <<
 static u8 x4(u32 v) { return u8((v & 15) * 17); }
 static u8 x5(u32 v) { v &= 31; return u8(v << 3 | v >> 2); }
 static u8 x6(u32 v) { v &= 63; return u8(v << 2 | v >> 4); }
-static float half(u16 h) { u32 s = h >> 15, e = h >> 10 & 31, m = h & 1023; float f = e == 31 ? 65504.f : e ? std::ldexp(float(m | 1024), int(e) - 25) : std::ldexp(float(m), -24); return s ? -f : f; }
-static u8 unit(float f) { return u8(std::clamp(f, 0.f, 1.f) * 255.f + 0.5f); }
 static u8 sbyte(u8 v) { return u8(std::max(0, int(i8(v))) * 255 / 127); }
 
 // The swizzle names give the parts from the top of the word down.
@@ -76,24 +71,15 @@ static u32 order1(u32 r, u32 sw) { // R, 000R, 111R, RRRR, 0RRR, 1RRR, R000, R11
     switch (sw) { case 0: return rgba(r, 0, 0, 255); case 1: return rgba(r, 0, 0, 0); case 2: return rgba(r, 255, 255, 255); case 3: return rgba(r, r, r, r); case 4: return rgba(r, r, r, 0); case 5: return rgba(r, r, r, 255); case 6: return rgba(0, 0, 0, r); default: return rgba(255, 255, 255, r); }
 }
 static u32 texel(u32 b, u32 sw, const u8* p) {
-    u16 h; std::memcpy(&h, p, bits_per_pixel(b) >= 16 ? 2 : 1); u32 w = 0; if (bits_per_pixel(b) >= 32) std::memcpy(&w, p, 4);
-    auto h16 = [&](int i) { u16 v; std::memcpy(&v, p + i * 2, 2); return v; };
+    u16 h; std::memcpy(&h, p, bits_per_pixel(b) >= 16 ? 2 : 1);
     switch (b) {
-    case U8: return order1(p[0], sw); case S8: return order1(sbyte(p[0]), sw);
+    case U8: return order1(p[0], sw);
     case U4444: return order4(x4(h), x4(h >> 4), x4(h >> 8), x4(h >> 12), sw);
     case U8332: return rgba((h >> 5 & 7) * 255 / 7, (h >> 2 & 7) * 255 / 7, (h & 3) * 85, h >> 8);
     case U1555: return sw == 2 || sw == 3 || sw == 6 || sw == 7 ? order4((h & 1) * 255, x5(h >> 1), x5(h >> 6), x5(h >> 11), sw) : order4(x5(h), x5(h >> 5), x5(h >> 10), (h >> 15) * 255, sw);
     case U565: return order3(x5(h), x6(h >> 5), x5(h >> 11), sw);
-    case U88: return order2(p[0], p[1], sw); case S88: return order2(sbyte(p[0]), sbyte(p[1]), sw);
-    case U16: return order1(h >> 8, sw); case S16: return order1(u32(std::max(0, int(i16(h))) / 129), sw); case F16: return order1(unit(half(h)), sw);
-    case U8888: return order4(p[0], p[1], p[2], p[3], sw); case S8888: return order4(sbyte(p[0]), sbyte(p[1]), sbyte(p[2]), sbyte(p[3]), sw);
-    case U2101010: { u32 c[4] = {w >> 2 & 255, w >> 12 & 255, w >> 22 & 255, (w >> 30) * 85}; if ((sw & 3) >= 2) return order4((w & 3) * 85, w >> 4 & 255, w >> 14 & 255, w >> 24, sw); return order4(c[0], c[1], c[2], c[3], sw); }
-    case U1616: return order2(p[1], p[3], sw); case F1616: return order2(unit(half(h16(0))), unit(half(h16(1))), sw);
-    case F32: { float f; std::memcpy(&f, p, 4); return order1(unit(f), sw); }
-    case F32M: { float f; w &= 0x7FFFFFFF; std::memcpy(&f, &w, 4); return order1(unit(f), sw); }
-    case X8U24: return order1(w >> 16 & 255, sw);
-    case F16X4: return order4(unit(half(h16(0))), unit(half(h16(1))), unit(half(h16(2))), unit(half(h16(3))), sw);
-    case U16X4: return order4(p[1], p[3], p[5], p[7], sw);
+    case U88: return order2(p[0], p[1], sw);
+    case U8888: return order4(p[0], p[1], p[2], p[3], sw);
     case U888: return order3(p[0], p[1], p[2], sw); case S888: return order3(sbyte(p[0]), sbyte(p[1]), sbyte(p[2]), sw);
     default: return 0xFFFF00FF;
     }
@@ -112,7 +98,8 @@ static void colour_block(const u8* p, bool four, u32 (&o)[16]) {
     else { c[2] = rgba((a[0] + b[0] + 1) / 2, (a[1] + b[1] + 1) / 2, (a[2] + b[2] + 1) / 2, 255); c[3] = 0; }
     for (int i = 0; i < 16; i++) o[i] = c[bits >> (i * 2) & 3];
 }
-bool decode(const Memory& m, const Texture& t, u32 face, const Level& l, u32 n, u32* out) {
+bool decode(const Memory& m, const Texture& t, u32 face, const Level& l, u32 n, u32 much, void* to) {
+    u32* out = static_cast<u32*>(to); u8* wide = static_cast<u8*>(to); const u32 each_wide = much == 2 ? 16 : 8;
     u32 b = t.base(), sw = t.swizzle(), w = l.width, h = l.height, bits = bits_per_pixel(b), type = t.type();
     if (!bits) return false;
     const u32 size = l.bytes, across = row_pixels(t, w, n); const u8* src = m.host(t.data() + (face ? face_bytes(levels(t)) * face : 0) + l.at, size);
@@ -147,6 +134,15 @@ bool decode(const Memory& m, const Texture& t, u32 face, const Level& l, u32 n, 
     if (b == P8 || b == P4) { u32 k = b == P8 ? 256 : 16; const u8* p = m.host(t.palette(), k * 4); for (u32 i = 0; i < k; i++) pal[i] = texel(U8888, sw, p + i * 4); }
     u32 px = bits / 8, row = type == Texture::LinearStrided ? t.stride() : across * bits / 8;
     auto get = [&](u32 off_px, const u8* base) { return b == P8 ? pal[base[off_px]] : b == P4 ? pal[base[off_px / 2] >> (off_px & 1) * 4 & 15] : texel(b, sw, base + off_px * px); };
+    if (much) { // the same places, but each pixel's bigger
+        auto put = [&](size_t i, const u8* p) { wide_texel(b, sw, p, much, wide + i * each_wide); };
+        if (type == Texture::Linear || type == Texture::LinearStrided) {
+            if (row < w * px) return false;
+            for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) put(size_t(y) * w + x, src + size_t(y) * row + x * px);
+        } else if (type == Texture::Tiled) { for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) put(size_t(y) * w + x, src + size_t((y / 32 * (across / 32) + x / 32) * 1024 + (y & 31) * 32 + (x & 31)) * px); }
+        else { auto [xs, ys] = morton(across, column_pixels(t, h, n)); for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) put(size_t(y) * w + x, src + size_t(xs[x] | ys[y]) * px); }
+        return true;
+    }
     switch (type) {
     case Texture::Linear: case Texture::LinearStrided:
         if (type == Texture::LinearStrided && row < w * bits / 8) return false;
@@ -170,7 +166,7 @@ bool decode(const Memory& m, const Texture& t, u32 face, const Level& l, u32 n, 
 
 // ---- Drawing surfaces. The base format is bits 31:28 and 24:23; the order of the colours, 21:20.
 static u32 surface_base(u32 f) { return f & 0xF1800000; }
-static u32 surface_px(u32 f) { switch (surface_base(f)) { case 0: return 4; case 0x30000000: case 0x40000000: case 0x50000000: return 2; case 0x80800000: return 1; default: return 0; } }
+static u32 surface_px(u32 f) { switch (surface_base(f)) { case 0: return 4; case 0x30000000: case 0x40000000: case 0x50000000: return 2; case 0x80800000: return 1; default: return wide_surface_bytes(f); } }
 bool surface_known(u32 f) { return surface_px(f) != 0; }
 template <class F> static void each_pixel(const Surface& s, F f) {
     u32 px = surface_px(s.format), type = s.type >> 26;
@@ -184,13 +180,17 @@ static u32 surface_size(const Surface& s) {
     if (type == 1) return (s.stride + 31) / 32 * ((s.height + 31) / 32) * 1024 * px;
     return (s.stride * (s.height - 1) + s.width) * px;
 }
-void load_surface(const Memory& m, const Surface& s, u32* out) {
+void load_surface(const Memory& m, const Surface& s, u32 much, void* to) {
+    u32* out = static_cast<u32*>(to);
+    if (much) { const u8* from = m.host(s.data, surface_size(s)); u8* w = static_cast<u8*>(to); return each_pixel(s, [&](u32 i, u32 o) { wide_load(s.format & 0xF1B00000, from + o, much, w + size_t(i) * (much == 2 ? 16 : 8)); }); }
     const u8* src = m.host(s.data, surface_size(s)); u32 sw = s.format >> 20 & 3, b = surface_base(s.format);
     if (!b && !sw && !s.type) { for (u32 y = 0; y < s.height; y++) std::memcpy(out + size_t(y) * s.width, src + size_t(y) * s.stride * 4, s.width * 4); return; }
     u32 t = b == 0 ? u32(U8888) : b == 0x30000000 ? u32(U565) : b == 0x40000000 ? u32(U1555) : b == 0x50000000 ? u32(U4444) : u32(U8);
     each_pixel(s, [&](u32 i, u32 o) { out[i] = texel(t, sw, src + o); });
 }
-void store_surface(const Memory& m, const Surface& s, const u32* in) {
+void store_surface(const Memory& m, const Surface& s, u32 much, const void* what) {
+    const u32* in = static_cast<const u32*>(what);
+    if (much) { u8* into = m.host(s.data, surface_size(s)); const u8* w = static_cast<const u8*>(what); return each_pixel(s, [&](u32 i, u32 o) { wide_store(s.format & 0xF1B00000, w + size_t(i) * (much == 2 ? 16 : 8), much, into + o); }); }
     u8* dst = m.host(s.data, surface_size(s)); u32 sw = s.format >> 20 & 3, b = surface_base(s.format);
     if (!b && !s.type && sw < 2) {
         for (u32 y = 0; y < s.height; y++) {
@@ -203,7 +203,7 @@ void store_surface(const Memory& m, const Surface& s, const u32* in) {
     each_pixel(s, [&](u32 i, u32 o) {
         u32 v = in[i], r = v & 255, g = v >> 8 & 255, bl = v >> 16 & 255, a = v >> 24;
         if (b == 0x30000000) { if (sw & 1) std::swap(r, bl); return put16(o, r >> 3 | g >> 2 << 5 | bl >> 3 << 11); }
-        if (b == 0x80800000) { dst[o] = u8(r); return; }
+        if (b == 0x80800000) { dst[o] = u8(sw & 1 ? a : r); return; }
         u32 c[4]; switch (sw) { case 0: c[0] = r; c[1] = g; c[2] = bl; c[3] = a; break; case 1: c[0] = bl; c[1] = g; c[2] = r; c[3] = a; break; case 2: c[0] = a; c[1] = bl; c[2] = g; c[3] = r; break; default: c[0] = a; c[1] = r; c[2] = g; c[3] = bl; }
         if (b == 0) { u32 w = rgba(c[0], c[1], c[2], c[3]); std::memcpy(dst + o, &w, 4); }
         else if (b == 0x50000000) put16(o, c[0] >> 4 | c[1] >> 4 << 4 | c[2] >> 4 << 8 | c[3] >> 4 << 12);

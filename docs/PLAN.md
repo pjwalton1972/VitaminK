@@ -47,7 +47,7 @@ Also unproven until `tests/graphics` has been run on a real Vita: every SEEN lin
 |---|---|
 | Compiled shaders: what's in the file | `src/gxm/gxp` |
 | Their instructions | `src/gxm/usse`, which describes each to a `Builder`. One builder writes Vulkan's shaders (`spirv`); the tests' one just does the sums. |
-| Textures and surfaces | `src/gxm/texture` |
+| Textures and surfaces | `src/gxm/texture`, and `src/gxm/wide` for floats |
 | Drawing, with Vulkan | `src/gxm/renderer` |
 | The SceGxm functions, and the queue of frames | `src/hle/gxm` |
 
@@ -58,6 +58,8 @@ Shaders so far: everything in the 43 public test programs, each checked against 
 Still to do: shadows made by comparing inside a texture read work by reasoning alone, and need a program that uses them properly; throwing pixels away, and perspective, need drawing again on the Vita, as the test spoilt those pictures; and a cube's edges are blended, where the Vita leaves them sharp. Any instruction that isn't known is reported by name, and that object isn't drawn.
 
 VitaGXM's five samples run: a lit cube, 300 moving blocks, sprites, video and shadows. Distances can be kept and read back.
+
+Pictures with more in them than 8 bits a colour (16 and 32-bit floats, 16-bit numbers, signed ones, and the packed kinds) are drawn and read as floats, so light brighter than white is kept from one step to the next. `src/gxm/wide` has the formats. `tests/graphics` draws on 24 of them; those lines in `expected.txt` are reasoned out, and haven't been seen on a real Vita yet. Where a device can't blend between dots of 32-bit floats, they're read without blending.
 
 Smoothed edges: the scene is drawn with two or four samples for each pixel (four, where the device has no two), and averaged at the end. Still to do: pictures and distances that keep every sample.
 

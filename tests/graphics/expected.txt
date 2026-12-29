@@ -199,6 +199,57 @@ SEEN  same size, bias 39: which copy?              00000001
 SEEN  same size, bias 43: which copy?              00000002
 SEEN  same size, bias 47: which copy?              00000002
 SEEN  same size, bias 63: which copy?              00000003
+SEEN  3 -.75 .3 .6 as F16 R                        42004200
+SEEN  ... the next word                            42004200
+SEEN  3 -.75 .3 .6 as F16 G                        ba00ba00
+SEEN  ... the next word                            ba00ba00
+SEEN  3 -.75 .3 .6 as F16F16 GR                    ba004200
+SEEN  ... the next word                            ba004200
+SEEN  3 -.75 .3 .6 as F16F16 RG                    4200ba00
+SEEN  ... the next word                            4200ba00
+SEEN  3 -.75 .3 .6 as F32 R                        40400000
+SEEN  ... the next word                            40400000
+SEEN  3 -.75 .3 .6 as S16 R                        7fff7fff
+SEEN  ... the next word                            7fff7fff
+SEEN  3 -.75 .3 .6 as S16S16 GR                    a0017fff
+SEEN  ... the next word                            a0017fff
+SEEN  3 -.75 .3 .6 as U16 R                        ffffffff
+SEEN  ... the next word                            ffffffff
+SEEN  3 -.75 .3 .6 as U16U16 GR                    0000ffff
+SEEN  ... the next word                            0000ffff
+SEEN  3 -.75 .3 .6 as U2U10U10U10 ABGR             933003ff
+SEEN  ... the next word                            933003ff
+SEEN  3 -.75 .3 .6 as U10U10U10U2 RGBA             ffc004ce
+SEEN  ... the next word                            ffc004ce
+SEEN  3 -.75 .3 .6 as S8 R                         7f7f7f7f
+SEEN  ... the next word                            7f7f7f7f
+SEEN  3 -.75 .3 .6 as U8U8 GR                      00ff00ff
+SEEN  ... the next word                            00ff00ff
+SEEN  3 -.75 .3 .6 as U8U8 RA                      ff99ff99
+SEEN  ... the next word                            ff99ff99
+SEEN  3 -.75 .3 .6 as S8S8S8S8 ABGR                4c26a17f
+SEEN  ... the next word                            4c26a17f
+SEEN  3 -.75 .3 .6 as F16F16F16F16 ABGR            ba004200
+SEEN  ... the next word                            38cc34cd
+SEEN  3 -.75 .3 .6 as F16F16F16F16 ARGB            ba0034cd
+SEEN  ... the next word                            38cc4200
+SEEN  3 -.75 .3 .6 as F16F16F16F16 RGBA            34cd38cc
+SEEN  ... the next word                            4200ba00
+SEEN  3 -.75 .3 .6 as F16F16F16F16 BGRA            420038cc
+SEEN  ... the next word                            34cdba00
+SEEN  3 -.75 .3 .6 as F32F32 GR                    40400000
+SEEN  ... the next word                            bf400000
+SEEN  3 -.75 .3 .6 as F10F11F11 BGR                69800420
+SEEN  ... the next word                            69800420
+SEEN  3 -.75 .3 .6 as F11F11F10 RGB                840001a6
+SEEN  ... the next word                            840001a6
+SEEN  3 -.75 .3 .6 as SE5M9M9M9 BGR                88980180
+SEEN  ... the next word                            88980180
+SEEN  3 -.75 .3 .6 as U2F10F10F10 ABGR             9a600210
+SEEN  ... the next word                            9a600210
+SEEN  two lights added, as floats: green, red      3a004700
+SEEN  ... alpha, blue                              4000bc00
+SEEN  3 .5 8 2 read back, a quarter of it          808020bf
 PASS  display queue takes two
 PASS  both were shown, in order
 PASS  twelve frames take twelve frames

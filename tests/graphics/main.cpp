@@ -207,6 +207,25 @@ static void mipmaps() {
     for (int w : {31, 27, 24, 23, 22, 20, 17}) { sceGxmTextureInitSwizzled(&tx, m, F, 32, 32, 4); plain(); quad(w, w); snprintf(n, sizeof n, "32 drawn as %d: which copy?", w); seen(n, (at(0, 0) & 0xFFFFFF) >= 1024); }
     for (int b : {0, 15, 27, 31, 34, 35, 36, 39, 43, 47, 63}) { sceGxmTextureInitSwizzled(&tx, m, F, 32, 32, 4); plain(); sceGxmTextureSetLodBias(&tx, b); quad(32, 32); unsigned v = at(0, 0) & 0xFFFFFF; snprintf(n, sizeof n, "same size, bias %d: which copy?", b); seen(n, v >= 1344 ? 3 : v >= 1280 ? 2 : v >= 1024); }
 }
+// Pictures that hold more than 0 to 1, in more steps than 255: what bright lights and glows are made with
+static void wide() {
+    auto* big = (unsigned*)gpu(W * H * 8, 4096); static SceGxmColorSurface s; char n[64]; const auto four = SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4;
+    auto program = [&](const unsigned char* g, const unsigned char* v, const SceGxmBlendInfo* b) { SceGxmFragmentProgram* f = nullptr; trouble("no program for 16-bit floats", sceGxmShaderPatcherCreateFragmentProgram(patcher, id_of(g), four, SCE_GXM_MULTISAMPLE_NONE, b, (const SceGxmProgram*)v, &f)); return f; };
+    SceGxmBlendInfo add{}; add.colorMask = SCE_GXM_COLOR_MASK_ALL; add.colorFunc = add.alphaFunc = SCE_GXM_BLEND_FUNC_ADD; add.colorSrc = add.alphaSrc = add.colorDst = add.alphaDst = SCE_GXM_BLEND_FACTOR_ONE;
+    auto *plain = program(clear_f, clear_v, nullptr), *more = program(clear_f, clear_v, &add); if (!plain || !more) return;
+    auto draw = [&](unsigned format, bool first, float r, float g, float b, float a) {
+        sceGxmColorSurfaceInit(&s, (SceGxmColorFormat)format, SCE_GXM_COLOR_SURFACE_LINEAR, SCE_GXM_COLOR_SURFACE_SCALE_NONE, SCE_GXM_OUTPUT_REGISTER_SIZE_64BIT, W, H, W, big); if (int bad = sceGxmBeginScene(ctx, 0, target, nullptr, nullptr, nullptr, &s, &depth)) { seen("no scene", bad); return; }
+        auto* was = clear_fp; clear_fp = first ? plain : more; clear(r, g, b, a); clear_fp = was; end(); };
+    const struct { const char* n; unsigned f; } fm[] = {{"F16 R", SCE_GXM_COLOR_FORMAT_F16_R}, {"F16 G", SCE_GXM_COLOR_FORMAT_F16_G}, {"F16F16 GR", SCE_GXM_COLOR_FORMAT_F16F16_GR}, {"F16F16 RG", SCE_GXM_COLOR_FORMAT_F16F16_RG}, {"F32 R", SCE_GXM_COLOR_FORMAT_F32_R}, {"S16 R", SCE_GXM_COLOR_FORMAT_S16_R}, {"S16S16 GR", SCE_GXM_COLOR_FORMAT_S16S16_GR}, {"U16 R", SCE_GXM_COLOR_FORMAT_U16_R}, {"U16U16 GR", SCE_GXM_COLOR_FORMAT_U16U16_GR},
+        {"U2U10U10U10 ABGR", SCE_GXM_COLOR_FORMAT_U2U10U10U10_ABGR}, {"U10U10U10U2 RGBA", SCE_GXM_COLOR_FORMAT_U10U10U10U2_RGBA}, {"S8 R", SCE_GXM_COLOR_FORMAT_S8_R}, {"U8U8 GR", SCE_GXM_COLOR_FORMAT_U8U8_GR}, {"U8U8 RA", SCE_GXM_COLOR_FORMAT_U8U8_RA}, {"S8S8S8S8 ABGR", SCE_GXM_COLOR_FORMAT_S8S8S8S8_ABGR},
+        {"F16F16F16F16 ABGR", SCE_GXM_COLOR_FORMAT_F16F16F16F16_ABGR}, {"F16F16F16F16 ARGB", SCE_GXM_COLOR_FORMAT_F16F16F16F16_ARGB}, {"F16F16F16F16 RGBA", SCE_GXM_COLOR_FORMAT_F16F16F16F16_RGBA}, {"F16F16F16F16 BGRA", SCE_GXM_COLOR_FORMAT_F16F16F16F16_BGRA}, {"F32F32 GR", SCE_GXM_COLOR_FORMAT_F32F32_GR}, {"F10F11F11 BGR", SCE_GXM_COLOR_FORMAT_F10F11F11_BGR}, {"F11F11F10 RGB", SCE_GXM_COLOR_FORMAT_F11F11F10_RGB}, {"SE5M9M9M9 BGR", SCE_GXM_COLOR_FORMAT_SE5M9M9M9_BGR}, {"U2F10F10F10 ABGR", SCE_GXM_COLOR_FORMAT_U2F10F10F10_ABGR}};
+    for (auto& t : fm) { memset(big, 0, W * H * 8); draw(t.f, true, 3, -0.75f, 0.3f, 0.6f); snprintf(n, sizeof n, "3 -.75 .3 .6 as %s", t.n); seen(n, big[0]); snprintf(n, sizeof n, "... the next word"); seen(n, big[1]); }
+    const unsigned F = SCE_GXM_COLOR_FORMAT_F16F16F16F16_ABGR; draw(F, true, 3, 0.5f, -2, 1); draw(F, false, 4, 0.25f, 1, 1); seen("two lights added, as floats: green, red", big[0]); seen("... alpha, blue", big[1]);
+    // Bigger than 1 is kept in between, so a quarter of it isn't a quarter of 1
+    sceGxmTextureInitLinear(&tx, big, SCE_GXM_TEXTURE_FORMAT_F16F16F16F16_ABGR, W, H, 1); sceGxmTextureSetMagFilter(&tx, SCE_GXM_TEXTURE_FILTER_LINEAR); draw(F, true, 3, 0.5f, 8, 2);
+    fill(0); auto* p = (TextureVertex*)gpu(4 * sizeof(TextureVertex)); const TextureVertex t[4] = {{-1, 1, .4f, .4f, .25f, .25f, .0625f, .25f}, {1, 1, .4f, .4f, .25f, .25f, .0625f, .25f}, {-1, -1, .4f, .4f, .25f, .25f, .0625f, .25f}, {1, -1, .4f, .4f, .25f, .25f, .0625f, .25f}}; memcpy(p, t, sizeof t);
+    begin(); use(texture_vp, texture_fp, texture_v); sceGxmSetFragmentTexture(ctx, 0, &tx); sceGxmSetVertexStream(ctx, 0, p); sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, SCE_GXM_INDEX_FORMAT_U16, indices, 4); end(); seen("3 .5 8 2 read back, a quarter of it", at(32, 32));
+}
 // Bones: matrices that the shader reads out of memory for itself
 static void bones() {
     struct Vertex { float p[3], n[3], uv[2]; unsigned char bone[4]; float weight[4]; }; SceGxmVertexAttribute a[5] = {{0, 0, SCE_GXM_ATTRIBUTE_FORMAT_F32, 3, (unsigned short)reg(skinned_lit_v, "a_pos")}, {0, 12, SCE_GXM_ATTRIBUTE_FORMAT_F32, 3, (unsigned short)reg(skinned_lit_v, "a_nrm")}, {0, 24, SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, (unsigned short)reg(skinned_lit_v, "a_uv")}, {0, 32, SCE_GXM_ATTRIBUTE_FORMAT_U8, 4, (unsigned short)reg(skinned_lit_v, "a_bones")}, {0, 36, SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, (unsigned short)reg(skinned_lit_v, "a_weights")}};
@@ -271,7 +290,7 @@ static void dialogs() {
 }
 int main() {
     sceIoMkdir("ux0:data/vitamink-graphics", 0777); keep("", true); screen_open(); out("The drawing is done out of sight: these lines are what it found."); int w = sceKernelCreateThread("watch", watch, 0x10000100, 0x4000, 0, 0, nullptr); sceKernelStartThread(w, 0, nullptr);
-    start(); if (clear_vp && clear_fp && color_vp && color_fp && texture_vp && texture_fp) { drawing(); textures(); bones(); smoothing(); mipmaps(); queue(); } others(); dialogs(); patient = false; network(); patient = true;
+    start(); if (clear_vp && clear_fp && color_vp && color_fp && texture_vp && texture_fp) { drawing(); textures(); bones(); smoothing(); mipmaps(); wide(); queue(); } others(); dialogs(); patient = false; network(); patient = true;
     out("%d passed, %d failed", passed, failed); out("Saved to ux0:data/vitamink-graphics/results.txt"); out("Press Start to finish.");
     for (SceCtrlData c{}; !(c.buttons & SCE_CTRL_START);) { sceCtrlReadBufferPositive(0, &c, 1); sceDisplayWaitVblankStart(); }
     sceKernelExitProcess(0);
