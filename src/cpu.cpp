@@ -71,7 +71,11 @@ struct Cpu::Impl final : A::UserCallbacks {
     }
     std::optional<u32> MemoryReadCode(u32 a) override {
         if (!mem.valid(a, 4)) return {};
-        u32 v; std::memcpy(&v, mem.base() + a, 4); return v;
+        // A page with one value all through isn't a program. A stray jump into empty memory would otherwise be
+        // recompiled to its very end as a single piece, which takes gigabytes.
+        const u8* p = mem.base() + a;
+        if (!(a & 0xFFF) && mem.valid(a, 0x1000) && !std::memcmp(p, p + 4, 0xFFC)) return {};
+        u32 v; std::memcpy(&v, p, 4); return v;
     }
     u8 MemoryRead8(u32 a) override { return load<u8>(a); }
     u16 MemoryRead16(u32 a) override { return load<u16>(a); }

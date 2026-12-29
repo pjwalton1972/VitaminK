@@ -71,7 +71,7 @@ ScePvf and ScePgf are both our own (`src/hle/fonts`). ScePvf's fonts (`sa0:data/
 
 `src/import` looks through a folder for them, checks each file by opening it, and copies in the good ones. It also takes decrypted copies of Sony's own `libpgf`, `libpvf` and `libSceFt2`.
 
-Where those are there, programs use them in place of ours, running on our kernel (`Machine::bring`; `--ours` turns that off). `libpgf` works, and gives the same results as a real Vita on every line of `tests/text`. So does ours: the two agree on 27,000 questions about choosing fonts, and draw the same picture to the last pixel. `libpvf` needs `libSceFt2` (Sony's FreeType) as well, and hasn't been tried yet.
+Where those are there, programs use them in place of ours, running on our kernel (`Machine::bring`; `--ours` turns that off). `libpgf` works, and gives the same results as a real Vita on every line of `tests/text`. So does ours: the two agree on 27,000 questions about choosing fonts, and draw the same picture to the last pixel. `libpvf` works too, with `libSceFt2` (Sony's FreeType), and with both of them every one of the text test's 187 results is the real Vita's. (Ours differs from it in 53 of them, by up to 2% in the shading of ScePvf's letters and in a few odds and ends.) A decrypted file can have an empty part that's still marked as encrypted; that's no obstacle.
 
 `tests/text` writes its measurements to a file, and `tests/text/vita.txt` is a real Vita's. With the same fonts ours agrees with it on every size, position and name; the shading of ScePvf's letters is within 2%.
 

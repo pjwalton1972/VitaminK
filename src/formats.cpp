@@ -85,11 +85,12 @@ Elf parse_executable(const Bytes& d) {
             size_t q = info + size_t(i) * 32;
             off = rd<u64>(d, q); stored = rd<u64>(d, q + 8);
             packed = rd<u64>(d, q + 16) == 2;
-            if (rd<u64>(d, q + 24) == 1)
+            if (rd<u64>(d, q + 24) == 1 && stored)
                 throw Error("this executable is encrypted: decrypt it on your own Vita first");
         }
         if (off > d.size() || stored > d.size() - off) throw Error("executable is truncated");
-        if (packed) s.data = inflate_bytes(&d[off], stored, len, false);
+        if (!stored && !len) {} // nothing in the file for this one
+        else if (packed) s.data = inflate_bytes(&d[off], stored, len, false);
         else if (stored < len) throw Error("executable is truncated");
         else s.data.assign(d.begin() + off, d.begin() + off + len);
         if (s.type == Elf::LOAD && s.memsz < s.data.size()) throw Error("segment sizes are inconsistent");

@@ -82,6 +82,11 @@ void register_io(Hle& h) {
     h.add(I, "sceIoClose", +[](Env&, u32 fd) { return io().files.erase(fd) ? 0u : BADFD; });
     h.add(I, "sceIoSyncByFd", +[](Env&, u32 fd, u32) { return file(fd) ? 0u : BADFD; });
     h.add(L, "sceIoSync", +[](Env&, u32, u32) { return 0u; });
+    h.add(L, "sceIoIoctl", +[](Env&, u32 fd, u32 command) { // 0x1001 comes from libpvf, which ignores the answer: how much of a font to read ahead
+        if (!file(fd)) return BADFD;
+        if (command != 0x1001) { logf(Log::Warn, "sceIoIoctl: command %x isn't known", command); return io_error(EINVAL); }
+        return 0u;
+    });
     h.add(L, "sceIoGetstat", +[](Env& e, Str p, u32 out) { FileInfo i; u32 r = e.vfs.stat(p.get(e), i); if (!r) put_stat(e, out, i); return r; });
     h.add(L, "sceIoGetstatByFd", +[](Env& e, u32 fd, u32 out) {
         auto f = file(fd); if (!f) return BADFD;

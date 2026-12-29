@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A whole Vita: what a front end creates and drives.
 #pragma once
+#include <set>
 #include "hle/hle.h"
 
 class Machine {
@@ -13,6 +14,7 @@ public:
 
 private:
     bool bring(const std::string& library, std::vector<Module*>& loaded);
+    std::set<std::string> brought; // the libraries that are Sony's
 public:
     Memory mem; Linker linker{mem}; Cpu cpu{mem}; Kernel kernel{mem, cpu, linker}; Vfs vfs; Env env{mem, cpu, kernel, vfs}; Hle hle{env, linker};
 };

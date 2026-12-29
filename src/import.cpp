@@ -20,7 +20,7 @@ static bool locked(const Bytes& b) { // a SELF with any encrypted part
     auto r32 = [&](u64 a) { u32 v = 0; if (a <= b.size() && b.size() - a >= 4) std::memcpy(&v, &b[size_t(a)], 4); return v; }; auto r64 = [&](u64 a) { return r32(a) | u64(r32(a + 4)) << 32; };
     if (r32(0) != 0x00454353) return false;
     u64 elf = r64(0x40), info = r64(0x58); if (r32(elf) != 0x464C457F) return true;
-    for (u32 i = 0, n = r32(elf + 44) & 0xFFFF; i < n && i < 64; i++) if (r64(info + i * 32 + 24) == 1) return true;
+    for (u32 i = 0, n = r32(elf + 44) & 0xFFFF; i < n && i < 64; i++) if (r64(info + i * 32 + 24) == 1 && r64(info + i * 32 + 8)) return true; // (decrypting can leave an empty part marked)
     return false;
 }
 
@@ -73,8 +73,9 @@ static bool keep(const SystemFiles::Item& it, const fs::path& data) {
 }
 static std::string sony_note(const std::string& data) {
     std::error_code e; auto has = [&](const char* n) { return fs::exists(fs::path(data) / "vs0/sys/external" / (std::string(n) + ".suprx"), e); };
-    std::string s; if (has("libpgf")) s = "Programs use libpgf in place of VitaminK's."; if (has("libpvf") && has("libSceFt2")) s += std::string(s.empty() ? "" : " ") + "Programs use libpvf in place of VitaminK's.";
-    else if (has("libpvf")) s += std::string(s.empty() ? "" : " ") + "libpvf can't be used without libSceFt2, so VitaminK's does its job.";
+    bool pgf = has("libpgf"), pvf = has("libpvf"), ft2 = has("libSceFt2"); std::string s;
+    if (pgf || (pvf && ft2)) s = std::string("Programs use ") + (!pvf || !ft2 ? "libpgf" : pgf ? "libpgf and libpvf" : "libpvf") + " in place of VitaminK's.";
+    if (pvf && !ft2) s += std::string(s.empty() ? "" : " ") + "libpvf can't be used without libSceFt2, so VitaminK's does its job.";
     return s;
 }
 std::string import_folder(const std::string& folder, const std::string& data) {

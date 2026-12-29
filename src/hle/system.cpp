@@ -35,9 +35,9 @@ static std::map<u32, Mspace> spaces;
 static u32 space_get(Env& e, u32 id, u32 align, u32 n) {
     auto it = spaces.find(id); if (it == spaces.end()) return 0;
     if (align < 16) align = 16;
-    n = (std::max(n, 1u) + 15) & ~15u; (void)e;
-    Mspace& s = it->second; u32 at = (s.base + align - 1) & ~(align - 1);
-    for (auto& [a, len] : s.used) { if (at + n <= a) break; at = (std::max(at, a + len) + align - 1) & ~(align - 1); }
+    Mspace& s = it->second; if (n > s.size || align > s.size) return 0; (void)e;
+    n = (std::max(n, 1u) + 15) & ~15u; u32 at = (s.base + align - 1) & ~(align - 1);
+    for (auto& [a, len] : s.used) { if (u64(at) + n <= a) break; at = (std::max(at, a + len) + align - 1) & ~(align - 1); }
     if (at < s.base || u64(at) + n > u64(s.base) + s.size) return 0;
     s.used[at] = n; return at;
 }
