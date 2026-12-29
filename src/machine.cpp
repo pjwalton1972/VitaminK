@@ -11,7 +11,7 @@ Machine::Machine(std::string data_dir) {
 }
 // Sony's own module for a library, if it's there with all that it needs. The rest is ours.
 bool Machine::bring(const std::string& library, std::vector<Module*>& loaded) {
-    static const std::map<std::string, std::string> FILES = {{"ScePgf", "libpgf"}, {"ScePvf", "libpvf"}, {"SceFt2", "libft2"}}, NEEDS = {{"ScePvf", "SceFt2"}};
+    static const std::map<std::string, std::string> FILES = {{"ScePgf", "libpgf"}, {"ScePvf", "libpvf"}, {"SceFt2", "libSceFt2"}}, NEEDS = {{"ScePvf", "SceFt2"}};
     auto f = FILES.find(library); if (f == FILES.end() || vfs.data.empty()) return false;
     auto path = [&](const std::string& n) { return vfs.data / "vs0/sys/external" / (n + ".suprx"); }; std::error_code e;
     if (!std::filesystem::exists(path(f->second), e)) return false;

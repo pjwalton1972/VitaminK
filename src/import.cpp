@@ -24,6 +24,8 @@ static bool locked(const Bytes& b) { // a SELF with any encrypted part
     return false;
 }
 
+static std::string sony_name(const std::string& stem) { return stem == "libsceft2" ? "libSceFt2" : stem; } // (as the Vita spells it)
+
 SystemFiles look_through(const std::string& folder) {
     SystemFiles r; FontCheck usable; std::set<std::string> have, shut; std::error_code e;
     fs::recursive_directory_iterator i(folder, fs::directory_options::skip_permission_denied, e), end; // (links to folders aren't followed)
@@ -47,14 +49,14 @@ SystemFiles look_through(const std::string& folder) {
             if (!have.insert(n).second) continue;
             (pvf ? r.fonts : r.old_fonts).push_back({p.string(), std::string("sa0/data/font/") + (pvf ? "pvf/" : "pgf/") + n});
             if (pvf) { auto is = [&](const char* s) { return n.rfind(s, 0) == 0; }; r.latin |= is("ltn"); r.japanese |= is("jpn"); r.korean |= is("kr"); r.chinese |= is("cn"); }
-        } else if (stem == "libpvf" || stem == "libpgf" || stem == "libft2") {
+        } else if (stem == "libpvf" || stem == "libpgf" || stem == "libsceft2") {
             if (have.count(stem)) continue;
             Bytes b = start_of(p, size_t(size)); if (locked(b)) { shut.insert(stem); continue; }
             try { parse_executable(b); } catch (const std::exception&) { r.unreadable.push_back(name); continue; }
-            have.insert(stem); r.modules.push_back({p.string(), "vs0/sys/external/" + stem + ".suprx"});
+            have.insert(stem); r.modules.push_back({p.string(), "vs0/sys/external/" + sony_name(stem) + ".suprx"});
         }
     }
-    for (auto& s : shut) if (!have.count(s)) r.encrypted.push_back(s + ".suprx"); // (not if there's a decrypted one beside it)
+    for (auto& s : shut) if (!have.count(s)) r.encrypted.push_back(sony_name(s) + ".suprx"); // (not if there's a decrypted one beside it)
     return r;
 }
 
@@ -71,8 +73,8 @@ static bool keep(const SystemFiles::Item& it, const fs::path& data) {
 }
 static std::string sony_note(const std::string& data) {
     std::error_code e; auto has = [&](const char* n) { return fs::exists(fs::path(data) / "vs0/sys/external" / (std::string(n) + ".suprx"), e); };
-    std::string s; if (has("libpgf")) s = "Programs use libpgf in place of VitaminK's."; if (has("libpvf") && has("libft2")) s += std::string(s.empty() ? "" : " ") + "Programs use libpvf in place of VitaminK's.";
-    else if (has("libpvf")) s += std::string(s.empty() ? "" : " ") + "libpvf can't be used without libft2, so VitaminK's does its job.";
+    std::string s; if (has("libpgf")) s = "Programs use libpgf in place of VitaminK's."; if (has("libpvf") && has("libSceFt2")) s += std::string(s.empty() ? "" : " ") + "Programs use libpvf in place of VitaminK's.";
+    else if (has("libpvf")) s += std::string(s.empty() ? "" : " ") + "libpvf can't be used without libSceFt2, so VitaminK's does its job.";
     return s;
 }
 std::string import_folder(const std::string& folder, const std::string& data) {
