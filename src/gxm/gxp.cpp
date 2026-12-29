@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "gxp.h"
+
+namespace gxp {
+Program parse(const u8* d, size_t size) {
+    auto w = [&](size_t o) { return rd<u32>(d, size, o); };
+    auto ptr = [&](size_t o) { return o + w(o); };  // offsets are from the field that holds them
+    if (w(0) != 0x00505847) throw Error("not a shader");
+    Program p; p.size = w(8); p.flags = w(0x14); p.fragment = p.flags & 1;
+    u32 n = w(0x24); size_t at = ptr(0x28);
+    if (n > 1024) throw Error("shader is damaged");
+    for (u32 i = 0; i < n; i++, at += 16) {
+        Parameter q; u32 f = w(at + 4), s = w(at + 8);
+        for (size_t c = ptr(at); char ch = char(rd<u8>(d, size, c)); c++) q.name += ch;
+        q.category = f & 15; q.type = f >> 4 & 15; q.components = f >> 8 & 15; q.container = f >> 12 & 15;
+        q.semantic = f >> 16 & 255; q.semantic_index = f >> 24; q.array = s; q.resource = w(at + 12);
+        p.parameters.push_back(q);
+    }
+    p.pa_count = rd<u16>(d, size, 0x30); p.sa_count = rd<u16>(d, size, 0x32); p.default_uniforms = w(0x64);
+    auto code = [&](size_t count, size_t from, std::vector<u64>& out) {
+        u32 c = w(count); size_t a = ptr(from);
+        if (c > 65536) throw Error("shader is damaged");
+        for (u32 i = 0; i < c; i++) out.push_back(rd<u64>(d, size, a + size_t(i) * 8));
+    };
+    code(0x3C, 0x40, p.primary); code(0x44, 0x48, p.secondary);
+    u32 lits = w(0x70); at = ptr(0x74);
+    for (u32 i = 0; i < lits && i < 1024; i++) p.literals.push_back({w(at + i * 8), w(at + i * 8 + 4)});
+    u32 cons = w(0x90); at = ptr(0x94);
+    for (u32 i = 0; i < cons && i < 64; i++) p.containers.push_back({rd<u16>(d, size, at + i * 8), rd<u16>(d, size, at + i * 8 + 4), rd<u16>(d, size, at + i * 8 + 6)});
+    size_t v = ptr(0x2C);
+    if (p.fragment) {
+        u32 res = w(v + 8); p.result = {res & 0xFFFF, res >> 16 & 255, res >> 24};
+        u32 c = rd<u16>(d, size, v + 12); at = ptr(v + 16);
+        for (u32 i = 0; i < c && i < 32; i++, at += 16) {
+            u32 a = w(at), s = w(at + 8); Input in;
+            u32 tc = a & 15, var = a >> 12 & 15;
+            if (var != 15) { in.varying = int(var); in.varying_half = (a >> 28 & 3) == 2; in.varying_regs = (s >> 4 & 3) + 1; }
+            if (tc != 15) {
+                in.coord = int(tc); in.unit = w(at + 4); in.cube = (a >> 8 & 3) == 3;
+                switch (s >> 6 & 3) { case 0: in.texture_regs = 1; break; case 1: in.texture_regs = 2; break; default: in.texture_regs = 4; }
+            }
+            p.inputs.push_back(in);
+        }
+    } else {
+        p.varyings_out = w(v + 16); p.coords_out = w(v + 20);
+        auto& o = p.out; int next = 4; o.position = 0;
+        auto take = [&](bool there, int count) { int r = there ? next : -1; if (there) next += count; return r; };
+        o.color[0] = take(p.varyings_out & 0x800, 4); o.color[1] = take(p.varyings_out & 0x400, 4); o.fog = take(p.varyings_out & 0x200, 2);
+        for (int i = 0; i < 10; i++) {
+            u32 k = p.coords_out >> (i * 3) & 7; // 1: two components, 3: three, 7: four
+            o.coord_n[i] = k == 7 ? 4 : k == 3 ? 3 : k ? 2 : 0; o.coord[i] = take(k, o.coord_n[i]);
+        }
+        o.psize = take(p.varyings_out & 0x100, 1);
+        o.total = p.varyings_out >> 24;
+    }
+    return p;
+}
+}

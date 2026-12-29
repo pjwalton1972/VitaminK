@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Textures and drawing surfaces as the Vita keeps them in memory, to and from plain RGBA.
+#pragma once
+#include "../memory.h"
+
+namespace gxm {
+// Texture control words. (This layout is the one in the public Vita SDK headers.)
+struct Texture {
+    u32 w[4]{};
+    enum Type : u32 { Swizzled = 0, Cube = 2, Linear = 3, Tiled = 4, SwizzledArbitrary = 5, LinearStrided = 6, CubeArbitrary = 7 };
+    u32 type() const { return w[1] >> 29; }
+    u32 base() const { return (w[0] >> 31) << 7 | (w[1] >> 24 & 31); }          // the top byte of SceGxmTextureFormat
+    u32 swizzle() const { return w[3] >> 28 & 7; }
+    u32 format() const { return base() << 24 | swizzle() << 12; }
+    bool pow2() const { return type() == Swizzled || type() == Cube; }
+    u32 width() const { return pow2() ? 1u << (w[1] >> 16 & 15) : (w[1] >> 12 & 0xFFF) + 1; }
+    u32 height() const { return pow2() ? 1u << (w[1] & 15) : (w[1] & 0xFFF) + 1; }
+    u32 data() const { return w[2] & ~3u; }
+    u32 palette() const { return (w[3] & 0x3FFFFFF) << 6; }
+    u32 stride() const { return ((w[0] >> 9 & 7) | (w[0] >> 17 & 0x3FF) << 3 | (w[0] >> 1 & 3) << 13) * 4 + 4; } // bytes; strided ones only
+    u32 u_mode() const { return w[0] >> 6 & 7; }
+    u32 v_mode() const { return w[0] >> 3 & 7; }
+    u32 mag() const { return w[0] >> 12 & 3; }
+    u32 min() const { return type() == LinearStrided ? mag() : w[0] >> 10 & 3; }
+    u32 mips() const { return type() == LinearStrided ? 1 : (w[0] >> 17 & 15) + 1; }
+};
+struct Extent { u32 bytes, rows, row_bytes; };   // the first mip level
+u32 bits_per_pixel(u32 base);                    // 0: we don't know this one
+u32 texture_bytes(const Texture& t);             // one face, first level
+// Gives width x height RGBA8. False if the format isn't handled.
+bool decode(const Memory& m, const Texture& t, u32 face, u32* out);
+
+struct Surface { u32 data = 0, format = 0, type = 0, width = 0, height = 0, stride = 0; }; // stride in pixels
+bool surface_known(u32 format);
+void load_surface(const Memory& m, const Surface& s, u32* rgba);
+void store_surface(const Memory& m, const Surface& s, const u32* rgba);
+u64 hash(const u8* p, size_t n);
+}

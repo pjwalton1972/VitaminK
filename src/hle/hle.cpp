@@ -13,7 +13,7 @@ static const NidRow* row(u32 lib, u32 nid) {
 }
 
 Hle::Hle(Env& e, Linker& l) : env_(e), linker_(l) {
-    register_threads(*this); register_system(*this); register_io(*this); register_devices(*this); register_rtc(*this); register_audio(*this); register_services(*this);
+    register_threads(*this); register_system(*this); register_io(*this); register_devices(*this); register_rtc(*this); register_audio(*this); register_services(*this); register_gxm(*this);
 }
 void Hle::bind(const char* lib, const char* names, Fn fn) {
     static const auto idx = [] { std::unordered_map<std::string, const NidRow*> m; for (auto& r : NIDS) m[std::string(r.lib_name) + ":" + r.name] = &r; return m; }();
@@ -30,6 +30,10 @@ std::string Hle::name(u32 lib, u32 nid) const {
 }
 void Hle::call(u32 i) {
     static const Fn none;
+    if (auto it = internal_.find(i); i >= INTERNAL && it != internal_.end()) {
+        try { it->second(env_); } catch (const std::exception& e) { env_.kernel.fault(e.what(), env_.cpu.regs()[15]); }
+        return;
+    }
     if (i >= linker_.imports.size()) return env_.kernel.fault(fmt("unknown system call %u", i), env_.cpu.regs()[15]);
     if (fast_.size() < linker_.imports.size()) fast_.resize(linker_.imports.size());
     const Import& imp = linker_.imports[i];

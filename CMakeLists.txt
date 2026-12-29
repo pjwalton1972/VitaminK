@@ -23,9 +23,15 @@ endif()
 find_package(ZLIB REQUIRED)
 
 add_library(vita STATIC src/common.cpp src/memory.cpp src/formats.cpp src/module.cpp src/cpu.cpp src/kernel.cpp src/vfs.cpp src/audio.cpp
-  src/machine.cpp src/session.cpp src/hle/hle.cpp src/hle/threads.cpp src/hle/system.cpp src/hle/io.cpp src/hle/devices.cpp src/hle/rtc.cpp src/hle/audio.cpp src/hle/services.cpp)
+  src/machine.cpp src/session.cpp src/hle/hle.cpp src/hle/threads.cpp src/hle/system.cpp src/hle/io.cpp src/hle/devices.cpp src/hle/rtc.cpp src/hle/audio.cpp src/hle/services.cpp src/hle/gxm.cpp
+  src/gxm/gxp.cpp src/gxm/usse.cpp src/gxm/spirv.cpp src/gxm/texture.cpp src/gxm/renderer.cpp)
 target_include_directories(vita PUBLIC src)
-target_link_libraries(vita PUBLIC ZLIB::ZLIB PRIVATE dynarmic)
+target_link_libraries(vita PUBLIC ZLIB::ZLIB PRIVATE dynarmic ${CMAKE_DL_LIBS})
+# Vulkan: only its headers. The library is looked for when a program first draws.
+if(NOT ANDROID)
+  find_path(VULKAN_HEADERS vulkan/vulkan.h REQUIRED)
+  target_include_directories(vita PRIVATE ${VULKAN_HEADERS})
+endif()
 target_compile_options(vita PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 find_package(Threads REQUIRED)
 target_link_libraries(vita PUBLIC Threads::Threads)

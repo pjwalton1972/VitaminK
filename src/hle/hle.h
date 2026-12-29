@@ -18,11 +18,16 @@ struct Input {
     std::vector<Touch> touch[2];    // front, back; in panel units, 1920 x 1088
 };
 
+struct Gxm;                                // the graphics library, in gxm.cpp
+
 struct Env {
     Memory& mem; Cpu& cpu; Kernel& kernel; Vfs& vfs;
     FrameBuffer fb; u64 flips = 0; Input input; Mixer mixer;
     std::string output;                // what the program has printed
     bool echo = true;
+    std::shared_ptr<Gxm> gxm;
+    std::map<std::string, u64> problems; // things that couldn't be done properly, for people to read
+    void problem(const std::string& s) { if (!problems[s]++) logf(Log::Warn, "%s", s.c_str()); }
     u64 unix_start = 1767225600000000; // 1 Jan 2026, unless running in real time
     void print(const std::string& s) { output += s; if (echo) { fwrite(s.data(), 1, s.size(), stdout); fflush(stdout); } }
     u64 unix_us() const { return unix_start + kernel.now(); }
@@ -79,8 +84,12 @@ public:
             }
         });
     }
+    // System calls of our own, for small pieces of guest code that we write ourselves.
+    static constexpr u32 INTERNAL = 0xFFFF00;
+    void add_internal(u32 number, std::function<void(Env&)> fn) { internal_[number] = std::move(fn); }
 private:
     using Fn = std::function<void(Env&)>;
+    std::map<u32, Fn> internal_;
     void bind(const char* lib, const char* names, Fn fn);
     Env& env_; Linker& linker_;
     std::unordered_map<u64, Fn> table_;
@@ -90,4 +99,4 @@ private:
 std::string guest_format(Env& e, const std::string& f, Args a); // printf, reading guest arguments
 
 void register_threads(Hle&); void register_system(Hle&); void register_io(Hle&); void register_devices(Hle&); void register_rtc(Hle&);
-void register_audio(Hle&); void register_services(Hle&);
+void register_audio(Hle&); void register_services(Hle&); void register_gxm(Hle&);

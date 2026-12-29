@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Draws what a program asks SceGxm for, with Vulkan. Each scene is drawn when it
+// ends, and the picture put back in the Vita's own memory, so everything else
+// (the screen, programs reading pixels, one scene using another's picture) just works.
+#pragma once
+#include "gxp.h"
+#include "texture.h"
+#include <functional>
+#include <memory>
+
+namespace gxm {
+struct Scene { Surface color; bool has_color = false; float depth = 1; u8 stencil = 0; u32 width = 0, height = 0; };
+struct Stencil { u32 func = 0x0E000000, fail = 0, depth_fail = 0, pass = 0; u8 compare = 255, write = 255, ref = 0; };
+struct State {                                   // the values are SceGxm's own
+    Stencil stencil[2]; u32 depth_func = 0x00C00000; bool depth_write = true, fragment_on = true, two_sided = false, viewport_on = true;
+    u32 polygon = 0, cull = 0; i32 bias_factor = 0, bias_units = 0;
+    float viewport[6]{};                         // x offset, x scale, y ..., z ...
+    u32 clip_mode = 0, clip[4]{};                // x0, y0, x1, y1, inclusive
+};
+struct VertexProgram {
+    struct Attribute { u16 stream, offset; u8 format, components; u16 reg; }; struct Stream { u16 stride, source; };
+    std::shared_ptr<gxp::Program> code; u32 header = 0; u64 id = 0; std::vector<Attribute> attributes; std::vector<Stream> streams; u32 refs = 1;
+};
+struct FragmentProgram {
+    std::shared_ptr<gxp::Program> code; u32 header = 0; u64 id = 0; bool blend = false; u8 mask = 15, color_func = 0, alpha_func = 0, color_src = 1, color_dst = 0, alpha_src = 1, alpha_dst = 0; u32 refs = 1;
+};
+struct Draw {
+    u32 primitive, index_format, indices, count, instances = 1; const VertexProgram* vp; const FragmentProgram* fp;
+    u32 streams[16]{}, vertex_uniforms = 0, fragment_uniforms = 0; Texture textures[16]{}; const State* state;
+};
+class Renderer {
+public:
+    virtual ~Renderer() = default;
+    virtual void begin(const Scene&) = 0;
+    virtual void draw(const Draw&) = 0;          // problems are reported, not thrown
+    virtual void end() = 0;
+    virtual std::string device() const = 0;
+};
+// Throws Error if this machine has no usable Vulkan. `problem` hears about each thing that couldn't be drawn, once.
+std::unique_ptr<Renderer> make_renderer(Memory& m, std::function<void(const std::string&)> problem);
+}

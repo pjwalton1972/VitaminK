@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A compiled Vita shader. The layout was worked out from public shaders whose source is known.
+#pragma once
+#include "../common.h"
+
+namespace gxp {
+struct Parameter {
+    std::string name;
+    u32 category, type, components, container, semantic, semantic_index, array, resource;
+    enum { Attribute, Uniform, Sampler, Auxiliary, UniformBuffer };
+};
+struct Container { u32 index, base, size; };        // a uniform buffer's place in the secondary attributes, in registers
+struct Literal { u32 reg, value; };
+// One thing the hardware prepares before a fragment program starts, in the primary attributes, in order.
+struct Input {
+    int varying = -1;                               // 0-9 texture coordinate, 10-11 colour, or none
+    u32 varying_regs = 0; bool varying_half = false;
+    int coord = -1; u32 unit = 0; bool cube = false; // a texture read with this texture coordinate, or none
+    u32 texture_regs = 0;                           // 4: 32-bit floats; 2: 16-bit floats; 1: bytes
+};
+struct Program {
+    static constexpr u32 DEFAULT_UNIFORMS = 14, LITERALS = 19;
+    bool fragment; u32 size, flags;
+    std::vector<Parameter> parameters; std::vector<Container> containers; std::vector<Literal> literals; std::vector<Input> inputs;
+    std::vector<u64> primary, secondary;
+    struct Result { u32 reg = 0, type = 1, components = 4; } result; // a fragment program's colour, in the primary attributes; types as in Parameter
+    u32 pa_count, sa_count, default_uniforms;       // the last in registers
+    u32 varyings_out, coords_out;                   // which outputs a vertex program has
+    struct Out { int position, color[2], fog, coord[10], coord_n[10], psize; u32 total; } out{};
+};
+Program parse(const u8* data, size_t size);
+}

@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SceGxm, the graphics library. Its objects are only handles as far as programs
+// know, so ours are small and live on our side; the few structures that programs
+// keep themselves (textures, surfaces) are laid out so that copies of them work.
+#include "hle.h"
+#include "../gxm/renderer.h"
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#define K e.kernel
+
+enum : u32 { NOT_INITIALISED = 0x805B0000, INITIALISED = 0x805B0001, NO_ROOM = 0x805B0002, BAD_VALUE = 0x805B0003, BAD_POINTER = 0x805B0004, NOT_IN_SCENE = 0x805B0006, IN_SCENE = 0x805B0007, NO_PROGRAM = 0x805B0008, IN_USE = 0x805B000C, NOT_RESERVED = 0x805B0011, BAD_TEXTURE = 0x805B0018 };
+constexpr u32 SVC_NEXT_FLIP = Hle::INTERNAL + 1;
+
+struct Context {
+    gxm::State state; u32 vp = 0, fp = 0, streams[16]{}, vertex_uniforms = 0, fragment_uniforms = 0; gxm::Texture textures[16]; bool in_scene = false;
+    u32 draw_vp = 0; // for precomputed draws
+};
+struct Flip { u32 old_sync, data; };
+struct Gxm {
+    u32 max_pending = 1, data_size = 0, callback = 0; std::deque<Flip> flips; bool flipping = false; u32 flip_old = 0, thread = 0, uid = 0, data_slots = 0, slot = 0, code = 0;
+    std::map<u32, int> busy;                    // sync objects of buffers that are still on the screen
+    std::map<u32, Context> contexts; std::map<u32, gxm::VertexProgram> vps; std::map<u32, gxm::FragmentProgram> fps; std::map<u32, u32> programs; // patcher id -> program
+    std::map<u32, std::pair<u32, u32>> targets; std::map<u64, std::shared_ptr<gxp::Program>> parsed; std::map<u32, u32> user_data;
+    std::unique_ptr<gxm::Renderer> renderer; bool tried = false; u32 notifications = 0;
+    u32 ring = 0, ring_at = 0; static constexpr u32 RING = 0x400000;
+    u32 handles = 0, next = 0; std::vector<u32> spare; // guest addresses that stand for our objects
+    u32 handle(Env& e) {
+        if (!spare.empty()) { u32 h = spare.back(); spare.pop_back(); return h; }
+        if (!handles || next == 0x10000) { handles = e.mem.allocate(0x10000, "graphics handles", Memory::PHYCONT); next = 0; if (!handles) throw Error("out of memory for graphics objects"); }
+        next += 64; return handles + next - 64;
+    }
+    u32 reserve(u32 bytes) { bytes = (bytes + 63) & ~63u; if (bytes > RING) return 0; if (ring_at + bytes > RING) ring_at = 0; ring_at += bytes; return ring + ring_at - bytes; }
+};
+static Gxm& lib(Env& e) { if (!e.gxm) throw Error("the graphics library is used before it's started"); return *e.gxm; }
+#define G lib(e)
+static Context& ctx(Env& e, u32 c) { auto it = G.contexts.find(c); if (it == G.contexts.end()) throw Error("a drawing context that doesn't exist"); return it->second; }
+static gxm::State& st(Env& e, u32 c) { return ctx(e, c).state; }
+
+// ---- Starting, and the display queue: a guest thread that calls the program's own function for each new frame
+static u32 initialise(Env& e, Ptr<u32> p) {
+    if (e.gxm) return INITIALISED;
+    if (!p) return BAD_POINTER;
+    e.gxm = std::make_shared<Gxm>(); Gxm& g = G;
+    g.max_pending = std::max(1u, p.read(e, 1)); g.callback = p.read(e, 2); g.data_size = p.read(e, 3);
+    g.ring = e.mem.allocate(Gxm::RING, "shader uniforms", Memory::PHYCONT); g.notifications = e.mem.allocate(0x1000, "graphics notifications", Memory::PHYCONT);
+    g.code = e.mem.allocate(0x10000, "display queue", Memory::PHYCONT); g.data_slots = g.code + 0x1000; g.uid = K.new_uid();
+    if (!g.ring || !g.notifications || !g.code) return NO_ROOM;
+    //  ldr r4, callback;  loop: svc next (r0 = its data);  blx r4;  b loop
+    const u32 code[] = {0xE59F4008, 0xEF000000 | SVC_NEXT_FLIP, 0xE12FFF34, 0xEAFFFFFC, g.callback};
+    for (u32 i = 0; i < 5; i++) e.mem.write<u32>(g.code + i * 4, code[i]);
+    e.cpu.invalidate(g.code, 20);
+    u32 error = 0; Thread* t = K.create_thread("SceGxmDisplayQueue", g.code, 64, 0x4000, 0, 0, error); if (!t) return error;
+    g.thread = t->uid; K.start_thread(*t, 0, 0); return 0;
+}
+static void next_flip(Env& e) {
+    Gxm& g = G;
+    if (g.flipping) { g.flipping = false; if (int& n = g.busy[g.flip_old]; n > 0) n--; K.wake(g.uid); } // the last one is on the screen now
+    auto take = [&g](u32& r) { if (g.flips.empty()) return false; Flip f = g.flips.front(); g.flips.pop_front(); g.flipping = true; g.flip_old = f.old_sync; r = f.data; return true; };
+    u32 r = 0; if (take(r)) { e.cpu.regs()[0] = r; return; }
+    K.wait(g.uid, take);
+}
+static u32 add_flip(Env& e, u32 old_sync, u32 new_sync, u32 data) {
+    (void)new_sync; Gxm& g = G; if (g.data_size > 0x400) return BAD_VALUE;
+    auto add = [&g, old_sync](u32 slot) { g.busy[old_sync]++; g.flips.push_back({old_sync, slot}); };
+    u32 slots = std::min(32u, g.max_pending + 2), slot = g.data_slots + g.slot * 0x400; g.slot = (g.slot + 1) % slots;
+    std::memcpy(e.mem.host(slot, g.data_size + 1), e.mem.host(data, g.data_size), g.data_size);
+    auto room = [&g] { return g.flips.size() + g.flipping < g.max_pending; };
+    if (room()) { add(slot); K.wake(g.uid); return 0; }
+    K.wait(g.uid, [room, add, slot](u32& r) { if (!room()) return false; add(slot); r = 0; return true; }); // (only the queue's own thread makes room, and it looks again straight after)
+    return 0;
+}
+static u32 finish_flips(Env& e) {
+    if (!e.gxm) return NOT_INITIALISED;
+    Gxm& g = G; auto idle = [&g](u32&) { return g.flips.empty() && !g.flipping; };
+    u32 r; if (!idle(r)) K.wait(g.uid, idle);
+    return 0;
+}
+static u32 terminate(Env& e) {
+    if (!e.gxm) return NOT_INITIALISED;
+    if (Thread* t = K.thread(G.thread); t && G.thread) { t->state = TState::Dormant; K.delete_thread(G.thread); }
+    for (u32 b : {G.ring, G.notifications, G.code}) e.mem.release(b);
+    e.gxm.reset(); return 0;
+}
+
+// ---- Shader programs. Their parameters are read straight out of the program's own copy.
+static std::shared_ptr<gxp::Program> parsed(Env& e, u32 header) {
+    u32 size = e.mem.read<u32>(header + 8); if (size < 0x98 || size > 0x400000) throw Error("a damaged shader");
+    const u8* d = e.mem.host(header, size); auto& p = G.parsed[gxm::hash(d, size)];
+    if (!p) p = std::make_shared<gxp::Program>(gxp::parse(d, size));
+    return p;
+}
+static u32 param_at(Env& e, u32 prog, u32 i) { return prog + 0x28 + e.mem.read<u32>(prog + 0x28) + i * 16; }
+static u32 param_flags(Env& e, u32 p) { return e.mem.read<u16>(p + 4); }
+static u32 param_name(Env& e, u32 p) { return p + e.mem.read<u32>(p); }
+static u32 find_param(Env& e, u32 prog, Str name) {
+    std::string n = name.get(e); u32 c = e.mem.read<u32>(prog + 0x24);
+    for (u32 i = 0; i < c; i++) if (u32 p = param_at(e, prog, i); e.mem.cstr(param_name(e, p)) == n) return p;
+    return 0;
+}
+static u16 to_half(float f) {
+    u32 b; std::memcpy(&b, &f, 4); u32 s = b >> 16 & 0x8000; int x = int(b >> 23 & 255) - 112; u32 m = b & 0x7FFFFF;
+    if (x >= 31) return u16(s | 0x7C00 | ((b >> 23 & 255) == 255 && m ? 0x200 : 0));
+    if (x <= 0) { if (x < -10) return u16(s); m |= 0x800000; u32 sh = u32(14 - x); return u16(s | ((m + (1u << (sh - 1))) >> sh)); }
+    return u16(s + (u32(x) << 10) + ((m + 0x1000) >> 13));
+}
+static u32 set_uniform(Env& e, u32 buffer, u32 param, u32 offset, u32 count, Ptr<float> src) {
+    if (!buffer || !param) return BAD_POINTER;
+    u32 fl = param_flags(e, param), type = fl >> 4 & 15, comps = std::max(1u, fl >> 8 & 15), base = buffer + e.mem.read<u32>(param + 12) * 4;
+    u32 step = comps == 3 ? 4 : comps;           // three-part values in arrays leave the fourth place empty
+    for (u32 i = 0; i < count; i++) {
+        u32 n = offset + i, at = n / comps * step + n % comps; float v = src.read(e, i);
+        switch (type) {
+        case 0: e.mem.write<float>(base + at * 4, v); break;
+        case 1: e.mem.write<u16>(base + at * 2, to_half(v)); break;
+        case 3: e.mem.write<u32>(base + at * 4, u32(v)); break; case 4: e.mem.write<i32>(base + at * 4, i32(v)); break;
+        case 5: case 6: e.mem.write<i16>(base + at * 2, i16(i32(v))); break;
+        default: return BAD_VALUE;
+        }
+    }
+    return 0;
+}
+static u32 create_vp(Env& e, u32, u32 id, u32 attrs, u32 n_attrs, u32 streams, u32 n_streams, Ptr<u32> out) {
+    auto it = G.programs.find(id); if (it == G.programs.end() || n_attrs > 16 || n_streams > 16) return BAD_VALUE;
+    gxm::VertexProgram v; v.header = it->second; v.code = parsed(e, v.header);
+    if (v.code->fragment) return BAD_VALUE;
+    for (u32 i = 0; i < n_attrs; i++) { u32 a = attrs + i * 8; v.attributes.push_back({e.mem.read<u16>(a), e.mem.read<u16>(a + 2), e.mem.read<u8>(a + 4), e.mem.read<u8>(a + 5), e.mem.read<u16>(a + 6)}); }
+    for (u32 i = 0; i < n_streams; i++) v.streams.push_back({e.mem.read<u16>(streams + i * 4), e.mem.read<u16>(streams + i * 4 + 2)});
+    Bytes k; auto add = [&k](const void* p, size_t n) { auto b = static_cast<const u8*>(p); k.insert(k.end(), b, b + n); };
+    u64 h = gxm::hash(e.mem.host(v.header, v.code->size), v.code->size); add(&h, 8); add(v.attributes.data(), v.attributes.size() * 8); add(v.streams.data(), v.streams.size() * 4); k.push_back('v');
+    v.id = gxm::hash(k.data(), k.size()); u32 handle = G.handle(e); G.vps[handle] = v; out.write(e, handle); return 0;
+}
+static u32 create_fp(Env& e, u32, u32 id, u32, u32 msaa, u32 blend, u32, Ptr<u32> out) {
+    auto it = G.programs.find(id); if (it == G.programs.end()) return BAD_VALUE;
+    gxm::FragmentProgram f; f.header = it->second; f.code = parsed(e, f.header); if (!f.code->fragment) return BAD_VALUE;
+    if (msaa) e.problem("Smoothed edges (multisampling) aren't done yet, so edges look rougher than they should.");
+    f.id = gxm::hash(e.mem.host(f.header, f.code->size), f.code->size) ^ 0x66;
+    if (blend) { const u8* b = e.mem.host(blend, 4); f.blend = true; f.mask = b[0]; f.color_func = b[1] & 15; f.alpha_func = b[1] >> 4; f.color_src = b[2] & 15; f.color_dst = b[2] >> 4; f.alpha_src = b[3] & 15; f.alpha_dst = b[3] >> 4; }
+    u32 handle = G.handle(e); G.fps[handle] = f; out.write(e, handle); return 0;
+}
+template <class M> static u32 release(Env& e, M& m, u32 h) { auto it = m.find(h); if (it == m.end()) return BAD_VALUE; if (!--it->second.refs) { m.erase(it); G.spare.push_back(h); } return 0; }
+
+// ---- Surfaces. Ours are: 0 gamma, 1 format, 2 type, 3 width | height << 16, 4 stride, 5 address, 6 clip's start, 7 clip's end, then a texture of the same memory
+static u32 color_init(Env& e, Ptr<u32> s, u32 format, u32 type, u32 scale, u32 out_size, u32 w, u32 h, u32 stride, u32 data) {
+    if (!s) return BAD_POINTER;
+    if (!w || !h || w > 4096 || h > 4096 || !data) return BAD_VALUE;
+    (void)out_size; const u32 v[12] = {scale, format, type | 1, w | h << 16, stride, data, 0, (w - 1) | (h - 1) << 16};
+    for (u32 i = 0; i < 12; i++) s.write(e, v[i], i);
+    return 0;
+}
+static bool surface(Env& e, Ptr<u32> s, gxm::Surface& o) {
+    if (!s || !(s.read(e, 2) & 1)) return false;
+    u32 wh = s.read(e, 3); o = {s.read(e, 5), s.read(e, 1), s.read(e, 2) & ~1u, wh & 0xFFFF, wh >> 16, s.read(e, 4)}; return true;
+}
+static gxm::Renderer* renderer(Env& e) {
+    if (!G.tried) {
+        G.tried = true;
+        try { G.renderer = gxm::make_renderer(e.mem, [&e](const std::string& s) { e.problem("Something couldn't be drawn: " + s + "."); }); logf(Log::Info, "drawing with %s", G.renderer->device().c_str()); }
+        catch (const std::exception& x) { e.problem(std::string("Nothing can be drawn: ") + x.what() + "."); }
+    }
+    return G.renderer.get();
+}
+static void default_view(gxm::State& s, u32 w, u32 h) {
+    const float v[6] = {float(w) / 2, float(w) / 2, float(h) / 2, -float(h) / 2, 0.5f, 0.5f}; std::memcpy(s.viewport, v, 24);
+    s.clip_mode = 0x80000000; s.clip[0] = s.clip[1] = 0; s.clip[2] = w - 1; s.clip[3] = h - 1;
+}
+static u32 begin_scene(Env& e, u32 c, u32, u32 target, u32, u32, u32 sync, Ptr<u32> color, Ptr<u32> depth) {
+    Context& x = ctx(e, c); if (x.in_scene) return IN_SCENE;
+    gxm::Scene s; s.has_color = surface(e, color, s.color);
+    if (s.has_color) { s.width = s.color.width; s.height = s.color.height; }
+    else { auto t = G.targets.find(target); if (t == G.targets.end()) return BAD_VALUE; s.width = t->second.first; s.height = t->second.second; if (depth && depth.read(e, 1)) e.problem("A picture made only of distances (for shadows, usually) isn't kept yet."); }
+    if (s.has_color && !gxm::surface_known(s.color.format)) { e.problem(fmt("Drawing onto a surface of format %08x isn't handled yet.", s.color.format)); s.has_color = false; }
+    if (depth && depth.read(e, 0)) { float d = Ptr<float>{depth.addr}.read(e, 3); s.depth = d; s.stencil = u8(depth.read(e, 4)); }
+    x.in_scene = true; default_view(x.state, s.width, s.height);
+    if (auto r = renderer(e)) r->begin(s);
+    // Wait for a buffer that's still being shown
+    if (Gxm& g = G; sync && g.busy.count(sync) && g.busy[sync] > 0) K.wait(g.uid, [&g, sync](u32& r) { r = 0; return g.busy[sync] <= 0; });
+    return 0;
+}
+static u32 end_scene(Env& e, u32 c, Ptr<u32> vn, Ptr<u32> fn) {
+    Context& x = ctx(e, c); if (!x.in_scene) return NOT_IN_SCENE;
+    x.in_scene = false; if (auto r = renderer(e)) r->end();
+    for (auto n : {vn, fn}) if (n && n.read(e)) e.mem.write<u32>(n.read(e), n.read(e, 1));
+    return 0;
+}
+static u32 do_draw(Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count, u32 instances) {
+    Context& x = ctx(e, c); if (!x.in_scene) return NOT_IN_SCENE;
+    auto v = G.vps.find(x.draw_vp ? x.draw_vp : x.vp); auto f = G.fps.find(x.fp); if (v == G.vps.end() || f == G.fps.end()) return NO_PROGRAM;
+    auto r = renderer(e); if (!r || !count) return 0;
+    gxm::Draw d{prim, format, indices, count, instances, &v->second, &f->second, {}, x.vertex_uniforms, x.fragment_uniforms, {}, &x.state};
+    std::copy(std::begin(x.streams), std::end(x.streams), d.streams); std::copy(std::begin(x.textures), std::end(x.textures), d.textures);
+    r->draw(d); return 0;
+}
+static u32 draw(Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count) { return do_draw(e, c, prim, format, indices, count, 1); }
+static void set_stencil(Env& e, u32 c, u32 back, u32 func, u32 fail, u32 depth_fail, u32 pass, u32 compare, u32 write) {
+    auto& s = st(e, c).stencil[back]; s.func = func; s.fail = fail; s.depth_fail = depth_fail; s.pass = pass; s.compare = u8(compare); s.write = u8(write);
+}
+
+// ---- Textures: the control words are the hardware's own
+static gxm::Texture tex(Env& e, Ptr<u32> p) { gxm::Texture t; for (u32 i = 0; i < 4; i++) t.w[i] = p.read(e, i); return t; }
+static void bits(Env& e, Ptr<u32> p, u32 word, u32 at, u32 n, u32 v) { u32 m = ((1u << n) - 1) << at; p.write(e, (p.read(e, word) & ~m) | (v << at & m), word); }
+template <u32 TYPE> static u32 texture_init(Env& e, Ptr<u32> p, u32 data, u32 format, u32 w, u32 h, u32 last) {
+    if (!p) return BAD_POINTER;
+    if (!w || !h || w > 4096 || h > 4096) return BAD_VALUE;
+    for (u32 i = 0; i < 4; i++) p.write(e, 0, i);
+    bool cube = TYPE == gxm::Texture::Swizzled || TYPE == gxm::Texture::Cube;
+    if (cube) { if ((w & (w - 1)) || (h & (h - 1))) return BAD_VALUE; bits(e, p, 1, 0, 4, u32(std::lround(std::log2(h)))); bits(e, p, 1, 16, 4, u32(std::lround(std::log2(w)))); }
+    else { bits(e, p, 1, 0, 12, h - 1); bits(e, p, 1, 12, 12, w - 1); }
+    bits(e, p, 0, 3, 3, TYPE == gxm::Texture::Cube ? 2 : 0); bits(e, p, 0, 6, 3, TYPE == gxm::Texture::Cube ? 2 : 0);
+    if constexpr (TYPE == gxm::Texture::LinearStrided) { if (last & 3 || !last) return BAD_VALUE; u32 s = last / 4 - 1; bits(e, p, 0, 9, 3, s); bits(e, p, 0, 17, 10, s >> 3); bits(e, p, 0, 1, 2, s >> 13); }
+    else { bits(e, p, 0, 17, 4, last ? last - 1 : 0); bits(e, p, 0, 21, 6, 31); }
+    bits(e, p, 0, 31, 1, format >> 31); bits(e, p, 1, 24, 5, format >> 24); bits(e, p, 1, 29, 3, TYPE); bits(e, p, 3, 28, 3, format >> 12); bits(e, p, 3, 31, 1, 1);
+    p.write(e, data & ~3u, 2); return 0;
+}
+static u32 stride_of(const gxm::Texture& t) { return t.type() == gxm::Texture::LinearStrided ? t.stride() : 0; }
+
+// ---- Precomputed state, which we keep in the memory that the program gives for it: 16 textures or streams
+static u32 pre_init(Env& e, Ptr<u32> s, u32 program, u32 mem) { if (!s) return BAD_POINTER; s.write(e, program); s.write(e, 0, 1); s.write(e, mem, 2); return 0; }
+
+void register_gxm(Hle& h) {
+    const char* X = "SceGxm";
+    h.add_internal(SVC_NEXT_FLIP, next_flip);
+    h.add(X, "sceGxmInitialize", initialise);
+    h.add(X, "sceGxmTerminate", terminate);
+    h.add(X, "sceGxmDisplayQueueAddEntry", add_flip);
+    h.add(X, "sceGxmDisplayQueueFinish", finish_flips);
+    h.add(X, "sceGxmSyncObjectCreate", +[](Env& e, Ptr<u32> p) { p.write(e, G.handle(e)); return 0u; });
+    h.add(X, "sceGxmSyncObjectDestroy", +[](Env& e, u32 s) { G.busy.erase(s); G.spare.push_back(s); return 0u; });
+    h.add(X, "sceGxmGetNotificationRegion", +[](Env& e) { return e.gxm ? G.notifications : 0u; });
+    h.add(X, "sceGxmMapMemory", +[](Env& e, u32 p, u32 n, u32) { return e.mem.valid(p, n) ? 0u : u32(BAD_POINTER); });
+    h.add(X, "sceGxmUnmapMemory sceGxmUnmapVertexUsseMemory sceGxmUnmapFragmentUsseMemory", +[](Env&, u32) { return 0u; });
+    h.add(X, "sceGxmMapVertexUsseMemory sceGxmMapFragmentUsseMemory", +[](Env& e, u32 p, u32 n, Ptr<u32> off) { if (!e.mem.valid(p, n)) return u32(BAD_POINTER); if (off) off.write(e, 0x1000); return 0u; });
+    // Every scene is finished by the time it's ended.
+    h.add(X, "sceGxmFinish", +[](Env&, u32) {});
+    h.add(X, "sceGxmNotificationWait sceGxmPadHeartbeat sceGxmPadTriggerGpuPaTrace sceGxmPushUserMarker sceGxmPopUserMarker sceGxmSetUserMarker sceGxmTransferFinish sceGxmSetYuvProfile sceGxmMidSceneFlush", +[](Env&) { return 0u; });
+
+    auto create = +[](Env& e, u32, Ptr<u32> out) { u32 c = G.handle(e); G.contexts[c] = {}; out.write(e, c); return 0u; };
+    h.add(X, "sceGxmCreateContext", create);
+    h.add(X, "sceGxmDestroyContext", +[](Env& e, u32 c) { if (!G.contexts.erase(c)) return u32(BAD_VALUE); G.spare.push_back(c); return 0u; });
+    h.add(X, "sceGxmGetRenderTargetMemSize", +[](Env& e, u32, Ptr<u32> n) { n.write(e, 0x10000); return 0u; });
+    h.add(X, "sceGxmCreateRenderTarget", +[](Env& e, u32 p, Ptr<u32> out) { u32 t = G.handle(e); G.targets[t] = {e.mem.read<u16>(p + 4), e.mem.read<u16>(p + 6)}; out.write(e, t); return 0u; });
+    h.add(X, "sceGxmDestroyRenderTarget", +[](Env& e, u32 t) { if (!G.targets.erase(t)) return u32(BAD_VALUE); G.spare.push_back(t); return 0u; });
+    h.add(X, "sceGxmBeginScene", begin_scene);
+    h.add(X, "sceGxmEndScene", end_scene);
+    h.add(X, "sceGxmDraw", draw);
+    h.add(X, "sceGxmDrawInstanced", +[](Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count, u32 wrap) { if (!wrap) return u32(BAD_VALUE); return do_draw(e, c, prim, format, indices, std::min(count, wrap), std::max(1u, count / wrap)); });
+
+    // State
+    h.add(X, "sceGxmSetVertexProgram", +[](Env& e, u32 c, u32 p) { ctx(e, c).vp = p; });
+    h.add(X, "sceGxmSetFragmentProgram", +[](Env& e, u32 c, u32 p) { ctx(e, c).fp = p; });
+    h.add(X, "sceGxmReserveVertexDefaultUniformBuffer", +[](Env& e, u32 c, Ptr<u32> out) { Context& x = ctx(e, c); auto v = G.vps.find(x.vp); if (v == G.vps.end()) return u32(NO_PROGRAM); u32 a = G.reserve(v->second.code->default_uniforms * 4 + 16); x.vertex_uniforms = a; out.write(e, a); return a ? 0u : 0x805B000Bu; });
+    h.add(X, "sceGxmReserveFragmentDefaultUniformBuffer", +[](Env& e, u32 c, Ptr<u32> out) { Context& x = ctx(e, c); auto v = G.fps.find(x.fp); if (v == G.fps.end()) return u32(NO_PROGRAM); u32 a = G.reserve(v->second.code->default_uniforms * 4 + 16); x.fragment_uniforms = a; out.write(e, a); return a ? 0u : 0x805B000Bu; });
+    h.add(X, "sceGxmSetVertexDefaultUniformBuffer", +[](Env& e, u32 c, u32 p) { ctx(e, c).vertex_uniforms = p; return 0u; });
+    h.add(X, "sceGxmSetFragmentDefaultUniformBuffer", +[](Env& e, u32 c, u32 p) { ctx(e, c).fragment_uniforms = p; return 0u; });
+    h.add(X, "sceGxmSetUniformDataF", set_uniform);
+    h.add(X, "sceGxmSetVertexStream", +[](Env& e, u32 c, u32 i, u32 p) { if (i > 15) return u32(BAD_VALUE); ctx(e, c).streams[i] = p; return 0u; });
+    h.add(X, "sceGxmSetFragmentTexture", +[](Env& e, u32 c, u32 i, Ptr<u32> t) { if (i > 15) return u32(BAD_VALUE); if (!t) return u32(BAD_POINTER); ctx(e, c).textures[i] = tex(e, t); return 0u; });
+    h.add(X, "sceGxmSetFrontDepthFunc", +[](Env& e, u32 c, u32 v) { st(e, c).depth_func = v; });
+    h.add(X, "sceGxmSetFrontDepthWriteEnable", +[](Env& e, u32 c, u32 v) { st(e, c).depth_write = !v; });
+    h.add(X, "sceGxmSetFrontFragmentProgramEnable", +[](Env& e, u32 c, u32 v) { st(e, c).fragment_on = !v; });
+    h.add(X, "sceGxmSetFrontPolygonMode", +[](Env& e, u32 c, u32 v) { st(e, c).polygon = v; });
+    h.add(X, "sceGxmSetFrontDepthBias", +[](Env& e, u32 c, i32 f, i32 u) { st(e, c).bias_factor = f; st(e, c).bias_units = u; });
+    h.add(X, "sceGxmSetFrontStencilRef", +[](Env& e, u32 c, u32 v) { st(e, c).stencil[0].ref = u8(v); });
+    h.add(X, "sceGxmSetBackStencilRef", +[](Env& e, u32 c, u32 v) { st(e, c).stencil[1].ref = u8(v); });
+    h.add(X, "sceGxmSetFrontStencilFunc", +[](Env& e, u32 c, u32 f, u32 a, u32 b, u32 p, u32 cm, u32 wm) { set_stencil(e, c, 0, f, a, b, p, cm, wm); });
+    h.add(X, "sceGxmSetBackStencilFunc", +[](Env& e, u32 c, u32 f, u32 a, u32 b, u32 p, u32 cm, u32 wm) { set_stencil(e, c, 1, f, a, b, p, cm, wm); });
+    h.add(X, "sceGxmSetTwoSidedEnable", +[](Env& e, u32 c, u32 v) { st(e, c).two_sided = v; });
+    h.add(X, "sceGxmSetCullMode", +[](Env& e, u32 c, u32 v) { st(e, c).cull = v & 3; });
+    h.add(X, "sceGxmSetViewportEnable", +[](Env& e, u32 c, u32 v) { st(e, c).viewport_on = !v; });
+    h.add(X, "sceGxmSetViewport", +[](Env& e, u32 c, float a, float b, float d, float f, float g, float i) { const float v[6] = {a, b, d, f, g, i}; std::memcpy(st(e, c).viewport, v, 24); });
+    h.add(X, "sceGxmSetRegionClip", +[](Env& e, u32 c, u32 mode, u32 x0, u32 y0, u32 x1, u32 y1) { auto& s = st(e, c); s.clip_mode = mode; s.clip[0] = x0; s.clip[1] = y0; s.clip[2] = x1; s.clip[3] = y1; });
+    h.add(X, "sceGxmSetDefaultRegionClipAndViewport", +[](Env& e, u32 c, u32 x, u32 y) { default_view(st(e, c), x + 1, y + 1); });
+    // The back face's own versions of these aren't used, nor are the rest.
+    h.add(X, "sceGxmSetBackDepthFunc sceGxmSetBackDepthWriteEnable sceGxmSetBackFragmentProgramEnable sceGxmSetBackPolygonMode sceGxmSetFrontPointLineWidth sceGxmSetBackPointLineWidth sceGxmSetFrontLineFillLastPixelEnable sceGxmSetBackLineFillLastPixelEnable sceGxmSetWClampEnable sceGxmSetWBufferEnable sceGxmSetBackDepthBias sceGxmSetFrontVisibilityTestEnable sceGxmSetBackVisibilityTestEnable", +[](Env&) {});
+    h.add(X, "sceGxmSetWClampValue", +[](Env&, u32, float) {});
+
+    // The shader patcher
+    h.add(X, "sceGxmShaderPatcherCreate", +[](Env& e, Ptr<u32> p, Ptr<u32> out) { u32 s = G.handle(e); G.user_data[s] = p.read(e); out.write(e, s); return 0u; });
+    h.add(X, "sceGxmShaderPatcherDestroy", +[](Env& e, u32 s) { if (!G.user_data.erase(s)) return u32(BAD_VALUE); G.spare.push_back(s); return 0u; });
+    h.add(X, "sceGxmShaderPatcherSetUserData", +[](Env& e, u32 s, u32 v) { G.user_data[s] = v; return 0u; });
+    h.add(X, "sceGxmShaderPatcherGetUserData", +[](Env& e, u32 s) { return G.user_data[s]; });
+    h.add(X, "sceGxmShaderPatcherRegisterProgram", +[](Env& e, u32, u32 prog, Ptr<u32> id) { if (!prog) return u32(BAD_POINTER); u32 i = G.handle(e); G.programs[i] = prog; id.write(e, i); return 0u; });
+    h.add(X, "sceGxmShaderPatcherUnregisterProgram sceGxmShaderPatcherForceUnregisterProgram", +[](Env& e, u32, u32 id) { if (!G.programs.erase(id)) return u32(BAD_VALUE); G.spare.push_back(id); return 0u; });
+    h.add(X, "sceGxmShaderPatcherGetProgramFromId", +[](Env& e, u32 id) { auto it = G.programs.find(id); return it == G.programs.end() ? 0u : it->second; });
+    h.add(X, "sceGxmShaderPatcherCreateVertexProgram", create_vp);
+    h.add(X, "sceGxmShaderPatcherCreateFragmentProgram", create_fp);
+    h.add(X, "sceGxmShaderPatcherReleaseVertexProgram", +[](Env& e, u32, u32 p) { return release(e, G.vps, p); });
+    h.add(X, "sceGxmShaderPatcherReleaseFragmentProgram", +[](Env& e, u32, u32 p) { return release(e, G.fps, p); });
+    h.add(X, "sceGxmShaderPatcherAddRefVertexProgram", +[](Env& e, u32, u32 p) { auto it = G.vps.find(p); if (it == G.vps.end()) return u32(BAD_VALUE); it->second.refs++; return 0u; });
+    h.add(X, "sceGxmShaderPatcherAddRefFragmentProgram", +[](Env& e, u32, u32 p) { auto it = G.fps.find(p); if (it == G.fps.end()) return u32(BAD_VALUE); it->second.refs++; return 0u; });
+    h.add(X, "sceGxmShaderPatcherGetHostMemAllocated sceGxmShaderPatcherGetBufferMemAllocated sceGxmShaderPatcherGetVertexUsseMemAllocated sceGxmShaderPatcherGetFragmentUsseMemAllocated", +[](Env&, u32) { return 0u; });
+    h.add(X, "sceGxmVertexProgramGetProgram", +[](Env& e, u32 p) { auto it = G.vps.find(p); return it == G.vps.end() ? 0u : it->second.header; });
+    h.add(X, "sceGxmFragmentProgramGetProgram", +[](Env& e, u32 p) { auto it = G.fps.find(p); return it == G.fps.end() ? 0u : it->second.header; });
+
+    // Asking about programs
+    h.add(X, "sceGxmProgramCheck", +[](Env& e, u32 p) { return p && e.mem.read<u32>(p) == 0x00505847 ? 0u : u32(BAD_VALUE); });
+    h.add(X, "sceGxmProgramGetSize", +[](Env& e, u32 p) { return e.mem.read<u32>(p + 8); });
+    h.add(X, "sceGxmProgramGetType", +[](Env& e, u32 p) { return e.mem.read<u32>(p + 0x14) & 1; });
+    h.add(X, "sceGxmProgramGetDefaultUniformBufferSize", +[](Env& e, u32 p) { return e.mem.read<u32>(p + 0x64) * 4; });
+    h.add(X, "sceGxmProgramGetParameterCount", +[](Env& e, u32 p) { return e.mem.read<u32>(p + 0x24); });
+    h.add(X, "sceGxmProgramGetParameter", +[](Env& e, u32 p, u32 i) { return i < e.mem.read<u32>(p + 0x24) ? param_at(e, p, i) : 0u; });
+    h.add(X, "sceGxmProgramFindParameterByName", find_param);
+    h.add(X, "sceGxmProgramParameterGetIndex", +[](Env& e, u32 prog, u32 p) { return (p - param_at(e, prog, 0)) / 16; });
+    h.add(X, "sceGxmProgramParameterGetCategory", +[](Env& e, u32 p) { return param_flags(e, p) & 15; });
+    h.add(X, "sceGxmProgramParameterGetType", +[](Env& e, u32 p) { return param_flags(e, p) >> 4 & 15; });
+    h.add(X, "sceGxmProgramParameterGetComponentCount", +[](Env& e, u32 p) { return param_flags(e, p) >> 8 & 15; });
+    h.add(X, "sceGxmProgramParameterGetContainerIndex", +[](Env& e, u32 p) { return param_flags(e, p) >> 12; });
+    h.add(X, "sceGxmProgramParameterGetSemantic", +[](Env& e, u32 p) { return u32(e.mem.read<u8>(p + 6)); });
+    h.add(X, "sceGxmProgramParameterGetSemanticIndex", +[](Env& e, u32 p) { return u32(e.mem.read<u8>(p + 7)) & 15; });
+    h.add(X, "sceGxmProgramParameterGetArraySize", +[](Env& e, u32 p) { return e.mem.read<u32>(p + 8); });
+    h.add(X, "sceGxmProgramParameterGetResourceIndex", +[](Env& e, u32 p) { return e.mem.read<u32>(p + 12); });
+    h.add(X, "sceGxmProgramParameterGetName", param_name);
+
+    // Surfaces
+    h.add(X, "sceGxmColorSurfaceInit", color_init);
+    h.add(X, "sceGxmColorSurfaceInitDisabled", +[](Env& e, Ptr<u32> s) { for (u32 i = 0; i < 12; i++) s.write(e, 0, i); return 0u; });
+    h.add(X, "sceGxmColorSurfaceIsEnabled", +[](Env& e, Ptr<u32> s) { return s.read(e, 2) & 1; });
+    h.add(X, "sceGxmColorSurfaceGetData", +[](Env& e, Ptr<u32> s) { return s.read(e, 5); });
+    h.add(X, "sceGxmColorSurfaceSetData", +[](Env& e, Ptr<u32> s, u32 d) { s.write(e, d, 5); return 0u; });
+    h.add(X, "sceGxmColorSurfaceGetFormat", +[](Env& e, Ptr<u32> s) { return s.read(e, 1); });
+    h.add(X, "sceGxmColorSurfaceSetFormat", +[](Env& e, Ptr<u32> s, u32 f) { s.write(e, f, 1); return 0u; });
+    h.add(X, "sceGxmColorSurfaceGetType", +[](Env& e, Ptr<u32> s) { return s.read(e, 2) & ~1u; });
+    h.add(X, "sceGxmColorSurfaceGetStrideInPixels", +[](Env& e, Ptr<u32> s) { return s.read(e, 4); });
+    h.add(X, "sceGxmColorSurfaceSetClip", +[](Env& e, Ptr<u32> s, u32 x0, u32 y0, u32 x1, u32 y1) { s.write(e, x0 | y0 << 16, 6); s.write(e, x1 | y1 << 16, 7); });
+    h.add(X, "sceGxmColorSurfaceSetGammaMode sceGxmColorSurfaceSetDitherMode", +[](Env&, u32, u32) { return 0u; });
+    h.add(X, "sceGxmDepthStencilSurfaceInit", +[](Env& e, Ptr<u32> s, u32 format, u32 type, u32, u32 d, u32 st) { s.write(e, format | type | 1); s.write(e, d, 1); s.write(e, st, 2); s.write(e, 0x3F800000, 3); s.write(e, 0, 4); return 0u; });
+    h.add(X, "sceGxmDepthStencilSurfaceInitDisabled", +[](Env& e, Ptr<u32> s) { for (u32 i = 0; i < 5; i++) s.write(e, 0, i); s.write(e, 0x3F800000, 3); return 0u; });
+    h.add(X, "sceGxmDepthStencilSurfaceSetBackgroundDepth", +[](Env& e, Ptr<float> s, float v) { s.write(e, v, 3); });
+    h.add(X, "sceGxmDepthStencilSurfaceGetBackgroundDepth", +[](Env& e, Ptr<float> s) { return s.read(e, 3); });
+    h.add(X, "sceGxmDepthStencilSurfaceSetBackgroundStencil", +[](Env& e, Ptr<u32> s, u32 v) { s.write(e, v & 255, 4); });
+    h.add(X, "sceGxmDepthStencilSurfaceGetBackgroundStencil", +[](Env& e, Ptr<u32> s) { return s.read(e, 4) & 255; });
+    h.add(X, "sceGxmDepthStencilSurfaceIsEnabled", +[](Env& e, Ptr<u32> s) { return s.read(e) & 1; });
+    h.add(X, "sceGxmDepthStencilSurfaceSetForceLoadMode sceGxmDepthStencilSurfaceSetForceStoreMode", +[](Env& e, u32, u32 on) { if (on) e.problem("Keeping depth from one scene to the next isn't done yet."); });
+
+    // Textures
+    using T = gxm::Texture;
+    h.add(X, "sceGxmTextureInitSwizzled", texture_init<T::Swizzled>); h.add(X, "sceGxmTextureInitSwizzledArbitrary", texture_init<T::SwizzledArbitrary>);
+    h.add(X, "sceGxmTextureInitLinear", texture_init<T::Linear>); h.add(X, "sceGxmTextureInitLinearStrided", texture_init<T::LinearStrided>);
+    h.add(X, "sceGxmTextureInitTiled", texture_init<T::Tiled>); h.add(X, "sceGxmTextureInitCube", texture_init<T::Cube>); h.add(X, "sceGxmTextureInitCubeArbitrary", texture_init<T::CubeArbitrary>);
+    h.add(X, "sceGxmTextureValidate", +[](Env&, Ptr<u32> p) { return p ? 0u : u32(BAD_TEXTURE); });
+    h.add(X, "sceGxmTextureGetType", +[](Env& e, Ptr<u32> p) { return tex(e, p).type() << 29; });
+    h.add(X, "sceGxmTextureGetFormat", +[](Env& e, Ptr<u32> p) { return tex(e, p).format(); });
+    h.add(X, "sceGxmTextureSetFormat", +[](Env& e, Ptr<u32> p, u32 f) { bits(e, p, 0, 31, 1, f >> 31); bits(e, p, 1, 24, 5, f >> 24); bits(e, p, 3, 28, 3, f >> 12); return 0u; });
+    h.add(X, "sceGxmTextureGetWidth", +[](Env& e, Ptr<u32> p) { return tex(e, p).width(); });
+    h.add(X, "sceGxmTextureGetHeight", +[](Env& e, Ptr<u32> p) { return tex(e, p).height(); });
+    h.add(X, "sceGxmTextureGetData", +[](Env& e, Ptr<u32> p) { return tex(e, p).data(); });
+    h.add(X, "sceGxmTextureSetData", +[](Env& e, Ptr<u32> p, u32 d) { p.write(e, (p.read(e, 2) & 3) | (d & ~3u), 2); return 0u; });
+    h.add(X, "sceGxmTextureGetPalette", +[](Env& e, Ptr<u32> p) { return tex(e, p).palette(); });
+    h.add(X, "sceGxmTextureSetPalette", +[](Env& e, Ptr<u32> p, u32 d) { if (d & 63) return 0x805B001Au; bits(e, p, 3, 0, 26, d >> 6); return 0u; });
+    h.add(X, "sceGxmTextureGetStride", +[](Env& e, Ptr<u32> p) { return stride_of(tex(e, p)); });
+    h.add(X, "sceGxmTextureGetMipmapCount", +[](Env& e, Ptr<u32> p) { return tex(e, p).mips(); });
+    h.add(X, "sceGxmTextureSetMipmapCount", +[](Env& e, Ptr<u32> p, u32 n) { if (!n || n > 13) return u32(BAD_VALUE); bits(e, p, 0, 17, 4, n - 1); return 0u; });
+    h.add(X, "sceGxmTextureSetMagFilter", +[](Env& e, Ptr<u32> p, u32 v) { bits(e, p, 0, 12, 2, v); return 0u; });
+    h.add(X, "sceGxmTextureGetMagFilter", +[](Env& e, Ptr<u32> p) { return tex(e, p).mag(); });
+    h.add(X, "sceGxmTextureSetMinFilter", +[](Env& e, Ptr<u32> p, u32 v) { if (tex(e, p).type() != T::LinearStrided) bits(e, p, 0, 10, 2, v); return 0u; });
+    h.add(X, "sceGxmTextureGetMinFilter", +[](Env& e, Ptr<u32> p) { return tex(e, p).min(); });
+    h.add(X, "sceGxmTextureSetMipFilter", +[](Env& e, Ptr<u32> p, u32 v) { if (tex(e, p).type() != T::LinearStrided) bits(e, p, 0, 9, 1, v >> 9); return 0u; });
+    h.add(X, "sceGxmTextureSetUAddrMode", +[](Env& e, Ptr<u32> p, u32 v) { bits(e, p, 0, 6, 3, v); return 0u; });
+    h.add(X, "sceGxmTextureGetUAddrMode", +[](Env& e, Ptr<u32> p) { return tex(e, p).u_mode(); });
+    h.add(X, "sceGxmTextureSetVAddrMode", +[](Env& e, Ptr<u32> p, u32 v) { bits(e, p, 0, 3, 3, v); return 0u; });
+    h.add(X, "sceGxmTextureGetVAddrMode", +[](Env& e, Ptr<u32> p) { return tex(e, p).v_mode(); });
+    h.add(X, "sceGxmTextureSetLodBias", +[](Env& e, Ptr<u32> p, u32 v) { if (tex(e, p).type() != T::LinearStrided) bits(e, p, 0, 21, 6, v); return 0u; });
+    h.add(X, "sceGxmTextureSetGammaMode", +[](Env& e, Ptr<u32> p, u32 v) { bits(e, p, 0, 27, 2, v >> 27); return 0u; });
+
+    // Precomputed state
+    h.add(X, "sceGxmGetPrecomputedVertexStateSize sceGxmGetPrecomputedFragmentStateSize", +[](Env&, u32) { return 256u; });
+    h.add(X, "sceGxmGetPrecomputedDrawSize", +[](Env&, u32) { return 64u; });
+    h.add(X, "sceGxmPrecomputedVertexStateInit sceGxmPrecomputedFragmentStateInit sceGxmPrecomputedDrawInit", pre_init);
+    h.add(X, "sceGxmPrecomputedVertexStateSetDefaultUniformBuffer sceGxmPrecomputedFragmentStateSetDefaultUniformBuffer", +[](Env& e, Ptr<u32> s, u32 b) { s.write(e, b, 1); });
+    h.add(X, "sceGxmPrecomputedVertexStateGetDefaultUniformBuffer sceGxmPrecomputedFragmentStateGetDefaultUniformBuffer", +[](Env& e, Ptr<u32> s) { return s.read(e, 1); });
+    h.add(X, "sceGxmPrecomputedFragmentStateSetTexture", +[](Env& e, Ptr<u32> s, u32 i, u32 t) { if (i > 15) return u32(BAD_VALUE); std::memcpy(e.mem.host(s.read(e, 2) + i * 16, 16), e.mem.host(t, 16), 16); return 0u; });
+    h.add(X, "sceGxmPrecomputedDrawSetVertexStream", +[](Env& e, Ptr<u32> s, u32 i, u32 p) { if (i > 15) return u32(BAD_VALUE); e.mem.write<u32>(s.read(e, 2) + i * 4, p); return 0u; });
+    h.add(X, "sceGxmPrecomputedDrawSetAllVertexStreams", +[](Env& e, Ptr<u32> s, Ptr<u32> all) { auto v = G.vps.find(s.read(e)); if (v == G.vps.end()) return u32(NO_PROGRAM); for (u32 i = 0; i < v->second.streams.size(); i++) e.mem.write<u32>(s.read(e, 2) + i * 4, all.read(e, i)); return 0u; });
+    h.add(X, "sceGxmPrecomputedDrawSetParams", +[](Env& e, Ptr<u32> s, u32 prim, u32 format, u32 idx, u32 n) { s.write(e, prim, 3); s.write(e, format, 4); s.write(e, idx, 5); s.write(e, n, 6); s.write(e, n, 7); });
+    h.add(X, "sceGxmPrecomputedDrawSetParamsInstanced", +[](Env& e, Ptr<u32> s, u32 prim, u32 format, u32 idx, u32 n, u32 wrap) { s.write(e, prim, 3); s.write(e, format, 4); s.write(e, idx, 5); s.write(e, n, 6); s.write(e, wrap, 7); });
+    h.add(X, "sceGxmSetPrecomputedVertexState", +[](Env& e, u32 c, Ptr<u32> s) { if (s) { ctx(e, c).vp = s.read(e); ctx(e, c).vertex_uniforms = s.read(e, 1); } });
+    h.add(X, "sceGxmSetPrecomputedFragmentState", +[](Env& e, u32 c, Ptr<u32> s) { if (!s) return; Context& x = ctx(e, c); x.fp = s.read(e); x.fragment_uniforms = s.read(e, 1); for (u32 i = 0; i < 16; i++) x.textures[i] = tex(e, {s.read(e, 2) + i * 16}); });
+    h.add(X, "sceGxmDrawPrecomputed", +[](Env& e, u32 c, Ptr<u32> s) { Context& x = ctx(e, c); u32 keep[16]; std::copy(std::begin(x.streams), std::end(x.streams), keep); for (u32 i = 0; i < 16; i++) x.streams[i] = e.mem.read<u32>(s.read(e, 2) + i * 4);
+        u32 n = s.read(e, 6), wrap = std::max(1u, s.read(e, 7)); x.draw_vp = s.read(e); u32 r = do_draw(e, c, s.read(e, 3), s.read(e, 4), s.read(e, 5), std::min(n, wrap), std::max(1u, n / wrap)); x.draw_vp = 0; std::copy(std::begin(keep), std::end(keep), x.streams); return r; });
+}
