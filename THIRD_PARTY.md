@@ -7,6 +7,9 @@ https://github.com/azahar-emu/dynarmic. It brings its own libraries: mcl and bis
 ## zlib
 By Jean-loup Gailly and Mark Adler, zlib licence.
 
+## FreeType
+Draws text. Fetched when building, not included here. Used under the FreeType Licence: portions of this software are copyright © 1996-2026 The FreeType Project (https://freetype.org). All rights reserved.
+
 ## vita-headers
 `src/generated/nids.inc` (function names and numbers) is made from its database.
 

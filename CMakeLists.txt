@@ -20,13 +20,26 @@ else()
   FetchContent_Declare(dynarmic GIT_REPOSITORY https://github.com/azahar-emu/dynarmic GIT_TAG ${DYNARMIC_COMMIT})
   FetchContent_MakeAvailable(dynarmic)
 endif()
+# FreeType, for text (FreeType licence). -DFREETYPE_DIR=... uses a local copy. It needs none of its own optional extras.
+set(FREETYPE_COMMIT 0a0221a1347e2f1e07c395263540026e9a0aa7c7) # 2.14.3
+foreach(x ZLIB BZIP2 PNG HARFBUZZ BROTLI)
+  set(FT_DISABLE_${x} TRUE CACHE BOOL "" FORCE)
+endforeach()
+set(SKIP_INSTALL_ALL TRUE)
+if(FREETYPE_DIR)
+  add_subdirectory(${FREETYPE_DIR} freetype EXCLUDE_FROM_ALL)
+else()
+  include(FetchContent)
+  FetchContent_Declare(freetype GIT_REPOSITORY https://github.com/freetype/freetype GIT_TAG ${FREETYPE_COMMIT})
+  FetchContent_MakeAvailable(freetype)
+endif()
 find_package(ZLIB REQUIRED)
 
 add_library(vita STATIC src/common.cpp src/memory.cpp src/formats.cpp src/module.cpp src/cpu.cpp src/kernel.cpp src/vfs.cpp src/audio.cpp
-  src/machine.cpp src/session.cpp src/hle/hle.cpp src/hle/threads.cpp src/hle/system.cpp src/hle/io.cpp src/hle/devices.cpp src/hle/rtc.cpp src/hle/audio.cpp src/hle/services.cpp src/hle/gxm.cpp src/hle/dialogs.cpp src/hle/net.cpp
+  src/machine.cpp src/import.cpp src/session.cpp src/hle/hle.cpp src/hle/threads.cpp src/hle/system.cpp src/hle/io.cpp src/hle/devices.cpp src/hle/rtc.cpp src/hle/audio.cpp src/hle/services.cpp src/hle/gxm.cpp src/hle/dialogs.cpp src/hle/net.cpp src/hle/fonts.cpp
   src/gxm/gxp.cpp src/gxm/usse.cpp src/gxm/spirv.cpp src/gxm/texture.cpp src/gxm/renderer.cpp)
 target_include_directories(vita PUBLIC src)
-target_link_libraries(vita PUBLIC ZLIB::ZLIB PRIVATE dynarmic ${CMAKE_DL_LIBS})
+target_link_libraries(vita PUBLIC ZLIB::ZLIB PRIVATE dynarmic freetype ${CMAKE_DL_LIBS})
 # Vulkan: only its headers. The library is looked for when a program first draws.
 if(NOT ANDROID)
   find_path(VULKAN_HEADERS vulkan/vulkan.h REQUIRED)

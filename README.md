@@ -12,6 +12,8 @@ Get VitaminK.apk from the [latest build](https://github.com/pjwalton1972/Vitamin
 
 Put `.vpk` files in a folder called `VitaminK` in the device's storage, or open them from anywhere with Open file. What programs save goes in `VitaminK/ux0`.
 
+Programs that write with the Vita's own fonts use your device's until you bring in the real ones: copy the folder `sa0:data/font` from your Vita to the device, then choose Vita fonts in the app. They stay on your device.
+
 - Buttons go by position, so the bottom button is Cross. On-screen controls disappear while you use real ones.
 - Select and Start together, or Android's Back, open the menu. Select and Down swap the screens on a dual-screen handheld.
 - Touching the picture is the Vita's touchscreen. Its rear touchpad goes on a second screen, or can be chosen in the menu.

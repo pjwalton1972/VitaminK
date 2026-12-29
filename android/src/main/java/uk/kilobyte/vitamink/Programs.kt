@@ -35,7 +35,7 @@ class Program(val file: File, val title: String, val id: String, val icon: Bitma
         /** Those in a folder, and in folders in it. */
         fun under(dir: File, depth: Int = 3): List<Program> = (dir.listFiles() ?: emptyArray()).flatMap { f ->
             when {
-                f.isDirectory && depth > 0 && f.name !in setOf("ux0", "ur0") -> under(f, depth - 1)
+                f.isDirectory && depth > 0 && f.name !in setOf("ux0", "ur0", "sa0", "vs0") -> under(f, depth - 1)
                 f.extension.equals("vpk", true) -> listOfNotNull(of(f))
                 else -> emptyList()
             }

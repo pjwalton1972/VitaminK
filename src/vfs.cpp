@@ -24,10 +24,11 @@ Vfs::Where Vfs::resolve(const std::string& path) const {
     else if (w.dev == "ux0" && parts.size() >= 2 && parts[0] == "app" && parts[1] == title_id) { w.app = true; skip = 2; }
     for (size_t i = skip; i < parts.size(); i++) w.rel += (w.rel.empty() ? "" : "/") + parts[i];
     if (w.app) { w.ok = package != nullptr; return w; }
-    static const char* devs[] = {"ux0", "ur0", "uma0", "imc0", "savedata0", "cache0"};
+    static const char* devs[] = {"ux0", "ur0", "uma0", "imc0", "savedata0", "cache0", "sa0", "vs0"};
     for (auto d : devs) if (w.dev == d) { w.ok = !data.empty(); w.host = w.rel.empty() ? data / w.dev : data / w.dev / w.rel; }
+    w.system = w.dev == "sa0" || w.dev == "vs0";
     std::error_code ec;
-    if (w.ok) fs::create_directories(data / w.dev, ec);
+    if (w.ok && !w.system) fs::create_directories(data / w.dev, ec);
     return w;
 }
 u32 Vfs::stat(const std::string& path, FileInfo& o) {
@@ -59,6 +60,7 @@ u32 Vfs::open(const std::string& path, u32 flags, std::shared_ptr<File>& out) {
         if (r) return r;
         f->bytes = package->read(w.rel);
     } else {
+        if (w.system && flags & 2) return io_error(EROFS);
         bool creat = flags & 0x200, trunc = flags & 0x400, excl = flags & 0x800;
         if (r && !creat) return r;
         if (!r && creat && excl) return io_error(EEXIST);
@@ -94,17 +96,17 @@ u32 Vfs::list(const std::string& path, std::vector<FileInfo>& out) {
 }
 u32 Vfs::mkdir(const std::string& p) {
     Where w = resolve(p); if (!w.ok) return io_error(ENODEV);
-    if (w.app) return io_error(EACCES);
+    if (w.app || w.system) return io_error(w.app ? EACCES : EROFS);
     return ::mkdir(w.host.c_str(), 0755) ? host_error(errno) : 0;
 }
 u32 Vfs::remove(const std::string& p, bool dir) {
     Where w = resolve(p); if (!w.ok) return io_error(ENODEV);
-    if (w.app) return io_error(EACCES);
+    if (w.app || w.system) return io_error(w.app ? EACCES : EROFS);
     if (w.rel.empty()) return io_error(EACCES);
     return (dir ? ::rmdir(w.host.c_str()) : ::unlink(w.host.c_str())) ? host_error(errno) : 0;
 }
 u32 Vfs::rename(const std::string& a, const std::string& b) {
     Where x = resolve(a), y = resolve(b); if (!x.ok || !y.ok) return io_error(ENODEV);
-    if (x.app || y.app) return io_error(EACCES);
+    if (x.app || y.app || x.system || y.system) return io_error(EACCES);
     return ::rename(x.host.c_str(), y.host.c_str()) ? host_error(errno) : 0;
 }

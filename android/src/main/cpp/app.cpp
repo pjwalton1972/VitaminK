@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Pete Walton
 // The Android app's side of the emulator: a window, sound, and calls from Kotlin.
+#include "import.h"
 #include "session.h"
 #include <aaudio/AAudio.h>
 #include <android/log.h>
@@ -111,6 +112,8 @@ FN(jstring, start)(JNIEnv* e, jobject, jstring path, jstring data) {
     if (!stream || audio_lost) open_audio();
     return java(e, "");
 }
+FN(jstring, imported)(JNIEnv* e, jobject, jstring data) { try { return java(e, imported(str(e, data))); } catch (const std::exception& x) { return java(e, x.what()); } }
+FN(jstring, importFrom)(JNIEnv* e, jobject, jstring from, jstring data) { try { return java(e, import_folder(str(e, from), str(e, data))); } catch (const std::exception& x) { return java(e, std::string("That didn't work: ") + x.what()); } }
 FN(void, stop)(JNIEnv*, jobject) { replace(nullptr); close_audio(); }
 FN(void, pause)(JNIEnv*, jobject, jboolean on) {
     if (auto s = now()) s->pause(on);

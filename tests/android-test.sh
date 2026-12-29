@@ -70,6 +70,17 @@ shot 21-graphics
 adb logcat -d -s VitaminK | tail -20
 adb pull /sdcard/VitaminK/ux0/data/vitamink-graphics/results.txt shots/graphics.txt
 python3 tests/graphics/compare.py < shots/graphics.txt || echo "(not the same as on Linux)"
+# text, with the device's own fonts, then with some brought in through the app
+text() {
+  adb shell am force-stop $P; adb push programs/vitamink-text.vpk /sdcard/VitaminK/games/text.vpk
+  adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/games/text.vpk -t application/octet-stream -n $P/.MainActivity; sleep 12
+  shot $1; adb pull /sdcard/VitaminK/ux0/data/vitamink-text/results.txt shots/$1.txt; grep -q " 0 failed" shots/$1.txt; }
+text 24-text
+serif=$(find /usr/share/fonts -name '*Serif*Regular.ttf' -o -name 'DejaVuSerif.ttf' -o -name '*.ttf' | sort -r | head -1); mkdir -p 0fonts/sa0/data/font/pvf; cp "$serif" 0fonts/sa0/data/font/pvf/ltn0.pvf; echo no > 0fonts/sa0/data/font/pvf/jpn0.pvf
+adb push 0fonts /sdcard/0fonts; adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity; sleep 5
+key DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT; sleep 1; shot 25-home; key BUTTON_A; sleep 2; shot 26-vita-files
+key BUTTON_A; sleep 1; shot 27-choose; key DPAD_DOWN BUTTON_A; sleep 1; key BUTTON_A; sleep 4; shot 28-brought-in; adb shell ls /sdcard/VitaminK/sa0/data/font/pvf/ltn0.pvf
+text 29-text-own; grep -q "pvf fonts 1" shots/29-text-own.txt
 if [ -f RetroBeeb.vpk ]; then
   adb shell am force-stop $P; adb push RetroBeeb.vpk /sdcard/VitaminK/games/RetroBeeb.vpk
   adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/games/RetroBeeb.vpk -t application/octet-stream -n $P/.MainActivity; sleep 30

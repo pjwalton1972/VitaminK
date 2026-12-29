@@ -23,7 +23,7 @@ public:
     u32 list(const std::string& path, std::vector<FileInfo>& out);
     u32 mkdir(const std::string& path); u32 remove(const std::string& path, bool dir); u32 rename(const std::string& a, const std::string& b);
 private:
-    struct Where { bool ok = false, app = false; std::string dev, rel; std::filesystem::path host; };
+    struct Where { bool ok = false, app = false, system = false; std::string dev, rel; std::filesystem::path host; };
     Where resolve(const std::string& path) const;
 };
 constexpr u32 io_error(int e) { return 0x80010000u | u32(e); }

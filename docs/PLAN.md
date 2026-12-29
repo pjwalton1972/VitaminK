@@ -3,7 +3,7 @@
 1. **Load and run** (done): homebrew packages, relocation, linking, the ARM CPU, and enough of the kernel for threads, locks, memory, files and the clock.
 2. **More kernel**: read/write locks, timers, callbacks, loading extra modules, variable imports. Correct the self-test's differences from a real Vita.
 3. **An app** (first version done): Android with screen, buttons, touch and sound.
-4. **Sony's modules**: import decrypted modules and fonts from the user's own Vita, and run them on our kernel. Needs the compact relocation forms (2-9).
+4. **Sony's modules** (started: fonts are brought in and used): import decrypted modules and fonts from the user's own Vita, and run the modules on our kernel. Needs the compact relocation forms (2-9).
 5. **Graphics** (started: enough for SDL programs): the GXM library and the GPU's shaders, translated to Vulkan. By far the biggest piece.
 6. **Speed, compatibility, polish**, then desktop systems.
 
@@ -58,6 +58,14 @@ Shaders so far: everything in 42 of the 43 test programs, each checked against i
 VitaGXM's five samples run: a lit cube, 300 moving blocks, sprites, video and shadows. Distances can be kept and read back.
 
 Also still to do: smoothed edges, mipmaps, 16-bit float surfaces, and textures in vertex shaders.
+
+# Text
+
+ScePvf and ScePgf are both our own (`src/hle/fonts`), drawn with FreeType. They use the fonts in `sa0:data/font/pvf`, which are ordinary outline fonts under another name, and otherwise whatever the device has. `src/import` looks through a folder for them, checks each file by what's in it, and copies in the good ones. It also keeps the older `.pgf` fonts and decrypted copies of `libpgf` and `libpvf`, which nothing uses yet.
+
+Still to do: reading `.pgf` fonts, whose letters are pictures, so text through ScePgf is the right size but not the same shapes; shadows; and vertical writing's own letter forms.
+
+`tests/text` writes its measurements to a file. Until a real Vita's have been compared, the sizes, the rounding, and what each font's called are all our best guess.
 
 # First big target: RetroBeeb
 

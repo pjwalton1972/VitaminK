@@ -37,7 +37,7 @@ struct Env {
     FrameBuffer fb; u64 flips = 0; Input input; Mixer mixer;
     std::string output;                // what the program has printed
     bool echo = true;
-    std::shared_ptr<Gxm> gxm; std::shared_ptr<void> net;
+    std::shared_ptr<Gxm> gxm; std::shared_ptr<void> net, fonts;
     Dialog dialog; std::function<void(const Dialog&)> on_dialog;
     std::string open_page;             // a web address the program wants shown
     std::map<std::string, u64> problems; // things that couldn't be done properly, for people to read
@@ -113,4 +113,4 @@ private:
 std::string guest_format(Env& e, const std::string& f, Args a); // printf, reading guest arguments
 
 void register_threads(Hle&); void register_system(Hle&); void register_io(Hle&); void register_devices(Hle&); void register_rtc(Hle&);
-void register_audio(Hle&); void register_services(Hle&); void register_gxm(Hle&); void register_dialogs(Hle&); void register_net(Hle&);
+void register_audio(Hle&); void register_services(Hle&); void register_gxm(Hle&); void register_dialogs(Hle&); void register_net(Hle&); void register_fonts(Hle&);

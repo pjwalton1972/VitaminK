@@ -234,7 +234,8 @@ class MainActivity : Activity() {
                 if (turn != refresh) return@post
                 val tiles = own.map { p -> HomeView.Tile(p.title, p.file.name, p.icon) { start(p) } } +
                     ours.map { p -> HomeView.Tile(p.title, "Comes with VitaminK", p.icon) { start(p) } } +
-                    if (may) listOf(HomeView.Tile("Open file", "Anywhere on the device", null, "+") { browse(prefs.getString("browsed", null)?.let { File(it) }?.takeIf { it.isDirectory } ?: storage) })
+                    if (may) listOf(HomeView.Tile("Open file", "Anywhere on the device", null, "+") { browse(prefs.getString("browsed", null)?.let { File(it) }?.takeIf { it.isDirectory } ?: storage) },
+                        HomeView.Tile("Vita fonts", "From your own Vita", null, "Aa") { vitaFiles() })
                     else listOf(HomeView.Tile("Add programs", "Needs access to files", null, "+") { askForStorage() })
                 home.show(tiles, if (may) "Programs in ${dir.path}" else "Homebrew for the PlayStation Vita")
             }
@@ -256,6 +257,31 @@ class MainActivity : Activity() {
             files.filter { it.isDirectory }.sortedBy { it.name.lowercase() }.map { d -> Row(d.name + "/") { browse(d) } } +
             files.filter { it.extension.equals("vpk", true) }.sortedBy { it.name.lowercase() }.map { f ->
                 Row(f.name, "%.1f MB".format(f.length() / 1048576f)) { val p = Program.of(f); if (p != null) start(p) else say("Can't open that", "${f.name} isn't a program for the Vita, or it's damaged.") } })
+    }
+
+    // ---- The user's own files, from their Vita. They're copied into our folder, and go nowhere else.
+    private fun vitaFiles() {
+        val dir = folder
+        worker.execute {
+            val now = Native.imported(dir.path)
+            handler.post { if (playing == null) panel("Files from your Vita", now + "\n\nCopy the folder sa0:data/font from your Vita to this device, then choose it here. Any folder it's in will do.", listOf(
+                Row("Choose the folder", "Nothing in it is changed") { pickFolder(prefs.getString("imported", null)?.let { File(it) }?.takeIf { it.isDirectory } ?: storage) },
+                Row("Back") { back() })) }
+        }
+    }
+    private fun pickFolder(dir: File) {
+        val all = (dir.listFiles() ?: emptyArray()).filter { !it.name.startsWith(".") }
+        val up = dir.parentFile?.takeIf { dir != storage && it.canRead() }; val files = all.count { it.isFile }
+        prefs.edit().putString("imported", dir.path).apply()
+        panel("Choose the folder", dir.path, listOfNotNull(Row("Use this folder", if (files == 1) "1 file here, and whatever's in the folders below" else "$files files here, and whatever's in the folders below") { bringIn(dir) }, up?.let { Row("..", "Up to ${it.name}") { pickFolder(it) } }) +
+            all.filter { it.isDirectory }.sortedBy { it.name.lowercase() }.map { d -> Row(d.name + "/") { pickFolder(d) } })
+    }
+    private fun bringIn(from: File) {
+        val dir = folder; panel("Looking through ${from.name}", "This won't take long.", emptyList())
+        worker.execute {
+            val said = Native.importFrom(from.path, dir.path)
+            handler.post { if (playing == null) panel("Files from your Vita", said, listOf(Row("OK") { back() }, Row("Choose another folder") { pickFolder(from) })) }
+        }
     }
 
     private fun start(p: Program) {

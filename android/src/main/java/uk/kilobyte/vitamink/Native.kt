@@ -33,6 +33,10 @@ object Native {
     external fun fps(): Float
     /** How much of a frame's time the work takes, at worst: 1 is all of it. */
     external fun load(): Float
+
+    /** The user's own files from their Vita: what's here, and bringing in a folder of them. Both answer in plain words. */
+    external fun imported(data: String): String
+    external fun importFrom(folder: String, data: String): String
 }
 
 /** The Vita's buttons. */

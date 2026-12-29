@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A front end with no window, for development and automatic tests.
+#include "import.h"
 #include "session.h"
 #include <cstdlib>
 #include <zlib.h>
@@ -40,6 +41,7 @@ static int usage() {
     fprintf(stderr, "usage: vitamink [options] program.vpk|.self|.velf\n"
         "  --seconds N      stop after N seconds of Vita time (default 60)\n"
         "  --screenshot F   save the screen as a PNG when it stops\n"
+        "  --import DIR     bring in system files from your own Vita, into the --data folder\n"
         "  --data DIR       folder that holds ux0/ and so on\n"
         "  --press T:BITS   hold these buttons (hex) from T seconds; repeatable\n"
         "  --touch T:X,Y    hold a finger on the front panel from T seconds; repeatable\n"
@@ -53,7 +55,7 @@ static int usage() {
     return 2;
 }
 int main(int argc, char** argv) try {
-    std::string path, shot, data, wav; double seconds = 60; std::vector<std::string> typed; std::vector<int> answers; bool info = false, real = false, play = false;
+    std::string path, shot, data, wav, import; double seconds = 60; std::vector<std::string> typed; std::vector<int> answers; bool info = false, real = false, play = false;
     std::multimap<double, std::function<void(Input&)>> script;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i]; auto val = [&]() -> std::string { if (i + 1 >= argc) throw Error(a + " needs a value"); return argv[++i]; };
@@ -61,6 +63,7 @@ int main(int argc, char** argv) try {
         else if (a == "--screenshot") shot = val();
         else if (a == "--wav") wav = val();
         else if (a == "--data") data = val();
+        else if (a == "--import") import = val();
         else if (a == "--press") { std::string v = val(); u32 b = u32(std::stoul(v.substr(v.find(':') + 1), nullptr, 16)); script.emplace(std::stod(v), [b](Input& i) { i.buttons = b; }); }
         else if (a == "--touch") { double t; int x, y; if (sscanf(val().c_str(), "%lf:%d,%d", &t, &x, &y) != 3) return usage(); script.emplace(t, [x, y](Input& i) { i.touch[0] = {{0, i16(x), i16(y)}}; }); }
         else if (a == "--type") typed.push_back(val());
@@ -73,6 +76,7 @@ int main(int argc, char** argv) try {
         else if (a[0] == '-') return usage();
         else path = a;
     }
+    if (!import.empty()) { if (data.empty()) throw Error("--import needs --data too"); printf("%s\n", import_folder(import, data).c_str()); if (path.empty()) return 0; }
     if (path.empty()) return usage();
     if (play) {
         Session s(path, data); Session::Frame f; u32 seen = 0;
