@@ -22,6 +22,13 @@ void register_services(Hle& h) {
         case 4: v.write(e, 1); return 0; case 5: v.write(e, 1); return 0; // day-month-year, 24-hour
         case 6: v.write(e, 0); return 0; case 7: v.write(e, 0); return 0; // time zone, summer time
         default: return 0x80100600; } });
+    // Only system programs may ask this, and some libraries use it to tell whether they're in one.
+    h.add("SceAppMgrUser", "sceAppMgrGetBudgetInfo", +[](Env&) { return 0x80800003u; });
+    h.add("SceAppMgrUser", "sceAppMgrReceiveEventNum", +[](Env& e, Ptr<u32> n) { if (n) n.write(e, 0); return 0u; });
+    h.add("SceAppMgr", "sceAppMgrAcquireBgmPort sceAppMgrReleaseBgmPort", +[](Env&) { return 0u; });
+    h.add("SceAppMgrUser", "sceAppMgrAppParamGetString", +[](Env& e, u32, u32 id, u32 p, u32 n) -> u32 {
+        std::string s = id == 9 ? "" : id == 12 ? e.vfs.title_id : ""; if (s.empty() || s.size() >= n) return 0x80800003; std::memcpy(e.mem.host(p, n), s.c_str(), s.size() + 1); return 0; });
+    h.add("SceSharedFb", "_sceSharedFbOpen", +[](Env&) { return 0x80020005u; });
     h.add("SceCtrl", "sceCtrlGetControllerPortInfo", +[](Env& e, u32 p) { std::memset(e.mem.host(p, 16), 0, 16); e.mem.write<u8>(p, 1); return 0u; });
     h.add("SceCtrl", "sceCtrlIsMultiControllerSupported", +[](Env&) { return 0u; });
 }

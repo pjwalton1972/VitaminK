@@ -2,7 +2,7 @@
 
 A PlayStation Vita emulator, written from scratch. Android first, other systems to follow.
 
-**Early days.** It runs homebrew made with SDL, such as [RetroBeeb](https://github.com/pjwalton1972/RetroBeeb-Public), and programs that draw straight to the screen. It doesn't run commercial games, and hardly anything in 3D. [The plan](docs/PLAN.md) says what's next.
+**Early days.** It runs homebrew made with SDL or vita2d, such as [RetroBeeb](https://github.com/pjwalton1972/RetroBeeb-Public), and programs that draw straight to the screen. It doesn't run commercial games, and hardly anything in 3D. [The plan](docs/PLAN.md) says what's next.
 
 VitaminK shares no code with any other Vita emulator. It contains no Sony software and no keys, and can't open encrypted files. Later stages will use system modules and fonts that you've dumped from your own Vita.
 

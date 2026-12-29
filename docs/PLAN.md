@@ -53,7 +53,7 @@ Also unproven until `tests/graphics` has been run on a real Vita: every SEEN lin
 
 Each scene is drawn when it ends, waited for, and copied back into the Vita's own memory. That's simple and always right, but it's the first thing to change for speed.
 
-Shaders so far: arithmetic, dot products, reciprocals, logs, moves, packing and texture reads made before the shader starts. That's all of SDL's and 10 more of the 36 test programs. Still to do: comparing (group 48), paired instructions (20 and 28), textures read by the shader itself (E0), loading from memory (E8), repeated packing, branches, and throwing pixels away.
+Shaders so far: arithmetic, dot products, reciprocals, logs, moves, packing and texture reads made before the shader starts. That's all of what SDL and vita2d use, and about half of the 30 test programs from VitaGXM. Still to do: comparing (group 48), paired instructions (20 and 28), textures read by the shader itself (E0), loading from memory (E8), repeated packing, branches, and throwing pixels away.
 
 Also still to do: smoothed edges, mipmaps, depth pictures (for shadows), keeping depth between scenes, 16-bit float surfaces, and textures in vertex shaders.
 

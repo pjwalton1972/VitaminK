@@ -193,7 +193,8 @@ struct Translator {
         u32 test = hb(22) << 1 | u32(hb(7));
         for (u32 i = 0; i < reps; i++) {
             Operand di = advance(d, 0, i), si = advance(s, kind ? 2 : 1, i); V r[4]{};
-            u32 m = di.bank == Bank::I || half ? mask : mask & 3;
+            // 16-bit values move in pairs, except in the internal registers.
+            u32 m = di.bank == Bank::I ? mask : half ? (mask & 1 ? 3u : 0) | (mask & 4 ? 12u : 0) : mask & 3;
             for (u32 c = 0; c < 4; c++) if (m >> c & 1) {
                 r[c] = read(si, z[c], half);
                 if (kind) {

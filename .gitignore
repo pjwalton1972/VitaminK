@@ -3,7 +3,7 @@ build-*/
 .gradle/
 .cxx/
 local.properties
-programs/
+/programs/
 shots/
 *.apk
 *.vpk
