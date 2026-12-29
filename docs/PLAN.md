@@ -67,13 +67,13 @@ What else `tests/graphics/vita.txt` shows that we don't do yet: address modes 4 
 
 # Text
 
-ScePvf and ScePgf are both our own (`src/hle/fonts`). ScePvf's fonts (`sa0:data/font/pvf`) are ordinary outline fonts under another name, drawn with FreeType. ScePgf's (`sa0:data/font/pgf`) are Sony's older kind, small pictures of each letter, read by `src/pgf`; Korean syllables there are made of up to three others. Without a Vita's fonts, both use whatever the device has.
+ScePvf and ScePgf are both our own (`src/hle/fonts`). ScePvf's fonts (`sa0:data/font/pvf`) are ordinary outline fonts under another name, read with FreeType. Sony's own copy is FreeType 2.4.8, whose drawing step (`third_party/freetype-2.4.8`) we use as well, so that the shading is the same; reading the fonts is left to the current version, since the old one has known holes. ScePgf's (`sa0:data/font/pgf`) are Sony's older kind, small pictures of each letter, read by `src/pgf`; Korean syllables there are made of up to three others. Without a Vita's fonts, both use whatever the device has.
 
 `src/import` looks through a folder for them, checks each file by opening it, and copies in the good ones. It also takes decrypted copies of Sony's own `libpgf`, `libpvf` and `libSceFt2`.
 
-Where those are there, programs use them in place of ours, running on our kernel (`Machine::bring`; `--ours` turns that off). `libpgf` works, and gives the same results as a real Vita on every line of `tests/text`. So does ours: the two agree on 27,000 questions about choosing fonts, and draw the same picture to the last pixel. `libpvf` works too, with `libSceFt2` (Sony's FreeType), and with both of them every one of the text test's 187 results is the real Vita's. (Ours differs from it in 53 of them, by up to 2% in the shading of ScePvf's letters and in a few odds and ends.) A decrypted file can have an empty part that's still marked as encrypted; that's no obstacle.
+Where those are there, programs use them in place of ours, running on our kernel (`Machine::bring`; `--ours` turns that off). `libpgf` works, and gives the same results as a real Vita on every line of `tests/text`. So does ours: the two agree on 27,000 questions about choosing fonts, and draw the same picture to the last pixel. `libpvf` works too, with `libSceFt2` (Sony's FreeType), and with both of them every one of the text test's 187 results is the real Vita's. So does ours, but for one figure that Sony's leaves behind from the letter before. Asked side by side, the two agree on 16,000 measurements over all 18 fonts, and draw the same dots at every position, over other letters, and with 4 bits or 8. A decrypted file can have an empty part that's still marked as encrypted; that's no obstacle.
 
-`tests/text` writes its measurements to a file, and `tests/text/vita.txt` is a real Vita's. With the same fonts ours agrees with it on every size, position and name; the shading of ScePvf's letters is within 2%.
+`tests/text` writes its measurements to a file, and `tests/text/vita.txt` is a real Vita's. With the same fonts ours agrees with it on every size, position and name, and on the shading of the letters.
 
 Still to do: shadows, positions between pixels for the older fonts, and vertical writing's own letter forms.
 

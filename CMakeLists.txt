@@ -33,13 +33,19 @@ else()
   FetchContent_Declare(freetype GIT_REPOSITORY https://github.com/freetype/freetype GIT_TAG ${FREETYPE_COMMIT})
   FetchContent_MakeAvailable(freetype)
 endif()
+# Only the drawing of outlines comes from FreeType 2.4.8, the version that Sony's own library matches to the last pixel.
+# Fonts are read by the current one, since the old one has holes in it. (third_party/freetype-2.4.8/ftgrays.c is unchanged.)
+get_target_property(FREETYPE_HEADERS freetype SOURCE_DIR)
+add_library(oldgrays STATIC src/oldgrays.c)
+target_include_directories(oldgrays PRIVATE ${FREETYPE_HEADERS}/include ${FREETYPE_HEADERS}/include/freetype)
+target_compile_options(oldgrays PRIVATE -w -Werror=implicit-function-declaration)
 find_package(ZLIB REQUIRED)
 
 add_library(vita STATIC src/common.cpp src/memory.cpp src/formats.cpp src/module.cpp src/cpu.cpp src/kernel.cpp src/vfs.cpp src/audio.cpp
   src/machine.cpp src/import.cpp src/pgf.cpp src/session.cpp src/hle/hle.cpp src/hle/threads.cpp src/hle/system.cpp src/hle/io.cpp src/hle/devices.cpp src/hle/rtc.cpp src/hle/audio.cpp src/hle/services.cpp src/hle/gxm.cpp src/hle/dialogs.cpp src/hle/net.cpp src/hle/fonts.cpp
   src/gxm/gxp.cpp src/gxm/usse.cpp src/gxm/spirv.cpp src/gxm/texture.cpp src/gxm/renderer.cpp)
 target_include_directories(vita PUBLIC src)
-target_link_libraries(vita PUBLIC ZLIB::ZLIB PRIVATE dynarmic freetype ${CMAKE_DL_LIBS})
+target_link_libraries(vita PUBLIC ZLIB::ZLIB PRIVATE dynarmic freetype oldgrays ${CMAKE_DL_LIBS})
 # Vulkan: only its headers. The library is looked for when a program first draws.
 if(NOT ANDROID)
   find_path(VULKAN_HEADERS vulkan/vulkan.h REQUIRED)

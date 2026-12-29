@@ -12,6 +12,7 @@
 #include FT_BITMAP_H
 #include FT_TRUETYPE_TABLES_H
 #include FT_FONT_FORMATS_H
+extern "C" const FT_Raster_Funcs freetype_248_raster; // (see CMakeLists.txt)
 namespace fs = std::filesystem;
 
 static constexpr u32 NOMEMORY = 0x80460001, LIBID = 0x80460002, ARG = 0x80460003, NOFILE = 0x80460004, CANTOPEN = 0x80460005, BADDATA = 0x8046000B, NOSUPPORT = 0x8046000E, NOGLYPH = 0x8046000F;
@@ -23,7 +24,7 @@ struct Face {                                    // an open font: one or the oth
     Bytes tops; float h = 0, v = 0, embolden = 0, skew_x = 0, skew_y = 0;
     ~Face() { if (ft) FT_Done_Face(ft); }
 };
-struct FontLib { float hres = 128, vres = 128; u32 alt = '_'; bool pgf = false; };
+struct FontLib { float hres = 128, vres = 128; u32 alt = '_'; bool pgf = false; float em = 0; };
 struct Fonts {
     FT_Library ft = nullptr; std::vector<SystemFont> outlines, older;
     std::map<u32, FontLib> libs; std::map<u32, std::unique_ptr<Face>> faces; u32 next = 0x10000;
@@ -85,7 +86,7 @@ static void done(Env& e, Ptr<u32> error, u32 v) { if (error) error.write(e, v); 
 
 // ---- Sizes and glyphs
 static void set_size(Env& e, Face& f, FontLib& l) {
-    (void)e; auto fixed = [](float v) { return FT_F26Dot6(std::lround(std::clamp(v, 0.5f, 1000.f) * 64)); }; auto dpi = [](float v) { return FT_UInt(std::lround(std::clamp(v, 1.f, 2000.f))); };
+    (void)e; auto fixed = [](float v) { return FT_F26Dot6(std::clamp(v, 0.5f, 1000.f) * 64); }; auto dpi = [](float v) { return FT_UInt(std::clamp(v, 1.f, 2000.f)); }; // (cut down, not rounded)
     FT_Set_Char_Size(f.ft, fixed(f.h), fixed(f.v), dpi(l.hres), dpi(l.vres));
 }
 struct Glyph { FT_Face ft = nullptr; Pgf::Glyph old; u32 w = 0, h = 0; i32 left = 0, top = 0, m[10]{}; }; // metrics in the order of the Vita's structures, 1/64ths of a pixel
@@ -95,8 +96,10 @@ static bool load(Env& e, Face& f, u32 c, Glyph& g, bool measure = true) {
     if (f.pgf) { if (f.pgf->glyph(c, g.old) || f.pgf->glyph(l->alt, g.old)) { g.w = g.old.w; g.h = g.old.h; g.left = g.old.left; g.top = g.old.top; std::copy(g.old.m, g.old.m + 10, g.m); } return true; } // (no such letter: a blank, and no error)
     FT_Face t = f.ft; u32 i = FT_Get_Char_Index(t, c); set_size(e, f, *l);
     if (!i) i = FT_Get_Char_Index(t, l->alt);
+    FT_Glyph_Metrics whole{}; const char* kind = FT_Get_X11_Font_Format(t); bool cff = kind && !std::strcmp(kind, "CFF"), tt = kind && !std::strcmp(kind, "TrueType");
+    if (i && tt && measure) { if (FT_Load_Glyph(t, i, FT_LOAD_NO_SCALE)) return false; whole = t->glyph->metrics; } // in the font's own units
     if (!i || FT_Load_Glyph(t, i, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP)) return false;
-    FT_GlyphSlot s = t->glyph; FT_Outline* o = &s->outline;
+    FT_GlyphSlot s = t->glyph; FT_Outline* o = &s->outline; const FT_Pos top_was = s->metrics.horiBearingY;
     if (s->format != FT_GLYPH_FORMAT_OUTLINE) return false;
     if (f.embolden) FT_Outline_Embolden(o, FT_Pos(f.embolden * float(t->size->metrics.y_ppem) * 64 / 1000));
     float lean = f.skew_x + (f.about.slant ? 12.f : 0.f);
@@ -111,9 +114,25 @@ static bool load(Env& e, Face& f, u32 c, Glyph& g, bool measure = true) {
     if (FT_HAS_VERTICAL(t)) {
         if (f.tops.empty()) { FT_ULong n = 0; if (!FT_Load_Sfnt_Table(t, FT_MAKE_TAG('v', 'm', 't', 'x'), 0, nullptr, &n)) { f.tops.resize(n); FT_Load_Sfnt_Table(t, FT_MAKE_TAG('v', 'm', 't', 'x'), 0, f.tops.data(), &n); } }
         auto* vh = static_cast<TT_VertHeader*>(FT_Get_Sfnt_Table(t, FT_SFNT_VHEA)); u32 k = vh ? vh->number_Of_VMetrics : 0; size_t at = i < k ? i * 4 + 2 : k * 4 + (i - k) * 2;
-        if (at + 2 <= f.tops.size()) { i32 top = i16(f.tops[at] << 8 | f.tops[at + 1]); auto* kind = FT_Get_X11_Font_Format(t); g.m[7] = kind && !std::strcmp(kind, "CFF") ? top : i32(FT_MulFix(top, t->size->metrics.y_scale)); }
+        if (at + 2 <= f.tops.size()) { i32 top = i16(f.tops[at] << 8 | f.tops[at + 1]); g.m[7] = cff ? top : i32(FT_MulFix(top, t->size->metrics.y_scale)); if (tt) whole.vertBearingY = top; }
+    }
+    if (tt) { // FreeType 2.4.8's spacing: later ones round it to whole pixels. It turned the vertical figures to 64ths and back again, which shows.
+        const FT_Fixed xs = t->size->metrics.x_scale, ys = t->size->metrics.y_scale; g.m[8] = i32(FT_MulFix(whole.horiAdvance, xs)); g.m[6] = i32(s->metrics.horiBearingX) - g.m[8] / 2;
+        if (FT_HAS_VERTICAL(t) && ys) { FT_Pos from = whole.horiBearingY + whole.vertBearingY, a = FT_MulFix(from, ys), b = FT_MulFix(from - whole.vertAdvance, ys); g.m[7] = i32(FT_MulFix(i16(FT_DivFix(a - top_was, ys)), ys)); g.m[9] = a <= b ? 0 : i32(FT_MulFix(u16(FT_DivFix(a - b, ys)), ys)); }
     }
     return true;
+}
+// The outline as Sony's library shades it: its FreeType is 2.4.8, and later ones differ a little along slopes and curves.
+struct Shaded { std::vector<u8> dots; i32 w = 0, h = 0, left = 0, top = 0; };
+static bool shade(FT_Outline& o, Shaded& s) {
+    FT_BBox b; FT_Outline_Get_CBox(&o, &b); if (!o.n_points) return true;
+    i64 x0 = b.xMin >> 6, x1 = (b.xMax + 63) >> 6, y0 = b.yMin >> 6, y1 = (b.yMax + 63) >> 6; if (x1 - x0 > 4100 || y1 - y0 > 4100) return false;
+    s.w = i32(x1 - x0); s.h = i32(y1 - y0); s.left = i32(x0); s.top = i32(y1); s.dots.assign(size_t(s.w) * size_t(s.h), 0); if (s.dots.empty()) return true;
+    FT_Outline_Translate(&o, -x0 * 64, -y0 * 64);
+    alignas(16) static thread_local char pool[0x10000]; FT_Raster raster = nullptr; if (freetype_248_raster.raster_new(nullptr, &raster)) return false;
+    freetype_248_raster.raster_reset(raster, reinterpret_cast<unsigned char*>(pool), sizeof pool);
+    FT_Bitmap map{}; map.rows = unsigned(s.h); map.width = unsigned(s.w); map.pitch = s.w; map.buffer = s.dots.data(); map.num_grays = 256; map.pixel_mode = FT_PIXEL_MODE_GRAY;
+    FT_Raster_Params p{}; p.target = &map; p.source = &o; p.flags = FT_RASTER_FLAG_AA; return !freetype_248_raster.raster_render(raster, &p);
 }
 static u32 bits_of(u32 format) { switch (format) { case 0: case 1: return 4; case 2: return 8; case 3: return 24; case 4: return 32; default: return 0; } }
 // Draws into the program's own picture. `origin`: the position given is the pen's, on the baseline (ScePvf), rather than the corner of the glyph's box (ScePgf).
@@ -122,14 +141,13 @@ static u32 draw(Env& e, u32 id, u32 c, u32 image, bool origin, const i32* clip) 
     if (!image) return ARG;
     u32 format = e.mem.read<u32>(image), w = e.mem.read<u16>(image + 12), h = e.mem.read<u16>(image + 14), pitch = e.mem.read<u16>(image + 16), to = e.mem.read<u32>(image + 20), bits = bits_of(format);
     i32 x = e.mem.read<i32>(image + 4), y = e.mem.read<i32>(image + 8);
-    if (!bits || !to) return ARG;
+    if (!bits || !to || (!lib(e, f->lib)->pgf && format != 0 && format != 2)) return ARG; // ScePvf has only those two
     if (w * bits > pitch * 8) w = pitch * 8 / bits;
     Glyph g; if (!load(e, *f, c, g)) return NOGLYPH;
     if (!w || !h || !g.w || !g.h) return 0;
     if (g.w > 4096 || g.h > 4096) return NOMEMORY; // (no picture is bigger)
     u8* p = e.mem.host(to, pitch * h); i32 cx0 = 0, cy0 = 0, cx1 = i32(w), cy1 = i32(h); if (clip) { cx0 = std::max(cx0, clip[0]); cy0 = std::max(cy0, clip[1]); cx1 = i32(std::min<i64>(cx1, i64(clip[0]) + clip[2])); cy1 = i32(std::min<i64>(cy1, i64(clip[1]) + clip[3])); }
-    const bool adds = f->pgf != nullptr; // where letters overlap, the older library adds them up
-    auto mix = [adds](u32 old, u32 v, u32 most) { return u8(adds ? std::min(old + v, most) : std::max(old, v)); };
+    auto mix = [](u32 old, u32 v, u32 most) { return u8(std::min(old + v, most)); }; // where letters overlap they add up
     auto dot = [&](i32 dx, i32 dy, u8 v) {
         if (!v || dx < cx0 || dy < cy0 || dx >= cx1 || dy >= cy1) return;
         u8* row = p + size_t(dy) * pitch;
@@ -140,10 +158,13 @@ static u32 draw(Env& e, u32 id, u32 c, u32 image, bool origin, const i32* clip) 
         f->pgf->draw(g.old, [&](i32 q, i32 r, u8 v) { dot(x0 + q, y0 + r, u8(v * 17)); });
         return 0; }
     if (!origin) { x -= g.left * 64; y += g.top * 64; }
-    FT_GlyphSlot s = g.ft->glyph; FT_Outline_Translate(&s->outline, x & 63, y & 63 ? 64 - (y & 63) : 0); // parts of a pixel
-    i32 px = x >> 6, py = (y + 63) >> 6; if (FT_Render_Glyph(s, FT_RENDER_MODE_NORMAL)) return NOGLYPH;
-    i32 x0 = px + s->bitmap_left, y0 = py - s->bitmap_top;
-    for (i32 r = 0; r < i32(s->bitmap.rows); r++) for (i32 q = 0; q < i32(s->bitmap.width); q++) dot(x0 + q, y0 + r, s->bitmap.buffer[r * s->bitmap.pitch + q]);
+    Shaded a; if (!shade(g.ft->glyph->outline, a)) return NOGLYPH;
+    // Between two pixels, Sony's library shares the letter's dots out between them, as here. Between two rows, it's the upper one.
+    i32 x0 = (x >> 6) + a.left, y0 = (y >> 6) - a.top; u32 part = u32(x & 63);
+    for (i32 r = 0; r < a.h; r++) {
+        const u8* from = a.dots.data() + size_t(r) * size_t(a.w); u32 carried = 0;
+        for (i32 q = 0; q <= a.w; q++) { u32 v = q < a.w ? from[q] : 0; if (bits == 4) v = (v + 8) / 17; // (to the nearest of its 16 shades, before sharing)
+            u32 on = v * part / 64, now = v - on + carried; carried = on; dot(x0 + q, y0 + r, u8(bits == 4 ? now * 17 : now)); } }
     return 0;
 }
 
@@ -234,11 +255,12 @@ template <bool PVF> static u32 font_info(Env& e, u32 id, u32 p) {
     FontLib* l = lib(e, f->lib); if (!l) return LIBID;
     const u32 n = PVF ? 0x130 : 0x108; std::memset(e.mem.host(p, n), 0, n); i32 v[10]{}; u32 count, wide = 0, high = 0;
     if (f->pgf) { std::copy(f->pgf->most, f->pgf->most + 10, v); count = f->pgf->count; wide = f->pgf->most_w; high = f->pgf->most_h; }
-    else { // rounded away from the letters, and the first is left at nothing
-        set_size(e, *f, *l); auto& m = f->ft->size->metrics; auto* h = static_cast<TT_HoriHeader*>(FT_Get_Sfnt_Table(f->ft, FT_SFNT_HHEA)); auto* vh = static_cast<TT_VertHeader*>(FT_Get_Sfnt_Table(f->ft, FT_SFNT_VHEA));
-        auto up = [](i64 x, FT_Fixed s) { return i32((x * s + 0xFFFF) >> 16); }; count = u32(f->ft->num_glyphs);
-        if (h) { v[1] = up(i64(h->Ascender) - h->Descender + h->Line_Gap, m.y_scale); v[2] = up(h->Ascender, m.y_scale); v[3] = -up(-h->Descender, m.y_scale); v[8] = up(h->advance_Width_Max, m.x_scale); v[9] = vh ? up(vh->advance_Height_Max, m.y_scale) : v[1]; }
-        if (!PVF) { auto& b = f->ft->bbox; v[0] = up(b.xMax - b.xMin, m.x_scale); v[1] = up(b.yMax - b.yMin, m.y_scale); v[4] = up(b.xMax, m.x_scale); v[5] = up(b.yMax, m.y_scale); wide = u32(v[0] + 63) >> 6; high = u32(v[1] + 63) >> 6; }
+    else { // At the size of the program's em (the pixel's share of it), whatever size its letters are. Rounded away from the letters, and the first is left at nothing.
+        set_size(e, *f, *l); const double unit = l->em > 0 ? 64.0 / l->em / f->ft->units_per_EM : 1e-9, across = PVF ? unit : f->ft->size->metrics.x_scale / 65536.0, down = PVF ? unit : f->ft->size->metrics.y_scale / 65536.0;
+        auto* h = static_cast<TT_HoriHeader*>(FT_Get_Sfnt_Table(f->ft, FT_SFNT_HHEA)); auto* vh = static_cast<TT_VertHeader*>(FT_Get_Sfnt_Table(f->ft, FT_SFNT_VHEA));
+        auto up = [](i64 x, double s) { return i32(std::clamp(std::ceil(double(x) * s), -1e9, 1e9)); }; count = u32(f->ft->num_glyphs);
+        if (h) { v[1] = up(i64(h->Ascender) - h->Descender + h->Line_Gap, down); v[2] = up(h->Ascender, down); v[3] = -up(-h->Descender, down); v[8] = up(h->advance_Width_Max, across); v[9] = vh ? up(vh->advance_Height_Max, down) : v[1]; }
+        if (!PVF) { auto& b = f->ft->bbox; v[0] = up(b.xMax - b.xMin, across); v[1] = up(b.yMax - b.yMin, down); v[4] = up(b.xMax, across); v[5] = up(b.yMax, down); wide = u32(v[0] + 63) >> 6; high = u32(v[1] + 63) >> 6; }
     }
     for (u32 i = 0; i < 10; i++) { e.mem.write<i32>(p + i * 4, v[i]); e.mem.write<float>(p + 40 + i * 4, float(v[i]) / 64); }
     if (PVF) { e.mem.write<u32>(p + 0x50, count); pvf_style(e, p + 0x54, f->about); }
@@ -271,7 +293,7 @@ template <bool ACROSS, bool TO_PIXELS> static float convert(Env& e, u32 id, Ptr<
 void register_fonts(Hle& h) {
     const char *P = "ScePvf", *G = "ScePgf";
     h.add(P, "scePvfNewLib", new_lib<false>); h.add(G, "sceFontNewLib", new_lib<true>); h.add(P, "scePvfDoneLib", done_lib); h.add(G, "sceFontDoneLib", done_lib);
-    h.add(P, "scePvfSetEM", +[](Env& e, u32 l, float v) -> u32 { if (!lib(e, l)) return LIBID; return v > 0 ? 0u : u32(ARG); });
+    h.add(P, "scePvfSetEM", +[](Env& e, u32 l, float v) -> u32 { FontLib* f = lib(e, l); if (!f) return LIBID; if (!(v > 0)) return ARG; f->em = v; return 0; });
     auto resolution = +[](Env& e, u32 l, float x, float y) -> u32 { auto* i = lib(e, l); if (!i) return LIBID; if (!(x > 0) || !(y > 0)) return ARG; i->hres = x; i->vres = y; return 0; };
     h.add(P, "scePvfSetResolution", resolution); h.add(G, "sceFontSetResolution", resolution);
     auto alt = +[](Env& e, u32 l, u32 c) -> u32 { auto* i = lib(e, l); if (!i) return LIBID; i->alt = c & 0xFFFF; return 0; };
