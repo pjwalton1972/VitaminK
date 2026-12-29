@@ -91,6 +91,10 @@ void register_io(Hle& h) {
         u32 id = e.kernel.new_uid(); io().dirs[id] = std::move(d); return id; });
     h.add(L, "sceIoDread", dread);
     h.add(I, "sceIoDclose", +[](Env&, u32 fd) { return io().dirs.erase(fd) ? 0u : BADFD; });
+    h.add(L, "sceIoDevctl", +[](Env& e, Str, u32 cmd, u32, u32, u32 out, u32 n) -> u32 {
+        if (cmd != 0x3001 || !out || n < 24) return 0x80010013;
+        std::error_code x; auto s = std::filesystem::space(e.vfs.data.empty() ? "." : e.vfs.data, x); if (x) return io_error(5); // the size of the card, and what's free
+        e.mem.write<u64>(out, s.capacity); e.mem.write<u64>(out + 8, s.available); e.mem.write<u32>(out + 16, 0x8000); e.mem.write<u32>(out + 20, 0); return 0; });
     h.add(L, "sceIoMkdir", +[](Env& e, Str p, u32) { return e.vfs.mkdir(p.get(e)); });
     h.add(L, "sceIoRmdir", +[](Env& e, Str p) { return e.vfs.remove(p.get(e), true); });
     h.add(L, "sceIoRemove", +[](Env& e, Str p) { return e.vfs.remove(p.get(e), false); });

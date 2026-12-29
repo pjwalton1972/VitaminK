@@ -101,6 +101,14 @@ void Kernel::sleep_until(u64 us, u32 result) {
     t.on_timeout = [this, &t, result] { ready(t, result); };
     park(t);
 }
+void Kernel::look_again(Thread& t, u64 us, std::function<bool(u32&)> poll) {
+    t.deadline = now() + us;
+    t.on_timeout = [this, &t, us, poll] { u32 r = 0; if (poll(r)) ready(t, r); else look_again(t, us, poll); };
+}
+void Kernel::poll_every(u64 us, std::function<bool(u32&)> poll) {
+    Thread& t = *current; t.wait_uid = 0; t.poll = {}; t.timeout_ptr = 0;
+    look_again(t, us, std::move(poll)); park(t);
+}
 static std::vector<Thread*> waiters(std::map<u32, std::unique_ptr<Thread>>& ts, u32 uid) {
     std::vector<Thread*> v;
     for (auto& [id, t] : ts) if (t->state == TState::Waiting && t->wait_uid == uid) v.push_back(t.get());

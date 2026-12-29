@@ -16,7 +16,19 @@ struct Input {
     u32 buttons = 0; u8 lx = 128, ly = 128, rx = 128, ry = 128;
     struct Touch { u8 id; i16 x, y; };
     std::vector<Touch> touch[2];    // front, back; in panel units, 1920 x 1088
+    float accel[3] = {0, 0, -1}, gyro[3]{};
 };
+
+// Something for a person to answer. Whoever runs the machine shows it and calls answer_dialog.
+struct Dialog {
+    enum Kind { None, Message, Keyboard } kind = None;
+    u64 id = 0; std::string title, text;
+    std::vector<std::string> buttons; std::vector<u32> ids; int progress = -1; u32 mode = 0;   // a message; with no buttons, the program closes it
+    bool password = false, multiline = false, cancel = false; u32 input = 0, max = 0, buffer = 0; // the keyboard; input 2 and 3 are numbers, 4 a web address, 5 an email address
+    bool done = false, aborted = false; int button = 0;                                        // 0 for none or cancel, otherwise counting from 1
+};
+struct Env;
+void answer_dialog(Env& e, u64 id, int button, const std::string& text); // on the machine's thread
 
 struct Gxm;                                // the graphics library, in gxm.cpp
 
@@ -25,7 +37,9 @@ struct Env {
     FrameBuffer fb; u64 flips = 0; Input input; Mixer mixer;
     std::string output;                // what the program has printed
     bool echo = true;
-    std::shared_ptr<Gxm> gxm;
+    std::shared_ptr<Gxm> gxm; std::shared_ptr<void> net;
+    Dialog dialog; std::function<void(const Dialog&)> on_dialog;
+    std::string open_page;             // a web address the program wants shown
     std::map<std::string, u64> problems; // things that couldn't be done properly, for people to read
     void problem(const std::string& s) { if (!problems[s]++) logf(Log::Warn, "%s", s.c_str()); }
     u64 unix_start = 1767225600000000; // 1 Jan 2026, unless running in real time
@@ -99,4 +113,4 @@ private:
 std::string guest_format(Env& e, const std::string& f, Args a); // printf, reading guest arguments
 
 void register_threads(Hle&); void register_system(Hle&); void register_io(Hle&); void register_devices(Hle&); void register_rtc(Hle&);
-void register_audio(Hle&); void register_services(Hle&); void register_gxm(Hle&);
+void register_audio(Hle&); void register_services(Hle&); void register_gxm(Hle&); void register_dialogs(Hle&); void register_net(Hle&);

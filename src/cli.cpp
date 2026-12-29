@@ -43,6 +43,8 @@ static int usage() {
         "  --data DIR       folder that holds ux0/ and so on\n"
         "  --press T:BITS   hold these buttons (hex) from T seconds; repeatable\n"
         "  --touch T:X,Y    hold a finger on the front panel from T seconds; repeatable\n"
+        "  --type TEXT      answer the keyboard with this; repeatable, used in turn (otherwise it's cancelled)\n"
+        "  --answer N       answer message boxes with button N, counting from 1; repeatable (otherwise the first)\n"
         "  --wav F          save the sound\n"
         "  --real-time      use the real clock instead of simulated time\n"
         "  --play           run as the app does, in real time, and report the speed each second\n"
@@ -51,7 +53,7 @@ static int usage() {
     return 2;
 }
 int main(int argc, char** argv) try {
-    std::string path, shot, data, wav; double seconds = 60; bool info = false, real = false, play = false;
+    std::string path, shot, data, wav; double seconds = 60; std::vector<std::string> typed; std::vector<int> answers; bool info = false, real = false, play = false;
     std::multimap<double, std::function<void(Input&)>> script;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i]; auto val = [&]() -> std::string { if (i + 1 >= argc) throw Error(a + " needs a value"); return argv[++i]; };
@@ -61,6 +63,8 @@ int main(int argc, char** argv) try {
         else if (a == "--data") data = val();
         else if (a == "--press") { std::string v = val(); u32 b = u32(std::stoul(v.substr(v.find(':') + 1), nullptr, 16)); script.emplace(std::stod(v), [b](Input& i) { i.buttons = b; }); }
         else if (a == "--touch") { double t; int x, y; if (sscanf(val().c_str(), "%lf:%d,%d", &t, &x, &y) != 3) return usage(); script.emplace(t, [x, y](Input& i) { i.touch[0] = {{0, i16(x), i16(y)}}; }); }
+        else if (a == "--type") typed.push_back(val());
+        else if (a == "--answer") answers.push_back(std::stoi(val()));
         else if (a == "--real-time") real = true;
         else if (a == "--play") play = true;
         else if (a == "--info") info = true;
@@ -89,6 +93,12 @@ int main(int argc, char** argv) try {
         printf("%zu functions, %d not implemented\n", m.linker.imports.size(), missing);
         return 0;
     }
+    m.env.on_dialog = [&](const Dialog& d) {
+        logf(Log::Info, "%s: %s%s", d.kind == Dialog::Keyboard ? "keyboard" : "message", d.title.c_str(), d.text.c_str());
+        if (d.kind == Dialog::Message) { if (d.buttons.empty()) return; int b = 1; if (!answers.empty()) { b = answers.front(); answers.erase(answers.begin()); } answer_dialog(m.env, d.id, b, ""); }
+        else if (typed.empty()) answer_dialog(m.env, d.id, 0, "");
+        else { std::string t = typed.front(); typed.erase(typed.begin()); answer_dialog(m.env, d.id, 1, t); }
+    };
     std::vector<i16> sound; u64 heard = 0;
     m.kernel.each_round = [&] {
         if (!wav.empty()) for (u64 due = m.kernel.now() * 48 / 1000; heard + 480 <= due; heard += 480) {

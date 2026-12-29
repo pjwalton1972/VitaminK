@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Threads and synchronisation: SceThreadmgr, and SceLibKernel's side of it.
 #include "hle.h"
+#include <algorithm>
+#include <memory>
 #define K e.kernel
 
 static u32 get_tls(Env& e, u32 uid, u32 key) {
@@ -77,7 +79,7 @@ static u32 drop_cond(Env& e, u32 id, bool light) {
 
 static u32 create_sema(Env& e, Str n, u32, i32 init, i32 max, u32) {
     if (init < 0 || max < init) return err::INVALID_ARGUMENT;
-    u32 id = K.new_uid(); K.semas[id] = {n.get(e), init, max}; return id;
+    u32 id = K.new_uid(); K.semas[id] = {n.get(e), init, max, init}; return id;
 }
 static u32 take_sema(Env& e, u32 id, i32 n, u32 timeout, bool poll) {
     auto it = K.semas.find(id); if (it == K.semas.end()) return err::UNKNOWN_SEMA_ID;
@@ -114,6 +116,27 @@ static u32 change_flag(Env& e, u32 id, u32 keep, u32 set) {
     it->second.bits = (it->second.bits & keep) | set;
     if (set) K.wake(id);
     return 0;
+}
+
+// Message pipes: bytes in at one end, out at the other. Mode 1 is content with whatever can be moved; 0 wants the lot; 0x10 never waits.
+static void stir(Env& e, u32 id) { // each side may let the other go on
+    for (size_t before = ~size_t(0);;) { auto it = K.pipes.find(id); if (it == K.pipes.end() || it->second.data.size() == before) return; before = it->second.data.size(); K.wake(id); }
+}
+static u32 pipe_move(Env& e, u32 id, u32 buf, u32 n, u32 mode, Ptr<u32> done, u32 timeout, bool send) {
+    if (!K.pipes.count(id)) return 0x800281E1;
+    if (n) e.mem.host(buf, n);
+    auto moved = std::make_shared<u32>(0);
+    auto go = [&e, id, buf, n, mode, done, send, moved](u32& r) {
+        auto it = K.pipes.find(id); if (it == K.pipes.end()) { r = err::WAIT_DELETE; return true; }
+        auto& d = it->second.data; u32 k = std::min<u32>(n - *moved, u32(send ? it->second.size - d.size() : d.size()));
+        if (k) { u8* p = e.mem.host(buf + *moved, k); if (send) d.insert(d.end(), p, p + k); else { std::memcpy(p, d.data(), k); d.erase(d.begin(), d.begin() + k); } }
+        *moved += k; if (done) done.write(e, *moved);
+        r = 0; return *moved == n || (*moved && mode & 1);
+    };
+    u32 r = 0; bool ok = go(r); stir(e, id);
+    if (ok) return r;
+    if (mode & 0x10) return *moved ? 0 : send ? 0x800281E3 : 0x800281E2;
+    K.wait(id, go, timeout); return 0;
 }
 
 void register_threads(Hle& h) {
@@ -166,6 +189,16 @@ void register_threads(Hle& h) {
     h.add(L, "sceKernelSignalLwCondAll", +[](Env& e, Ptr<u32> w) { return K.cond_signal(w.read(e), true, true); });
     h.add(L, "sceKernelDeleteLwCond", +[](Env& e, Ptr<u32> w) { return drop_cond(e, w.read(e), true); });
 
+    h.add(L, "sceKernelCreateMsgPipe", +[](Env& e, Str n, u32, u32 attr, u32 size, u32) -> u32 { if (!size) return err::ILLEGAL_SIZE; u32 id = K.new_uid(); K.pipes[id] = {n.get(e), (size + 0xFFF) & ~0xFFFu, attr, {}}; return id; });
+    h.add(T, "sceKernelDeleteMsgPipe", +[](Env& e, u32 id) -> u32 { if (!K.pipes.erase(id)) return 0x800281E1; K.wake_deleted(id); return 0; });
+    h.add(L, "sceKernelSendMsgPipe sceKernelSendMsgPipeCB", +[](Env& e, u32 id, u32 b, u32 n, u32 m, Ptr<u32> d, u32 t) { return pipe_move(e, id, b, n, m, d, t, true); });
+    h.add(L, "sceKernelReceiveMsgPipe sceKernelReceiveMsgPipeCB", +[](Env& e, u32 id, u32 b, u32 n, u32 m, Ptr<u32> d, u32 t) { return pipe_move(e, id, b, n, m, d, t, false); });
+    h.add(L, "sceKernelTrySendMsgPipe", +[](Env& e, u32 id, u32 b, u32 n, u32 m, Ptr<u32> d) { return pipe_move(e, id, b, n, m | 0x10, d, 0, true); });
+    h.add(L, "sceKernelTryReceiveMsgPipe", +[](Env& e, u32 id, u32 b, u32 n, u32 m, Ptr<u32> d) { return pipe_move(e, id, b, n, m | 0x10, d, 0, false); });
+    h.add(L, "sceKernelGetSemaInfo", +[](Env& e, u32 id, Ptr<u32> p) -> u32 {
+        auto it = K.semas.find(id); if (it == K.semas.end()) return err::UNKNOWN_SEMA_ID;
+        std::string n = it->second.name.substr(0, 31); std::memset(e.mem.host(p.addr + 4, 0x34), 0, 0x34); p.write(e, id, 1); std::memcpy(e.mem.host(p.addr + 8, 32), n.c_str(), n.size());
+        p.write(e, u32(it->second.init), 11); p.write(e, u32(it->second.count), 12); p.write(e, u32(it->second.max), 13); return 0; });
     h.add(L, "sceKernelCreateSema", create_sema);
     h.add(L, "sceKernelWaitSema sceKernelWaitSemaCB", +[](Env& e, u32 id, i32 n, u32 t) { return take_sema(e, id, n, t, false); });
     h.add(T, "sceKernelPollSema", +[](Env& e, u32 id, i32 n) { return take_sema(e, id, n, 0, true); });

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "session.h"
+#include <algorithm>
 #include <chrono>
+#include <utility>
 
 static u64 us() { using namespace std::chrono; return u64(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count()); }
 
@@ -59,9 +61,12 @@ bool Session::round() {
         m.kernel.skip(us() - from); paced_at_ = 0;
         return !quit_;
     }
+    for (auto& a : answers_) answer_dialog(m.env, a.id, a.button, a.text);
+    answers_.clear();
     if (vblank == last_vblank_) return true;
     pace(vblank); last_vblank_ = vblank;
     m.env.input = input_;
+    dialog_ = m.env.dialog; if (!m.env.open_page.empty()) std::swap(page_, m.env.open_page), m.env.open_page.clear();
     if (const FrameBuffer& f = m.env.fb; f.base) {
         frame_.width = f.width; frame_.height = f.height; frame_.pixels.resize(size_t(f.width) * f.height);
         for (u32 y = 0; y < f.height && m.mem.valid(f.base + y * f.pitch * 4, f.width * 4); y++) {
@@ -74,10 +79,20 @@ bool Session::round() {
     if (u64 t = m.kernel.now(); t - second_ >= 1000000) {
         fps_ = float(double(m.env.flips - flips_) * 1e6 / double(t - second_)); flips_ = m.env.flips; second_ = t;
         missing_.clear(); for (auto& [n, c] : m.hle.missing) missing_.push_back(n);
+        problems_.clear(); for (auto& [n, c] : m.env.problems) problems_.push_back(n);
         auto& o = m.env.output; if (o.size() > 16384) o.erase(0, o.size() - 8192);
         printed_ = o.size() > 4096 ? o.substr(o.size() - 4096) : o;
     }
     return true;
+}
+Dialog Session::dialog() { std::lock_guard g(lock_); return state_ != State::Running || dialog_.done ? Dialog{} : dialog_; }
+void Session::answer(u64 id, int button, const std::string& text) { std::lock_guard g(lock_); if (dialog_.id == id) { dialog_.done = true; answers_.push_back({id, button, text}); } }
+std::string Session::page() { std::lock_guard g(lock_); return std::exchange(page_, {}); }
+void Session::motion(const float* a, const float* r) { std::lock_guard g(lock_); std::copy(a, a + 3, input_.accel); std::copy(r, r + 3, input_.gyro); }
+std::vector<std::string> Session::problems() {
+    std::lock_guard g(lock_);
+    if (state_ != State::Running) { problems_.clear(); for (auto& [n, c] : machine_->env.problems) problems_.push_back(n); }
+    return problems_;
 }
 void Session::pause(bool on) { { std::lock_guard g(lock_); paused_ = on; } changed_.notify_all(); }
 void Session::buttons(u32 b, u8 lx, u8 ly, u8 rx, u8 ry) { std::lock_guard g(lock_); input_.buttons = b; input_.lx = lx; input_.ly = ly; input_.rx = rx; input_.ry = ry; }

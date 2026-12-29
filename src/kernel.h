@@ -39,7 +39,8 @@ struct Thread {
     bool signalled = false;
 };
 struct Mutex { std::string name; bool recursive, light; u32 owner = 0; int count = 0; };
-struct Sema { std::string name; int count, max; };
+struct Sema { std::string name; int count, max; int init = 0; };
+struct MsgPipe { std::string name; u32 size, attr; std::vector<u8> data; };
 struct EventFlag { std::string name; u32 bits; };
 struct Cond { std::string name; u32 mutex; bool light; };
 struct MemBlock { std::string name; u32 base, size, type; };
@@ -63,6 +64,7 @@ public:
     // Waiting. `timeout_ptr` is a guest pointer to microseconds, or 0 for ever.
     void wait(u32 uid, std::function<bool(u32&)> poll, u32 timeout_ptr = 0, std::function<void()> on_timeout = {});
     void sleep_until(u64 us, u32 result = 0);
+    void poll_every(u64 us, std::function<bool(u32& result)> poll); // for things outside, which can't wake us
     void wake(u32 uid);                 // the object changed: let its waiters have another look
     void wake_deleted(u32 uid);
     void rewait(Thread& t, u32 uid, std::function<bool(u32&)> poll);
@@ -91,11 +93,12 @@ public:
     u32 new_uid() { return next_uid_ += 2; }
     std::map<u32, std::unique_ptr<Thread>> threads;
     std::map<u32, Mutex> mutexes; std::map<u32, Sema> semas; std::map<u32, EventFlag> flags;
-    std::map<u32, Cond> conds; std::map<u32, MemBlock> blocks;
+    std::map<u32, Cond> conds; std::map<u32, MsgPipe> pipes; std::map<u32, MemBlock> blocks;
     Memory& mem; Cpu& cpu; Linker& linker;
 private:
     void ready(Thread& t, u32 result);
     void park(Thread& t);
+    void look_again(Thread& t, u64 us, std::function<bool(u32&)> poll);
     void expire();
     Thread* pick(int core, const std::vector<Thread*>& taken);
     u32 next_uid_ = 0x40010001, trampoline_ = 0; u64 seq_ = 0, clock_ = 0; // clock_ in CPU cycles

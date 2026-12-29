@@ -29,6 +29,25 @@ static i32 compare(Env& e, u32 a, u32 b, u32 n) {
 }
 static u32 length(Env& e, u32 s, u32 max) { u32 n = 0; while (n < max && e.mem.read<u8>(s + n)) n++; return n; }
 
+// The small heaps that SceClib makes inside memory the program gives it. We keep the accounts on our side.
+struct Mspace { u32 base, size; std::map<u32, u32> used; };
+static std::map<u32, Mspace> spaces;
+static u32 space_get(Env& e, u32 id, u32 align, u32 n) {
+    auto it = spaces.find(id); if (it == spaces.end()) return 0;
+    if (align < 16) align = 16;
+    n = (std::max(n, 1u) + 15) & ~15u; (void)e;
+    Mspace& s = it->second; u32 at = (s.base + align - 1) & ~(align - 1);
+    for (auto& [a, len] : s.used) { if (at + n <= a) break; at = (std::max(at, a + len) + align - 1) & ~(align - 1); }
+    if (at < s.base || u64(at) + n > u64(s.base) + s.size) return 0;
+    s.used[at] = n; return at;
+}
+static u32 space_resize(Env& e, u32 id, u32 p, u32 align, u32 n) {
+    if (!p) return space_get(e, id, align, n);
+    auto it = spaces.find(id); if (it == spaces.end() || !it->second.used.count(p)) return 0;
+    u32 old = it->second.used[p]; if (n && n <= old) return p;
+    u32 q = space_get(e, id, align, n); if (q) { std::memmove(e.mem.host(q, old), e.mem.host(p, old), old); it->second.used.erase(p); } return q;
+}
+
 void register_system(Hle& h) {
     const char *L = "SceLibKernel", *M = "SceSysmem", *P = "SceProcessmgr";
     h.add(M, "sceKernelAllocMemBlock", alloc_block);
@@ -41,6 +60,12 @@ void register_system(Hle& h) {
     h.add(M, "sceKernelFindMemBlockByAddr", +[](Env& e, u32 a, u32) -> u32 {
         for (auto& [id, b] : K.blocks) if (a - b.base < b.size) return id;
         return err::ILLEGAL_BLOCK_ID; });
+    // What an ordinary program is allowed on the real thing, less what it has.
+    h.add(M, "sceKernelGetFreeMemorySize", +[](Env& e, Ptr<u32> p) -> u32 {
+        if (!p || p.read(e) != 16) return err::ILLEGAL_SIZE;
+        u32 user = 0x10000000, cdram = 0x7000000, phy = 0x1A00000; auto take = [](u32& left, u32 n) { left -= std::min(left, n); };
+        for (auto& [id, b] : K.blocks) take(b.type == 0x09408060 ? cdram : b.type == 0x0D808060 || b.type == 0x0D80D060 ? phy : user, b.size);
+        p.write(e, user, 1); p.write(e, cdram, 2); p.write(e, phy, 3); return 0; });
     h.add(M, "sceKernelGetModel sceKernelGetModelForCDialog", +[](Env&) { return 0x10000u; });
     h.add(M, "sceKernelIsPSVitaTV", +[](Env&) { return 0u; });
 
@@ -65,6 +90,17 @@ void register_system(Hle& h) {
         for (u32 i = 0; i < n; i++) d[i] = u8(K.real_time ? real() : seeded());
         return 0; });
 
+    spaces.clear();
+    h.add(L, "sceClibMspaceCreate", +[](Env& e, u32 p, u32 n) -> u32 { if (!e.mem.valid(p, n) || n < 64) return 0; spaces[p] = {p + 16, n - 16, {}}; return p; });
+    h.add(L, "sceClibMspaceDestroy", +[](Env&, u32 id) { spaces.erase(id); });
+    h.add(L, "sceClibMspaceMalloc", +[](Env& e, u32 id, u32 n) { return space_get(e, id, 16, n); });
+    h.add(L, "sceClibMspaceCalloc", +[](Env& e, u32 id, u32 a, u32 b) { if (u64(a) * b > 0x7FFFFFFF) return 0u; u32 p = space_get(e, id, 16, a * b); if (p && a && b) std::memset(e.mem.host(p, a * b), 0, a * b); return p; });
+    h.add(L, "sceClibMspaceMemalign", space_get);
+    h.add(L, "sceClibMspaceRealloc", +[](Env& e, u32 id, u32 p, u32 n) { return space_resize(e, id, p, 16, n); });
+    h.add(L, "sceClibMspaceReallocalign", +[](Env& e, u32 id, u32 p, u32 n, u32 align) { return space_resize(e, id, p, align, n); });
+    h.add(L, "sceClibMspaceFree", +[](Env&, u32 id, u32 p) { if (auto it = spaces.find(id); it != spaces.end()) it->second.used.erase(p); });
+    h.add(L, "sceClibMspaceIsHeapEmpty", +[](Env&, u32 id) { auto it = spaces.find(id); return u32(it != spaces.end() && it->second.used.empty()); });
+    h.add(L, "sceClibMspaceMallocUsableSize", +[](Env&, u32 p) { for (auto& [id, s] : spaces) if (auto it = s.used.find(p); it != s.used.end()) return it->second; return 0u; });
     h.add(L, "sceClibPrintf", +[](Env& e, Str f, Args a) { std::string s = guest_format(e, f.get(e), a); e.print(s); return u32(s.size()); });
     h.add(L, "sceClibSnprintf", +[](Env& e, u32 d, u32 n, Str f, Args a) { return write_out(e, d, n, guest_format(e, f.get(e), a)); });
     h.add(L, "sceClibMemcpy sceClibMemcpy_safe sceClibMemmove", copy);
