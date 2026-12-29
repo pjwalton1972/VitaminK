@@ -53,9 +53,11 @@ Also unproven until `tests/graphics` has been run on a real Vita: every SEEN lin
 
 Each scene is drawn when it ends, waited for, and copied back into the Vita's own memory. That's simple and always right, but it's the first thing to change for speed.
 
-Shaders so far: arithmetic, dot products, reciprocals, logs, moves, packing and texture reads made before the shader starts. That's all of what SDL and vita2d use, and about half of the 30 test programs from VitaGXM. Still to do: comparing (group 48), paired instructions (20 and 28), textures read by the shader itself (E0), loading from memory (E8), repeated packing, branches, and throwing pixels away.
+Shaders so far: everything in 42 of the 43 test programs, each checked against its source: arithmetic, paired instructions, comparisons, forward branches (carried out as conditions), throwing pixels away, and reading textures. Still to do: loops, reading memory (which animated characters use), and whole-number arithmetic. Any instruction that isn't known is reported by name, and that object isn't drawn.
 
-Also still to do: smoothed edges, mipmaps, depth pictures (for shadows), keeping depth between scenes, 16-bit float surfaces, and textures in vertex shaders.
+VitaGXM's five samples run: a lit cube, 300 moving blocks, sprites, video and shadows. Distances can be kept and read back.
+
+Also still to do: smoothed edges, mipmaps, 16-bit float surfaces, and textures in vertex shaders.
 
 # First big target: RetroBeeb
 

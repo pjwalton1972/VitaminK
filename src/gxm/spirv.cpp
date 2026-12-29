@@ -91,7 +91,8 @@ public:
     u32 texture(u32 unit, bool cube, u32 coords) {
         u32& v = textures_[unit];
         if (!v) {
-            u32 im = id(); emit(types_, TypeImage, {im, f32_, cube ? 3u : 1u, 0, 0, 0, 1, 0}); u32 si = id(); emit(types_, TypeSampledImage, {si, im});
+            u32& si = image_types_[cube];         // one type for each shape, however many textures
+            if (!si) { u32 im = id(); emit(types_, TypeImage, {im, f32_, cube ? 3u : 1u, 0, 0, 0, 1, 0}); si = id(); emit(types_, TypeSampledImage, {si, im}); }
             v = variable(UniformConstant, si); decorate(v, {34, 0}); decorate(v, {33, 2 + unit}); sampled_[unit] = si;
         }
         return op(SampleImplicit, vec4_, {load_var(sampled_[unit], v), coords});
@@ -129,7 +130,7 @@ private:
         return false;
     }
     bool fragment_; u32 next_ = 1, glsl_, true_ = 0; Words prologue_, body_, *cur_; std::vector<u32> interface_;
-    std::map<std::pair<u32, u32>, u32> pointers_; std::map<u32, u32> uints_, floats_, textures_, sampled_, kinds_; std::map<std::pair<Bank, u32>, u32> regs_; u32 preds_[4]{}; size_t scanned_[2]{};
+    std::map<std::pair<u32, u32>, u32> pointers_; std::map<u32, u32> uints_, floats_, textures_, sampled_, kinds_; std::map<std::pair<Bank, u32>, u32> regs_; u32 preds_[4]{}, image_types_[2]{}; size_t scanned_[2]{};
 };
 
 // Uniforms and literals, for the registers that the program turned out to use.
@@ -147,7 +148,7 @@ static void fill_uniforms(Module& m, const gxp::Program& p, u32 binding) {
         m.store_var(var, value);
     }
 }
-static void carry_out(Module& m, const gxp::Program& p) { usse::translate(p.secondary, true, m); usse::translate(p.primary, false, m); }
+static void carry_out(Module& m, const gxp::Program& p) { usse::translate(p, true, m); usse::translate(p, false, m); }
 
 std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& attributes) {
     if (p.fragment) throw Error("a fragment program where a vertex program should be");

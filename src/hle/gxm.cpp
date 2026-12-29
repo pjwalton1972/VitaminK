@@ -168,9 +168,12 @@ static u32 begin_scene(Env& e, u32 c, u32, u32 target, u32, u32, u32 sync, Ptr<u
     Context& x = ctx(e, c); if (x.in_scene) return IN_SCENE;
     gxm::Scene s; s.has_color = surface(e, color, s.color);
     if (s.has_color) { s.width = s.color.width; s.height = s.color.height; }
-    else { auto t = G.targets.find(target); if (t == G.targets.end()) return BAD_VALUE; s.width = t->second.first; s.height = t->second.second; if (depth && depth.read(e, 1)) e.problem("A picture made only of distances (for shadows, usually) isn't kept yet."); }
+    else { auto t = G.targets.find(target); if (t == G.targets.end()) return BAD_VALUE; s.width = t->second.first; s.height = t->second.second; }
     if (s.has_color && !gxm::surface_known(s.color.format)) { e.problem(fmt("Drawing onto a surface of format %08x isn't handled yet.", s.color.format)); s.has_color = false; }
-    if (depth && depth.read(e, 0)) { float d = Ptr<float>{depth.addr}.read(e, 3); s.depth = d; s.stencil = u8(depth.read(e, 4)); }
+    if (depth && depth.read(e, 0)) { float d = Ptr<float>{depth.addr}.read(e, 3); s.depth = d; s.stencil = u8(depth.read(e, 4));
+        u32 z = depth.read(e, 0); s.kept = {depth.read(e, 1), z & 0x03EEE000, depth.read(e, 4) >> 8, (z & 0x11000) == 0x11000, (z & 2) != 0, (z & 4) != 0};
+        if (!s.kept.data || !s.kept.stride) s.kept.load = s.kept.store = false;
+        if ((s.kept.load || s.kept.store) && !gxm::depth_known(s.kept.format)) { e.problem(fmt("Keeping distances of format %08x isn't handled yet.", s.kept.format)); s.kept.load = s.kept.store = false; } }
     x.in_scene = true; default_view(x.state, s.width, s.height);
     if (auto r = renderer(e)) r->begin(s);
     // Wait for a buffer that's still being shown
@@ -323,14 +326,19 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmColorSurfaceGetStrideInPixels", +[](Env& e, Ptr<u32> s) { return s.read(e, 4); });
     h.add(X, "sceGxmColorSurfaceSetClip", +[](Env& e, Ptr<u32> s, u32 x0, u32 y0, u32 x1, u32 y1) { s.write(e, x0 | y0 << 16, 6); s.write(e, x1 | y1 << 16, 7); });
     h.add(X, "sceGxmColorSurfaceSetGammaMode sceGxmColorSurfaceSetDitherMode", +[](Env&, u32, u32) { return 0u; });
-    h.add(X, "sceGxmDepthStencilSurfaceInit", +[](Env& e, Ptr<u32> s, u32 format, u32 type, u32, u32 d, u32 st) { s.write(e, format | type | 1); s.write(e, d, 1); s.write(e, st, 2); s.write(e, 0x3F800000, 3); s.write(e, 0, 4); return 0u; });
+    h.add(X, "sceGxmDepthStencilSurfaceInit", +[](Env& e, Ptr<u32> s, u32 format, u32 type, u32 stride, u32 d, u32 st) { s.write(e, format | type | 1); s.write(e, d, 1); s.write(e, st, 2); s.write(e, 0x3F800000, 3); s.write(e, stride << 8, 4); return 0u; });
     h.add(X, "sceGxmDepthStencilSurfaceInitDisabled", +[](Env& e, Ptr<u32> s) { for (u32 i = 0; i < 5; i++) s.write(e, 0, i); s.write(e, 0x3F800000, 3); return 0u; });
     h.add(X, "sceGxmDepthStencilSurfaceSetBackgroundDepth", +[](Env& e, Ptr<float> s, float v) { s.write(e, v, 3); });
     h.add(X, "sceGxmDepthStencilSurfaceGetBackgroundDepth", +[](Env& e, Ptr<float> s) { return s.read(e, 3); });
-    h.add(X, "sceGxmDepthStencilSurfaceSetBackgroundStencil", +[](Env& e, Ptr<u32> s, u32 v) { s.write(e, v & 255, 4); });
+    h.add(X, "sceGxmDepthStencilSurfaceSetBackgroundStencil", +[](Env& e, Ptr<u32> s, u32 v) { s.write(e, (s.read(e, 4) & ~255u) | (v & 255), 4); });
     h.add(X, "sceGxmDepthStencilSurfaceGetBackgroundStencil", +[](Env& e, Ptr<u32> s) { return s.read(e, 4) & 255; });
     h.add(X, "sceGxmDepthStencilSurfaceIsEnabled", +[](Env& e, Ptr<u32> s) { return s.read(e) & 1; });
-    h.add(X, "sceGxmDepthStencilSurfaceSetForceLoadMode sceGxmDepthStencilSurfaceSetForceStoreMode", +[](Env& e, u32, u32 on) { if (on) e.problem("Keeping depth from one scene to the next isn't done yet."); });
+    h.add(X, "sceGxmDepthStencilSurfaceSetForceLoadMode", +[](Env& e, Ptr<u32> s, u32 on) { s.write(e, (s.read(e) & ~2u) | (on & 2)); });
+    h.add(X, "sceGxmDepthStencilSurfaceSetForceStoreMode", +[](Env& e, Ptr<u32> s, u32 on) { s.write(e, (s.read(e) & ~4u) | (on & 4)); });
+    h.add(X, "sceGxmDepthStencilSurfaceGetForceLoadMode", +[](Env& e, Ptr<u32> s) { return s.read(e) & 2; });
+    h.add(X, "sceGxmDepthStencilSurfaceGetForceStoreMode", +[](Env& e, Ptr<u32> s) { return s.read(e) & 4; });
+    h.add(X, "sceGxmDepthStencilSurfaceGetFormat", +[](Env& e, Ptr<u32> s) { return s.read(e) & 0x03EEE000; });
+    h.add(X, "sceGxmDepthStencilSurfaceGetStrideInSamples", +[](Env& e, Ptr<u32> s) { return s.read(e, 4) >> 8; });
 
     // Textures
     using T = gxm::Texture;

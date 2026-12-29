@@ -2,6 +2,7 @@
 // A compiled Vita shader. The layout was worked out from public shaders whose source is known.
 #pragma once
 #include "../common.h"
+#include <map>
 
 namespace gxp {
 struct Parameter {
@@ -23,6 +24,8 @@ struct Program {
     bool fragment; u32 size, flags;
     std::vector<Parameter> parameters; std::vector<Container> containers; std::vector<Literal> literals; std::vector<Input> inputs;
     std::vector<u64> primary, secondary;
+    std::map<u32, u32> samplers;                    // secondary attribute -> the texture unit whose description starts there
+    struct Read { u32 unit; bool cube; }; std::vector<Read> reads; // textures that the code itself reads
     struct Result { u32 reg = 0, type = 1, components = 4; } result; // a fragment program's colour, in the primary attributes; types as in Parameter
     u32 pa_count, sa_count, default_uniforms;       // the last in registers
     u32 varyings_out, coords_out;                   // which outputs a vertex program has

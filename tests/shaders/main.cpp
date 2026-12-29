@@ -38,7 +38,7 @@ static void execute(const gxp::Program& p, Run& r, std::mt19937& rng, bool half_
         if (in.varying >= 0) place(r.varying[in.varying].data(), in.varying_regs, in.varying_half);
         if (in.coord >= 0) { float c[4]; fake_texture(in.unit, r.varying[in.coord].data(), c); place(c, in.texture_regs, in.texture_regs == 2); }
     }
-    usse::translate(p.secondary, true, n); usse::translate(p.primary, false, n);
+    usse::translate(p, true, n); usse::translate(p, false, n);
     if (p.fragment) for (int c = 0; c < 4; c++) r.out[size_t(c)] = half_colour_out ? Numbers::from_half(n.regs[Numbers::key(Bank::PA, u32(c / 2))] >> (c % 2 * 16) & 0xFFFF) : n.reg(Bank::PA, u32(c));
     else {
         for (u32 c = 0; c < 4; c++) r.position[c] = n.reg(Bank::O, c);
@@ -56,6 +56,7 @@ static vec operator*(vec a, vec b) { for (int i = 0; i < 4; i++) a[i] *= b[i]; r
 static vec operator*(vec a, float k) { for (auto& x : a) x *= k; return a; }
 static float dot3(vec a, vec b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 static vec norm(vec a) { return a * (1 / std::sqrt(dot3(a, a))); }
+static float lerp(float a, float b, float t) { return a + (b - a) * t; }
 static float sat(float x) { return std::clamp(x, 0.f, 1.f); }
 static vec mul(vec v, const Run& r, const char* m) { return r.u(m, 0) * v[0] + r.u(m, 1) * v[1] + r.u(m, 2) * v[2] + r.u(m, 3) * v[3]; }
 static vec xyz(vec v, float w) { v[3] = w; return v; }
@@ -64,6 +65,12 @@ struct Expect { std::string name; std::function<void(const Run&, std::vector<std
 using Pairs = std::vector<std::pair<float, float>>;
 static void same(Pairs& p, vec got, vec want, int n = 4) { for (int i = 0; i < n; i++) p.push_back({got[size_t(i)], want[size_t(i)]}); }
 
+static void phong(const Run& r, Pairs& p, vec albedo, vec normal, float cutout) {
+    bool out = albedo[3] < cutout; p.push_back({float(r.killed), float(out)}); if (out) return;
+    vec N = norm(normal), L = norm(r.u("u_light_dir")), V = norm(r.u("u_eye_pos") - r.varying[0]), H = norm(L + V), m = r.u("u_mat_params"); float ndl = std::max(dot3(N, L), 0.f);
+    float spec = std::pow(std::max(dot3(N, H), 0.f), std::max(m[1], 1.f)) * m[0] * float(ndl > 0);
+    vec o = albedo * (r.u("u_ambient") + r.u("u_light_col") * ndl) + r.u("u_light_col") * spec; o[3] = albedo[3]; same(p, r.out, o);
+}
 static const std::vector<Expect> SOURCES = {
     {"sdl_clear_f", [](const Run& r, Pairs& p) { same(p, r.out, r.u("uClearColor")); }},
     {"sdl_color_f", [](const Run& r, Pairs& p) { same(p, r.out, r.varying[10]); }},
@@ -88,6 +95,41 @@ static const std::vector<Expect> SOURCES = {
     {"lit_phong_v", [](const Run& r, Pairs& p) { same(p, r.position, mul(xyz(r.a("a_pos"), 1), r, "u_mvp")); same(p, r.coord[0], mul(xyz(r.a("a_pos"), 1), r, "u_model"), 3); same(p, r.coord[1], mul(xyz(r.a("a_nrm"), 0), r, "u_model"), 3); same(p, r.coord[2], r.a("a_uv"), 2); }},
     {"skybox_cube_f", [](const Run& r, Pairs& p) { same(p, r.out, tex(r.varying[0]) * r.u("u_tint")); }},
     {"skybox_cube_v", [](const Run& r, Pairs& p) { vec q = mul(xyz(r.a("a_pos"), 1), r, "u_vp_rot"); same(p, r.position, {q[0], q[1], q[3], q[3]}); same(p, r.coord[0], r.a("a_pos"), 3); }},
+    {"unlit_alphatest_f", [](const Run& r, Pairs& p) { vec c = tex(r.varying[0]) * r.u("u_tint"); bool out = c[3] < r.u("u_alpha_ref")[0]; p.push_back({float(r.killed), float(out)}); if (!out) same(p, r.out, c); }},
+    {"lit_fog_vcolor_f", [](const Run& r, Pairs& p) {
+        vec a = tex(r.varying[1]) * r.varying[2] * r.u("u_tint"), f = r.u("u_fog_color"), o; bool out = a[3] < f[3]; p.push_back({float(r.killed), float(out)}); if (out) return;
+        float ndl = std::max(dot3(norm(r.varying[0]), norm(r.u("u_light_dir"))), 0.f); vec lit = a * (r.u("u_ambient") + r.u("u_light_col") * ndl);
+        for (int i = 0; i < 3; i++) o[i] = lerp(lit[i], f[i], sat(r.varying[3][0])); o[3] = a[3]; same(p, r.out, o); }},
+    {"lit_phong_f", [](const Run& r, Pairs& p) { phong(r, p, tex(r.varying[2]), r.varying[1], r.u("u_mat_params")[2]); }},
+    {"lit_normalmap_f", [](const Run& r, Pairs& p) {
+        vec n = norm(r.varying[1]), t = r.varying[2], uv = r.varying[3]; float w = t[3]; t = norm(t - n * dot3(n, t));
+        vec b = vec{n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0], 0} * w, k = tex(uv, 1) * 2 - vec{1, 1, 1, 1}; float s = std::max(r.u("u_mat_params")[2], 0.f);
+        phong(r, p, tex(uv), t * (k[0] * s) + b * (k[1] * s) + n * k[2], r.u("u_mat_params")[3]); }},
+    {"lit_shadow_f", [](const Run& r, Pairs& p) {
+        vec a = tex(r.varying[1]), c = r.varying[2], k = r.u("u_shadow_params"), o; float ndl = std::max(dot3(norm(r.varying[0]), norm(r.u("u_light_dir"))), 0.f), w = std::max(c[3], .0001f), z = c[2] / w - k[0], vis = 1;
+        float x = c[0] / w * .5f + .5f, y = .5f - c[1] / w * .5f;
+        if (x >= 0 && x <= 1 && y >= 0 && y <= 1 && z <= 1) { float sum = 0; for (float i : {-1.f, 1.f}) for (float j : {-1.f, 1.f}) sum += z <= tex({x + i * k[1], y + j * k[2], 0, 0}, 1)[0]; vis = lerp(1 - k[3], 1, sum / 4); }
+        o = a * (r.u("u_ambient") + r.u("u_light_col") * (ndl * vis)); o[3] = a[3]; same(p, r.out, o); }},
+    {"shadow_lit_f", [](const Run& r, Pairs& p) {
+        vec c = r.varying[2]; float ndl = std::max(dot3(norm(r.varying[0]), norm(r.u("u_light_dir"))), 0.f), z = c[2] / c[3], s = 1, x = c[0] / c[3] * .5f + .5f, y = .5f - c[1] / c[3] * .5f;
+        if (x > .01f && x < .99f && y > .01f && y < .99f && z >= 0 && z <= 1 && z - .004f > tex({x, y, 0, 0}, 1)[0]) s = .3f;
+        vec o = tex(r.varying[1]) * r.u("u_tint"); float l = .24f + .76f * ndl * s; o = {o[0] * l, o[1] * l, o[2] * l, o[3]}; same(p, r.out, o); }},
+    {"blend_composite_f", [](const Run& r, Pairs& p) {
+        vec s = tex(r.varying[0]) * r.u("u_tint"), d = tex(r.varying[0], 1), m = r.u("u_blend_mode"), o; float k = sat(s[3] * m[1]);
+        for (int i = 0; i < 3; i++) { float b = m[0] < .5f ? 1 - (1 - s[i]) * (1 - d[i]) : m[0] < 1.5f ? (d[i] < .5f ? 2 * d[i] * s[i] : 1 - 2 * (1 - d[i]) * (1 - s[i])) : m[0] < 2.5f ? std::fabs(d[i] - s[i]) : sat(d[i] + s[i]); o[i] = lerp(d[i], b, k); }
+        o[3] = d[3]; same(p, r.out, o); }},
+    {"shadow_lit_v", [](const Run& r, Pairs& p) { vec a = xyz(r.a("a_pos"), 1); same(p, r.position, mul(a, r, "u_mvp")); same(p, r.coord[0], mul(xyz(r.a("a_nrm"), 0), r, "u_model"), 3); same(p, r.coord[1], r.a("a_uv"), 2); same(p, r.coord[2], mul(mul(a, r, "u_model"), r, "u_light_vp")); }},
+    {"lit_shadow_v", [](const Run& r, Pairs& p) { vec a = xyz(r.a("a_pos"), 1); same(p, r.position, mul(a, r, "u_mvp")); same(p, r.coord[0], mul(xyz(r.a("a_nrm"), 0), r, "u_model"), 3); same(p, r.coord[1], r.a("a_uv"), 2); same(p, r.coord[2], mul(mul(a, r, "u_model"), r, "u_light_vp")); }},
+    {"lit_normalmap_v", [](const Run& r, Pairs& p) { vec a = xyz(r.a("a_pos"), 1); same(p, r.position, mul(a, r, "u_mvp")); same(p, r.coord[0], mul(a, r, "u_model"), 3); same(p, r.coord[1], mul(xyz(r.a("a_nrm"), 0), r, "u_model"), 3); same(p, r.coord[2], xyz(mul(xyz(r.a("a_tan"), 0), r, "u_model"), r.a("a_tan")[3])); same(p, r.coord[3], r.a("a_uv"), 2); }},
+    {"lit_fog_vcolor_v", [](const Run& r, Pairs& p) { vec a = xyz(r.a("a_pos"), 1), w = mul(a, r, "u_model"), d = w - r.u("u_eye_pos"), k = r.u("u_fog_params"); same(p, r.position, mul(a, r, "u_mvp")); same(p, r.coord[0], mul(xyz(r.a("a_nrm"), 0), r, "u_model"), 3); same(p, r.coord[1], r.a("a_uv"), 2); same(p, r.coord[2], r.a("a_col")); p.push_back({r.coord[3][0], sat((std::sqrt(dot3(d, d)) - k[0]) * k[1])}); }},
+    {"cube_f", [](const Run& r, Pairs& p) { float l = .28f + .72f * std::max(dot3(norm(r.varying[0]), norm({.45f, .8f, .6f, 0})), 0.f); vec o = tex(r.varying[1]) * r.u("u_tint"); same(p, r.out, {o[0] * l, o[1] * l, o[2] * l, o[3]}); }},
+    {"cube_v", [](const Run& r, Pairs& p) { same(p, r.position, mul(xyz(r.a("a_pos"), 1), r, "u_mvp")); same(p, r.coord[0], mul(xyz(r.a("a_nrm"), 0), r, "u_model"), 3); same(p, r.coord[1], r.a("a_uv"), 2); }},
+    {"quad_f", [](const Run& r, Pairs& p) { same(p, r.out, tex(r.varying[0])); }},
+    {"quad_v", [](const Run& r, Pairs& p) { vec a = r.a("a_pos"); same(p, r.position, {a[0], a[1], 0, 1}); same(p, r.coord[0], r.a("a_uv"), 2); }},
+    {"post_fx_v", [](const Run& r, Pairs& p) { vec a = r.a("a_pos"); same(p, r.position, {a[0], a[1], 0, 1}); same(p, r.coord[0], r.a("a_uv"), 2); }},
+    {"shadow_depth_f", [](const Run& r, Pairs& p) { same(p, r.out, {1, 1, 1, 1}); }},
+    {"depth_only_f", [](const Run& r, Pairs& p) { same(p, r.out, {0, 0, 0, 1}); }},
+    {"shadow_depth_v", [](const Run& r, Pairs& p) { same(p, r.position, mul(xyz(r.a("a_pos"), 1), r, "u_light_mvp")); }},
     {"post_fx_f", [](const Run& r, Pairs& p) {
         vec s = tex(r.varying[0]), k = r.u("u_params"), c = s * std::max(k[0], .001f), o; for (auto& x : c) x = x / (1 + x);
         float l = dot3(c, {.2126f, .7152f, .0722f}), dx = r.varying[0][0] * 2 - 1, dy = r.varying[0][1] * 2 - 1, v = sat(1 - (dx * dx + dy * dy) * k[2]);

@@ -81,7 +81,8 @@ static u32 texel(u32 b, u32 sw, const u8* p) {
     case U8888: return order4(p[0], p[1], p[2], p[3], sw); case S8888: return order4(sbyte(p[0]), sbyte(p[1]), sbyte(p[2]), sbyte(p[3]), sw);
     case U2101010: { u32 c[4] = {w >> 2 & 255, w >> 12 & 255, w >> 22 & 255, (w >> 30) * 85}; if ((sw & 3) >= 2) return order4((w & 3) * 85, w >> 4 & 255, w >> 14 & 255, w >> 24, sw); return order4(c[0], c[1], c[2], c[3], sw); }
     case U1616: return order2(p[1], p[3], sw); case F1616: return order2(unit(half(h16(0))), unit(half(h16(1))), sw);
-    case F32: case F32M: { float f; std::memcpy(&f, p, 4); return order1(unit(f), sw); }
+    case F32: { float f; std::memcpy(&f, p, 4); return order1(unit(f), sw); }
+    case F32M: { float f; w &= 0x7FFFFFFF; std::memcpy(&f, &w, 4); return order1(unit(f), sw); }
     case X8U24: return order1(w >> 16 & 255, sw);
     case F16X4: return order4(unit(half(h16(0))), unit(half(h16(1))), unit(half(h16(2))), unit(half(h16(3))), sw);
     case U16X4: return order4(p[1], p[3], p[5], p[7], sw);
@@ -201,5 +202,27 @@ void store_surface(const Memory& m, const Surface& s, const u32* in) {
         else if (sw < 2) put16(o, c[0] >> 3 | c[1] >> 3 << 5 | c[2] >> 3 << 10 | c[3] >> 7 << 15);
         else put16(o, c[0] >> 7 | c[1] >> 3 << 1 | c[2] >> 3 << 6 | c[3] >> 3 << 11);
     });
+}
+
+// ---- Distances: 32-bit floats, 24 bits with the stencil above them, or 16 bits
+static u32 depth_px(u32 f) { return f == 0x02444000 ? 2 : f == 0x44000 || f == 0x66000 || f == 0xCC000 || f == 0xEE000 || f == 0x01266000 ? 4 : 0; }
+bool depth_known(u32 f) { return depth_px(f) != 0; }
+template <class F> static void each_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, F f) {
+    u32 px = depth_px(s.format), across = (s.stride + 31) / 32; w = std::min(w, s.stride);
+    u8* p = m.host(s.data, s.tiled ? across * ((h + 31) / 32) * 1024 * px : s.stride * h * px);
+    for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) f(p + (s.tiled ? (y / 32 * across + x / 32) * 1024 + (y & 31) * 32 + (x & 31) : y * s.stride + x) * px, y, x);
+}
+void load_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, float* out) {
+    std::fill(out, out + size_t(w) * h, 1.f);
+    each_depth(m, s, w, h, [&](const u8* p, u32 y, u32 x) {
+        float& o = out[size_t(y) * w + x]; u32 v = 0; std::memcpy(&v, p, depth_px(s.format));
+        if (s.format == 0x02444000) o = float(v) / 65535.f; else if (s.format == 0x01266000) o = float(v & 0xFFFFFF) / 16777215.f; else { v &= 0x7FFFFFFF; std::memcpy(&o, &v, 4); }
+        if (!(o >= 0 && o <= 1)) o = o > 1 ? 1.f : 0.f; });
+}
+void store_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, const float* in) {
+    each_depth(m, s, w, h, [&](u8* p, u32 y, u32 x) {
+        float d = in[size_t(y) * w + x]; u32 v;
+        if (s.format == 0x02444000) v = u32(d * 65535.f + .5f); else if (s.format == 0x01266000) { std::memcpy(&v, p, 4); v = (v & 0xFF000000) | u32(double(d) * 16777215. + .5); } else std::memcpy(&v, &d, 4);
+        std::memcpy(p, &v, depth_px(s.format)); });
 }
 }

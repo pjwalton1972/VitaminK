@@ -40,5 +40,5 @@ struct Builder {
 };
 
 // Carries out one list of instructions. Throws Error, naming the instruction, if it meets one it doesn't know.
-void translate(const std::vector<u64>& code, bool secondary, Builder& b);
+void translate(const gxp::Program& p, bool secondary, Builder& b);
 }

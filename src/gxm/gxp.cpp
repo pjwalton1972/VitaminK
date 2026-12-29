@@ -27,6 +27,12 @@ Program parse(const u8* d, size_t size) {
     for (u32 i = 0; i < lits && i < 1024; i++) p.literals.push_back({w(at + i * 8), w(at + i * 8 + 4)});
     u32 cons = w(0x90); at = ptr(0x94);
     for (u32 i = 0; i < cons && i < 64; i++) p.containers.push_back({rd<u16>(d, size, at + i * 8), rd<u16>(d, size, at + i * 8 + 4), rd<u16>(d, size, at + i * 8 + 6)});
+    // Textures' descriptions fill gaps among the literals, a register at a time.
+    u32 base = 0; for (auto& c : p.containers) if (c.index == Program::LITERALS) base = c.base;
+    u32 descs = w(0x80); if (descs) at = ptr(0x84);
+    for (u32 i = 0; i < descs && i < 256; i++) { u32 x = w(at + i * 4); if ((x & 3) == 0) p.samplers[base + (x >> 16)] = (x & 0xFFFF) / 4; }
+    for (auto* part : {&p.secondary, &p.primary}) for (u64 x : *part) if (x >> 59 == 0x1C)
+        if (auto it = p.samplers.find(u32(x >> 7 & 127) * 2); it != p.samplers.end()) p.reads.push_back({it->second, (x >> 42 & 3) == 2});
     size_t v = ptr(0x2C);
     if (p.fragment) {
         u32 res = w(v + 8); p.result = {res & 0xFFFF, res >> 16 & 255, res >> 24};
