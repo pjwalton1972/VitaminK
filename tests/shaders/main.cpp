@@ -195,8 +195,9 @@ int main(int argc, char** argv) {
     }
     for (u32 k = 0; k < 8; k++) { // plain, biased, at a level, with slopes; flat, then cube
         Numbers n; n.texture = fake_texture; for (u32 i = 0; i < 16; i++) n.reg(Bank::R, 8 + i, float(i) * .25f); u32 kind = k & 3; bool cube = k > 3; auto p = by_hand({look(kind, cube ? 2 : 1)}); p.samplers[4] = 5; usse::translate(p, false, n);
-        vec want = tex({0, .25f, 0, 0}, 5), at{8, 9, 10, 0}; const std::vector<float> extra[2][4] = {{{}, {2}, {2}, {2, 2.25f, 2.5f, 2.75f}}, {{}, {2}, {2}, {2, 2.25f, 2.5f, 3, 3.25f, 3.5f}}}; bool ok = u32(n.last.how) == kind && n.last.unit == 5 && n.last.cube == cube; (void)at;
-        for (u32 i = 0; i < 4; i++) ok &= n.reg(Bank::R, i) == want[i]; for (u32 i = 0; i < extra[cube][kind].size(); i++) ok &= n.extra[i] == extra[cube][kind][i];
+        vec want = tex({0, .25f, 0, 0}, 5); const std::vector<float> extra[2][4] = {{{}, {2}, {2}, {2, 2.25f, 2.5f, 2.75f}}, {{}, {2}, {2}, {2, 2.25f, 2.5f, 3, 3.25f, 3.5f}}}; bool ok = u32(n.last.how) == kind && n.last.unit == 5 && n.last.cube == cube;
+        for (u32 i = 0; i < 4; i++) ok &= std::fabs(n.reg(Bank::R, i) - want[i]) < 1e-5f; // (some compilers fuse sums in one place and not another)
+         for (u32 i = 0; i < extra[cube][kind].size(); i++) ok &= n.extra[i] == extra[cube][kind][i];
         std::string name = fmt("look_%u%s", kind, cube ? "_cube" : ""); printf("%s %s\n", ok ? "ok     " : "WRONG  ", name.c_str()); ok ? good++ : wrong++; save(out, name + "_v", p); p.fragment = true; p.result = {0, 0, 4}; save(out, name + "_f", p);
     }
     std::vector<std::filesystem::path> files; for (auto& e : std::filesystem::directory_iterator(dir)) if (e.path().extension() == ".gxp") files.push_back(e.path()); std::sort(files.begin(), files.end());
