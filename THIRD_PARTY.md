@@ -61,3 +61,6 @@ The shader translator in `src/gxm` was written from the Vita Development Wiki's 
     THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
     (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
     THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## psp2rela
+How the compact relocations in Sony's modules are laid out was learned from its source (https://github.com/Princess-of-Sleeping/psp2rela, MIT licence, © 2021 Princess-of-Sleeping). None of its code is here.

@@ -37,7 +37,9 @@ SystemFiles look_through(const std::string& folder) {
     }
     std::sort(files.begin(), files.end());
     for (auto& p : files) {
-        std::string name = p.filename().string(), n = lower(name), ext = lower(p.extension().string()), stem = lower(p.stem().string()); std::error_code x; u64 size = fs::file_size(p, x);
+        std::string name = p.filename().string(), n = lower(name), ext = lower(p.extension().string()), stem = lower(p.stem().string()); std::error_code x;
+        if (stem.size() > 6 && stem.substr(stem.size() - 6) == ".suprx") stem.resize(stem.size() - 6); // libpgf.suprx.elf, as decrypting leaves it
+        u64 size = fs::file_size(p, x);
         if (x || !size || size > 64 << 20) { r.unreadable.push_back(name); continue; }
         if (ext == ".pvf" || ext == ".pgf") {
             bool pvf = ext == ".pvf", good = pvf && usable(p); if (!pvf) try { Pgf(std::make_shared<Bytes>(start_of(p, size_t(size)))); good = true; } catch (const Error&) {}
@@ -45,7 +47,7 @@ SystemFiles look_through(const std::string& folder) {
             if (!have.insert(n).second) continue;
             (pvf ? r.fonts : r.old_fonts).push_back({p.string(), std::string("sa0/data/font/") + (pvf ? "pvf/" : "pgf/") + n});
             if (pvf) { auto is = [&](const char* s) { return n.rfind(s, 0) == 0; }; r.latin |= is("ltn"); r.japanese |= is("jpn"); r.korean |= is("kr"); r.chinese |= is("cn"); }
-        } else if (stem == "libpvf" || stem == "libpgf") {
+        } else if (stem == "libpvf" || stem == "libpgf" || stem == "libft2") {
             if (have.count(stem)) continue;
             Bytes b = start_of(p, size_t(size)); if (locked(b)) { shut.insert(stem); continue; }
             try { parse_executable(b); } catch (const std::exception&) { r.unreadable.push_back(name); continue; }
@@ -67,19 +69,27 @@ static bool keep(const SystemFiles::Item& it, const fs::path& data) {
     std::error_code a, b; if (!e && fs::file_size(part, a) == fs::file_size(it.from, b) && !a && !b) { fs::rename(part, to, e); if (!e) return true; }
     fs::remove(part, a); return false;
 }
+static std::string sony_note(const std::string& data) {
+    std::error_code e; auto has = [&](const char* n) { return fs::exists(fs::path(data) / "vs0/sys/external" / (std::string(n) + ".suprx"), e); };
+    std::string s; if (has("libpgf")) s = "Programs use libpgf in place of VitaminK's."; if (has("libpvf") && has("libft2")) s += std::string(s.empty() ? "" : " ") + "Programs use libpvf in place of VitaminK's.";
+    else if (has("libpvf")) s += std::string(s.empty() ? "" : " ") + "libpvf can't be used without libft2, so VitaminK's does its job.";
+    return s;
+}
 std::string import_folder(const std::string& folder, const std::string& data) {
     SystemFiles i = look_through(folder); std::string s; auto say = [&](const std::string& t) { s += (s.empty() ? "" : "\n\n") + t; }; std::vector<std::string> lost; size_t kept[3]{};
     const std::vector<SystemFiles::Item>* sets[3] = {&i.fonts, &i.old_fonts, &i.modules};
     for (int k = 0; k < 3; k++) for (auto& it : *sets[k]) if (keep(it, data)) kept[k]++; else lost.push_back(fs::path(it.from).filename().string());
     if (kept[0]) say("Fonts: " + count(kept[0], "is", "are") + " in and ready to use (" + languages(i, true) + ").");
     if (kept[1]) say("Older fonts (.pgf): " + count(kept[1], "is", "are") + " in and ready to use.");
-    if (kept[2]) say("System modules: " + count(kept[2], "is", "are") + " in, decrypted. They're kept for later: VitaminK has its own for now.");
+    if (kept[2]) say("Sony's own libraries: " + count(kept[2], "is", "are") + " in. " + sony_note(data));
     if (!i.encrypted.empty()) say("Still encrypted: " + names(i.encrypted) + ". Those need decrypting on your Vita first. Text works without them.");
     if (!i.unreadable.empty()) say("Not what they should be, so left alone: " + names(i.unreadable) + ".");
     if (!lost.empty()) say("Couldn't be copied: " + names(lost) + ". Is there enough space?");
-    if (!kept[0] && lost.empty()) say("Missing: the fonts. They're the .pvf files in sa0:data/font/pvf on the Vita.");
+    std::error_code gone; bool before = !kept[0] && fs::exists(fs::path(data) / "sa0/data/font/pvf", gone); // (from another time)
+    if (!kept[0] && lost.empty() && !before) say("Missing: the fonts. They're the .pvf files in sa0:data/font/pvf on the Vita.");
     else if (kept[0] && !(i.latin && i.japanese && i.korean && i.chinese)) say("Missing: fonts for " + languages(i, false) + ".");
     if (i.too_many) say("That folder holds a great many files, so not all of them were looked at. Try one nearer the fonts.");
+    if (s.empty()) say("There's nothing in that folder that VitaminK can use.");
     return s;
 }
 std::string imported(const std::string& data) {
@@ -87,6 +97,6 @@ std::string imported(const std::string& data) {
     if (i.fonts.empty()) s = "No fonts from a Vita yet, so programs' text uses this device's own.";
     else s = count(i.fonts.size(), "font", "fonts") + " from your Vita (" + languages(i, true) + ").";
     if (!i.old_fonts.empty()) s += "\n" + count(i.old_fonts.size(), "older font", "older fonts") + ".";
-    if (!m.modules.empty()) s += "\n" + count(m.modules.size(), "system module", "system modules") + ", kept for later.";
+    if (!m.modules.empty()) s += "\n" + count(m.modules.size(), "of Sony's own libraries", "of Sony's own libraries") + ". " + sony_note(data);
     return s;
 }

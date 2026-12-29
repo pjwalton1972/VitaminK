@@ -20,6 +20,7 @@ class Linker {
 public:
     explicit Linker(Memory& m) : mem(m) {}
     Module& load(const Elf& elf);
+    std::vector<std::string> wants(const Module& m) const; // the libraries it needs that nothing loaded so far has
     void link(Module& m);             // after everything it needs has been loaded
     std::string where(u32 addr) const;  // "module+offset", for people
     static constexpr u64 key(u32 lib, u32 nid) { return u64(lib) << 32 | nid; }
@@ -33,7 +34,8 @@ private:
     void relocate(Module& m, const Bytes& rel);
     void apply(Module& m, u32 code, u32 seg, u32 off, u32 value);
     Memory& mem;
-    std::unordered_map<u64, u32> exports_;
+    u32 variable(const Import& i);     // where one of the system's own variables is
+    std::unordered_map<u64, u32> exports_, variables_;
     std::unordered_map<u64, u32> index_;
     std::map<const Module*, std::vector<Pending>> pending_;
 };

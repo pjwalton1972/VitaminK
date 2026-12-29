@@ -9,6 +9,10 @@ public:
     void load(const std::string& path);      // .vpk, .self or .velf
     void run();                              // until the program ends or each_frame says stop
     std::string title;
+    bool real_modules = true;                // use Sony's own, where the user's brought them in from their Vita
 
+private:
+    bool bring(const std::string& library, std::vector<Module*>& loaded);
+public:
     Memory mem; Linker linker{mem}; Cpu cpu{mem}; Kernel kernel{mem, cpu, linker}; Vfs vfs; Env env{mem, cpu, kernel, vfs}; Hle hle{env, linker};
 };

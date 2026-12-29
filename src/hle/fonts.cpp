@@ -128,11 +128,13 @@ static u32 draw(Env& e, u32 id, u32 c, u32 image, bool origin, const i32* clip) 
     if (!w || !h || !g.w || !g.h) return 0;
     if (g.w > 4096 || g.h > 4096) return NOMEMORY; // (no picture is bigger)
     u8* p = e.mem.host(to, pitch * h); i32 cx0 = 0, cy0 = 0, cx1 = i32(w), cy1 = i32(h); if (clip) { cx0 = std::max(cx0, clip[0]); cy0 = std::max(cy0, clip[1]); cx1 = i32(std::min<i64>(cx1, i64(clip[0]) + clip[2])); cy1 = i32(std::min<i64>(cy1, i64(clip[1]) + clip[3])); }
+    const bool adds = f->pgf != nullptr; // where letters overlap, the older library adds them up
+    auto mix = [adds](u32 old, u32 v, u32 most) { return u8(adds ? std::min(old + v, most) : std::max(old, v)); };
     auto dot = [&](i32 dx, i32 dy, u8 v) {
         if (!v || dx < cx0 || dy < cy0 || dx >= cx1 || dy >= cy1) return;
         u8* row = p + size_t(dy) * pitch;
-        if (bits == 4) { u8& b = row[dx / 2]; bool high = (dx & 1) != (format == 1); u8 old = high ? b >> 4 : b & 15, now = std::max<u8>(old, v >> 4); b = high ? u8((b & 15) | now << 4) : u8((b & 0xF0) | now); }
-        else for (u32 k = 0; k < bits / 8; k++) { u8& b = row[dx * i32(bits) / 8 + i32(k)]; b = std::max(b, v); } };
+        if (bits == 4) { u8& b = row[dx / 2]; bool high = (dx & 1) != (format == 1); u8 old = high ? b >> 4 : b & 15, now = mix(old, v >> 4, 15); b = high ? u8((b & 15) | now << 4) : u8((b & 0xF0) | now); }
+        else for (u32 k = 0; k < bits / 8; k++) { u8& b = row[dx * i32(bits) / 8 + i32(k)]; b = mix(b, v, 255); } };
     if (f->pgf) {
         i32 x0 = (x >> 6) + (origin ? g.left : 0), y0 = (y >> 6) - (origin ? g.top : 0);
         f->pgf->draw(g.old, [&](i32 q, i32 r, u8 v) { dot(x0 + q, y0 + r, u8(v * 17)); });
@@ -146,19 +148,23 @@ static u32 draw(Env& e, u32 id, u32 c, u32 image, bool origin, const i32* clip) 
 }
 
 // ---- Choosing and opening
-struct Wanted { u16 family = 0, style = 0, language = 0; std::string name, file; float size = 0; };
-// As a real Vita does it: the first of the best for outline fonts, the last for the older ones, and the first of all if there's nothing to go on.
+struct Wanted { u16 family = 0, style = 0, language = 0, country = 0; std::string name, file; float h = 0, v = 0, weight = 0; };
+// Exactly as Sony's libpgf chooses, which was asked 27,000 times. Everything that's asked for has to match, and of those the nearest in
+// size is best; failing that, the language alone; failing that, the first font there is. Outline fonts are taken to be the same, but for ties.
 static int choose(Env& e, u32 lib_id, const Wanted& w, bool exact) {
-    auto& all = list(e, lib_id); int best = -1, score = 0; bool last = lib(e, lib_id)->pgf;
-    auto same = [](const std::string& a, const std::string& b) { return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return std::tolower(u8(x)) == std::tolower(u8(y)); }); };
+    auto& all = list(e, lib_id); bool last = lib(e, lib_id)->pgf, sized = w.h != 0 || w.v != 0; int best = -1; float off = 0;
+    auto speaks = [&](const SystemFont& s) { return !w.language || w.language == s.language; };
+    if (!exact && !sized && !w.family && !w.style && !w.language && !w.country && w.name.empty() && w.file.empty() && w.weight == 0) return all.empty() ? -1 : 0;
     for (size_t i = 0; i < all.size(); i++) {
-        auto& s = all[i]; int n = 0; bool ok = true; auto mark = [&](bool asked, bool yes, int worth) { if (!asked) return; if (yes) n += worth; else ok = false; };
-        mark(!w.file.empty(), same(w.file, s.file), 64); mark(!w.name.empty(), same(w.name, s.name), 32); mark(w.language, w.language == s.language || (w.language == 5 && s.language != LATIN), 16);
-        mark(w.style, w.style == s.style, 4); mark(w.family, w.family == s.family, 2); mark(w.size > 0, std::fabs(w.size - s.size) < 1, 1);
-        if (exact && !ok) continue;
-        if (n > score || (last && n == score && n) || (exact && best < 0)) { score = n; best = int(i); }
+        auto& s = all[i];
+        if (!speaks(s) || (w.family && w.family != s.family) || (w.style && w.style != s.style) || (w.country && w.country != s.country) || w.weight != 0 || (!w.name.empty() && w.name != s.name) || (!w.file.empty() && w.file != s.file)) continue; // (they all say that they weigh 0)
+        if (exact) { if (sized && w.h != s.size) continue; return int(i); }
+        float d = sized ? std::fabs(w.h - s.size) : 0;
+        if (best < 0 || (sized ? d < off : last)) { best = int(i); off = d; }
     }
-    return best < 0 && !exact && !all.empty() ? 0 : best;
+    if (exact || best >= 0) return best;
+    if (w.language) for (size_t i = 0; i < all.size(); i++) if (speaks(all[i]) && (best < 0 || last)) best = int(i);
+    return best >= 0 ? best : all.empty() ? -1 : 0;
 }
 static void open_font(Env& e, Face& f) { // from f.bytes
     if (f.bytes->size() > 8 && !std::memcmp(f.bytes->data() + 4, "PGF0", 4)) { f.pgf = std::make_shared<Pgf>(f.bytes); f.h = f.pgf->h; f.v = f.pgf->v; }
@@ -212,7 +218,8 @@ static void pgf_style(Env& e, u32 p, const SystemFont& s) {
 }
 static Wanted wanted(Env& e, u32 p, bool pvf) {
     u32 at = pvf ? 4 : 0x14; auto s = [&](u32 a) { std::string r; for (u32 i = 0; i < 63; i++) { char c = char(e.mem.read<u8>(a + i)); if (!c) break; r += c; } return r; };
-    Wanted w{e.mem.read<u16>(p + at), e.mem.read<u16>(p + at + 2), e.mem.read<u16>(p + at + 6), s(p + (pvf ? 0x10 : 0x20)), s(p + (pvf ? 0x90 : 0x60)), pvf ? 0.f : e.mem.read<float>(p)};
+    Wanted w; w.family = e.mem.read<u16>(p + at); w.style = e.mem.read<u16>(p + at + 2); w.language = e.mem.read<u16>(p + at + 6); w.country = e.mem.read<u16>(p + at + 10); w.name = s(p + (pvf ? 0x10 : 0x20)); w.file = s(p + (pvf ? 0x90 : 0x60)); w.weight = e.mem.read<float>(p + (pvf ? 0 : 16));
+    if (!pvf) { w.h = e.mem.read<float>(p); w.v = e.mem.read<float>(p + 4); }
     return w;
 }
 template <bool PVF, bool EXACT> static u32 find(Env& e, u32 l, u32 style, Ptr<u32> error) {

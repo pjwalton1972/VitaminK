@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cpu.h"
+#include <functional>
 #include <dynarmic/interface/A32/a32.h>
 #include <dynarmic/interface/A32/coprocessor.h>
 #include <dynarmic/interface/exclusive_monitor.h>
@@ -7,28 +8,30 @@
 namespace A = Dynarmic::A32;
 static constexpr auto STOP = Dynarmic::HaltReason::UserDefined1;
 
-// cp15, as far as user mode can see it: the thread pointer, and the old-style barriers.
-struct Cp15 final : A::Coprocessor {
-    u32 tls = 0, sink = 0;
+// The coprocessors. User mode can see cp15's thread pointer and old-style barriers; using anything else is the program's fault.
+struct Coprocessors final : A::Coprocessor {
+    explicit Coprocessors(bool is_15) : cp15(is_15) {}
+    bool cp15; u32 tls = 0, sink = 0; std::function<void()> refuse;
+    Callback no() { return {+[](void* me, u32, u32) -> u64 { static_cast<Coprocessors*>(me)->refuse(); return 0; }, this}; }
     using R = A::CoprocReg;
-    std::optional<Callback> CompileInternalOperation(bool, unsigned, R, R, R, unsigned) override { return {}; }
+    std::optional<Callback> CompileInternalOperation(bool, unsigned, R, R, R, unsigned) override { return no(); }
     CallbackOrAccessOneWord CompileSendOneWord(bool two, unsigned op1, R n, R m, unsigned op2) override {
-        if (!two && !op1 && n == R::C7 && ((m == R::C5 && op2 == 4) || (m == R::C10 && (op2 == 4 || op2 == 5)))) return &sink;
-        return {};
+        if (cp15 && !two && !op1 && n == R::C7 && ((m == R::C5 && op2 == 4) || (m == R::C10 && (op2 == 4 || op2 == 5)))) return &sink;
+        return no();
     }
-    CallbackOrAccessTwoWords CompileSendTwoWords(bool, unsigned, R) override { return {}; }
+    CallbackOrAccessTwoWords CompileSendTwoWords(bool, unsigned, R) override { return no(); }
     CallbackOrAccessOneWord CompileGetOneWord(bool two, unsigned op1, R n, R m, unsigned op2) override {
-        if (!two && !op1 && n == R::C13 && m == R::C0 && op2 == 3) return &tls; // TPIDRURO
-        return {};
+        if (cp15 && !two && !op1 && n == R::C13 && m == R::C0 && op2 == 3) return &tls; // TPIDRURO
+        return no();
     }
-    CallbackOrAccessTwoWords CompileGetTwoWords(bool, unsigned, R) override { return {}; }
-    std::optional<Callback> CompileLoadWords(bool, bool, R, std::optional<u8>) override { return {}; }
-    std::optional<Callback> CompileStoreWords(bool, bool, R, std::optional<u8>) override { return {}; }
+    CallbackOrAccessTwoWords CompileGetTwoWords(bool, unsigned, R) override { return no(); }
+    std::optional<Callback> CompileLoadWords(bool, bool, R, std::optional<u8>) override { return no(); }
+    std::optional<Callback> CompileStoreWords(bool, bool, R, std::optional<u8>) override { return no(); }
 };
 
 struct Cpu::Impl final : A::UserCallbacks {
     Cpu& cpu; Memory& mem;
-    std::shared_ptr<Cp15> cp15 = std::make_shared<Cp15>();
+    std::shared_ptr<Coprocessors> cp15 = std::make_shared<Coprocessors>(true), others = std::make_shared<Coprocessors>(false);
     Dynarmic::ExclusiveMonitor monitor{1};
     std::unique_ptr<A::Jit> jit;
     u64 left = 0; bool faulted = false;
@@ -39,7 +42,8 @@ struct Cpu::Impl final : A::UserCallbacks {
         cfg.global_monitor = &monitor;
         cfg.arch_version = A::ArchVersion::v7;
         cfg.fastmem_pointer = reinterpret_cast<uintptr_t>(mem.base());
-        cfg.coprocessors[15] = cp15;
+        for (auto& c15 : cfg.coprocessors) c15 = others;
+        cfg.coprocessors[15] = cp15; cp15->refuse = others->refuse = [this] { fault("an instruction for a coprocessor that isn't there"); };
         cfg.define_unpredictable_behaviour = true;
         cfg.always_little_endian = true;
         cfg.code_cache_size = 64 << 20;

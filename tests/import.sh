@@ -16,7 +16,7 @@ v = n = 0
 for x, k in [(0, 14), (2, 7), (2, 7), (0, 7), (2, 7), (1, 6), (0, 16)] + [(x & 0xFFFFFFFF, 32) for x in (128, 128, 0, -64, 128, 128, 192, 192)] + [(12, 4), (15, 4), (0, 4), (0, 4), (15, 4)]: v |= x << n; n += k
 open(sys.argv[1], 'wb').write(b + bytes([255] * 33 + [0]) + bytes(2) + bytes(4) + v.to_bytes((n + 7) // 8, 'little') + bytes(8))
 P
-cp "$EBOOT" from/FAGDec/libpgf.suprx
+cp "$EBOOT" from/FAGDec/libpgf.suprx.elf
 python3 - "$EBOOT" from <<'P'
 import struct, sys
 b = bytearray(open(sys.argv[1], 'rb').read()); info, = struct.unpack_from('<Q', b, 0x58); struct.pack_into('<Q', b, info + 24, 1)
@@ -25,8 +25,8 @@ P
 ln -s /etc/passwd from/ltn9.pvf
 "$V" --import from --data to | tee said.txt
 want() { grep -qF "$1" said.txt || { echo "Expected: $1"; exit 1; }; }
-want "Fonts: 3 are in and ready to use (Latin, Japanese)."; want "Older fonts (.pgf): 1 is in and ready to use."; want "System modules: 1 is in"
+want "Fonts: 3 are in and ready to use (Latin, Japanese)."; want "Older fonts (.pgf): 1 is in and ready to use."; want "Sony's own libraries: 1 is in."
 want "Still encrypted: libpvf.suprx."; want "left alone: ltn1.pgf, cn0.pvf, kr0.pvf, ltn2.pvf."; want "Missing: fonts for Korean, Chinese."
 [ "$(cd to && find . -type f | sort | tr '\n' ' ')" = "./sa0/data/font/pgf/ltn0.pgf ./sa0/data/font/pvf/jpn0.pvf ./sa0/data/font/pvf/ltn0.pvf ./sa0/data/font/pvf/ltn1.pvf ./vs0/sys/external/libpgf.suprx " ] || { find to; exit 1; }
-"$V" --import to --data to > said.txt; want "Fonts: 3 are in"; mkdir empty; "$V" --import empty --data to > said.txt; want "Missing: the fonts."; "$V" --import nowhere --data to > said.txt; want "Missing: the fonts."
+"$V" --import to --data to > said.txt; want "Fonts: 3 are in"; mkdir empty; "$V" --import empty --data fresh > said.txt; want "Missing: the fonts."; "$V" --import nowhere --data fresh > said.txt; want "Missing: the fonts."
 [ "$(find to -type f | wc -l)" = 5 ]; echo "Import: as expected."

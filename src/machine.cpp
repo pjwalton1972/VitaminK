@@ -9,6 +9,18 @@ Machine::Machine(std::string data_dir) {
     };
     cpu.on_fault = [this](u32 pc, const std::string& what) { kernel.fault(what, pc); };
 }
+// Sony's own module for a library, if it's there with all that it needs. The rest is ours.
+bool Machine::bring(const std::string& library, std::vector<Module*>& loaded) {
+    static const std::map<std::string, std::string> FILES = {{"ScePgf", "libpgf"}, {"ScePvf", "libpvf"}, {"SceFt2", "libft2"}}, NEEDS = {{"ScePvf", "SceFt2"}};
+    auto f = FILES.find(library); if (f == FILES.end() || vfs.data.empty()) return false;
+    auto path = [&](const std::string& n) { return vfs.data / "vs0/sys/external" / (n + ".suprx"); }; std::error_code e;
+    if (!std::filesystem::exists(path(f->second), e)) return false;
+    if (auto n = NEEDS.find(library); n != NEEDS.end() && !bring(n->second, loaded)) { logf(Log::Info, "%s needs %s, which isn't here", f->second.c_str(), n->second.c_str()); return false; }
+    try {
+        Module& m = linker.load(parse_executable(read_file(path(f->second).string()))); loaded.push_back(&m);
+        logf(Log::Info, "using Sony's own %s", f->second.c_str()); return true;
+    } catch (const Error& x) { logf(Log::Error, "%s: %s", f->second.c_str(), x.what()); return false; }
+}
 void Machine::load(const std::string& path) {
     Bytes d = read_file(path);
     title = std::filesystem::path(path).stem().string();
@@ -22,6 +34,8 @@ void Machine::load(const std::string& path) {
         d = vfs.package->read("eboot.bin");
     }
     Module& m = linker.load(parse_executable(d));
+    std::vector<Module*> also; if (real_modules) for (auto& w : linker.wants(m)) bring(w, also);
+    for (Module* x : also) linker.link(*x);
     linker.link(m);
     logf(Log::Info, "loaded %s: %zu segments, %zu imports", m.name.c_str(), m.segs.size(), linker.imports.size());
     if (!m.start) throw Error("the program has no entry point");

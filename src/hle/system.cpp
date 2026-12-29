@@ -112,5 +112,13 @@ void register_system(Hle& h) {
     h.add(L, "sceClibStrchr", +[](Env& e, u32 s, u32 c) { for (;; s++) { u8 x = e.mem.read<u8>(s); if (x == u8(c)) return s; if (!x) return 0u; } });
     h.add(L, "sceClibStrrchr", +[](Env& e, u32 s, u32 c) { for (u32 r = 0;; s++) { u8 x = e.mem.read<u8>(s); if (x == u8(c)) r = s; if (!x) return r; } });
     h.add(L, "sceClibStrlcpy", +[](Env& e, u32 d, Str s, u32 n) { return write_out(e, d, n, s.get(e)); });
+    h.add(L, "sceClibStrncpy", +[](Env& e, u32 d, u32 s, u32 n) { bool end = false; for (u32 i = 0; i < n; i++) { u8 c = end ? 0 : e.mem.read<u8>(s + i); end |= !c; e.mem.write<u8>(d + i, c); } return d; });
+    h.add(L, "sceClibStrncat", +[](Env& e, u32 d, u32 s, u32 n) { u32 to = d; while (e.mem.read<u8>(to)) to++; for (; n; n--, to++, s++) { u8 c = e.mem.read<u8>(s); if (!c) break; e.mem.write<u8>(to, c); } e.mem.write<u8>(to, 0); return d; });
+    h.add(L, "sceClibStrlcat", +[](Env& e, u32 d, Str s, u32 n) { u32 k = 0; while (k < n && e.mem.read<u8>(d + k)) k++; std::string t = s.get(e); return k + (k < n ? write_out(e, d + k, n - k, t) : u32(t.size())); });
+    h.add(L, "sceClibStrstr", +[](Env& e, u32 a, Str b) { std::string t = b.get(e); size_t i = Str{a}.get(e).find(t); return i == std::string::npos ? 0u : a + u32(i); });
+    h.add(L, "sceClibStrncasecmp", +[](Env& e, u32 a, u32 b, u32 n) { for (u32 i = 0; i < n; i++) { int x = std::tolower(e.mem.read<u8>(a + i)), y = std::tolower(e.mem.read<u8>(b + i)); if (x != y || !x) return i32(x - y); } return 0; });
+    h.add(L, "sceClibTolower", +[](Env&, u32 c) { return c - 'A' < 26u ? c + 32 : c; });
+    h.add(L, "sceClibToupper", +[](Env&, u32 c) { return c - 'a' < 26u ? c - 32 : c; });
+    h.add(L, "sceClibMemchr", +[](Env& e, u32 p, u32 c, u32 n) { for (; n; n--, p++) if (e.mem.read<u8>(p) == u8(c)) return p; return 0u; });
     h.add(L, "sceClibAbort", +[](Env&) -> u32 { throw Error("the program called abort()"); });
 }

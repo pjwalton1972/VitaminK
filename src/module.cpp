@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "module.h"
+#include <algorithm>
 
 // One relocation: put `s` (symbol + addend) at segment `seg`, offset `off`.
 void Linker::apply(Module& m, u32 code, u32 seg, u32 off, u32 s) {
@@ -28,26 +29,34 @@ void Linker::apply(Module& m, u32 code, u32 seg, u32 off, u32 s) {
     mem.write<u32>(p, w);
 }
 
+// Ten forms: 0 and 1 stand alone; the rest, in Sony's own modules, follow on from the one before.
 void Linker::relocate(Module& m, const Bytes& r) {
     auto base = [&](u32 seg) -> u32 {
         if (seg == 15) return 0;
         if (seg >= m.segs.size()) throw Error("relocation names a missing segment");
         return m.segs[seg].base;
     };
+    u32 seg = 0, off = 0, s = 0, code = 0, code2 = 0;
+    auto pair = [&](u32 step, u32 dist) { off += step; apply(m, code, seg, off, s); if (code2) apply(m, code2, seg, off + dist, s); };
+    auto pointer = [&](u32 step) { // a whole address, which is already there but for where we've put things
+        off += step; if (seg >= m.segs.size() || m.segs[seg].size < 4 || off > m.segs[seg].size - 4) throw Error("relocation is outside its segment");
+        u32 v = mem.read<u32>(m.segs[seg].base + off);
+        for (auto& g : m.segs) if (v - g.vaddr < g.size) { mem.write<u32>(m.segs[seg].base + off, v - g.vaddr + g.base); return; }
+        throw Error(fmt("relocation of %08x, which is nowhere", v)); };
     for (size_t p = 0; p + 4 <= r.size();) {
-        u32 a = rd<u32>(r, p), form = a & 15, sym = (a >> 4) & 15, code = (a >> 8) & 255, seg = (a >> 16) & 15;
-        if (form == 0) {
-            u32 add = rd<u32>(r, p + 4), off = rd<u32>(r, p + 8), code2 = (a >> 20) & 255, dist2 = a >> 28;
-            apply(m, code, seg, off, base(sym) + add);
-            if (code2) apply(m, code2, seg, off + dist2 * 2, base(sym) + add);
-            p += 12;
-        } else if (form == 1) {
-            u32 b = rd<u32>(r, p + 4);
-            apply(m, code, seg, (a >> 20) | (b & 0xFFFFF) << 12, base(sym) + (b >> 20));
-            p += 8;
-        } else {
-            // Forms 2-9 are the compact ones Sony's own modules use (stage 4).
-            throw Error(fmt("compact relocation form %u isn't handled yet", form));
+        u32 a = rd<u32>(r, p), form = a & 15, sym = a >> 4 & 15;
+        switch (form) {
+        case 0: code = a >> 8 & 255; code2 = a >> 20 & 127; seg = a >> 16 & 15; s = base(sym) + rd<u32>(r, p + 4); off = rd<u32>(r, p + 8); pair(0, a >> 27); p += 12; break;
+        case 1: { u32 b = rd<u32>(r, p + 4); code = a >> 8 & 255; code2 = 0; seg = a >> 16 & 15; off = a >> 20 | (b & 0x3FF) << 12; s = base(sym) + (b >> 10); pair(0, 0); p += 8; break; }
+        case 2: code = a >> 8 & 255; code2 = 0; s = base(sym) + rd<u32>(r, p + 4); pair(a >> 16, 0); p += 8; break;
+        case 3: code = a >> 8 & 1 ? 47 : 43; code2 = code + 1; s = base(sym) + rd<u32>(r, p + 4); pair(a >> 9 & 0x3FFFF, a >> 27); p += 8; break;
+        case 4: pair(a >> 4 & 0x7FFFFF, a >> 27); p += 4; break;
+        case 5: pair(a >> 4 & 0x1FF, a >> 13 & 31); pair(a >> 18 & 0x1FF, a >> 27); p += 4; break;
+        case 6: pointer(a >> 4); code = 2; code2 = 0; p += 4; break;
+        case 7: case 8: case 9: { // several, so many words apart
+            u32 each = form == 7 ? 7 : form == 8 ? 4 : 2, v = a >> 4; do pointer((v & ((1u << each) - 1)) * 4); while (v >>= each);
+            code = 2; code2 = 0; p += 4; break; }
+        default: throw Error(fmt("relocation form %u isn't known", form));
         }
     }
 }
@@ -105,11 +114,30 @@ Module& Linker::load(const Elf& elf) {
             imp.nid = mem.read<u32>(nids + i * 4);
             pend.push_back({mem.read<u32>(ents + i * 4), imp});
         }
-        if (nv) logf(Log::Warn, "%s imports %u variables from %s, which isn't handled yet", m.name.c_str(), nv, imp.library_name.c_str());
+        // Variables: each has a list of the places in the module that want its address. The first word is 16 times the list's size.
+        u32 vnids = nv ? mem.read<u32>(fq + (size == 0x34 ? 16 : 8)) : 0, vents = nv ? mem.read<u32>(fq + (size == 0x34 ? 20 : 12)) : 0; // (between them, in the longer kind, something unknown)
+        for (u32 i = 0; i < nv; i++) {
+            imp.nid = mem.read<u32>(vnids + i * 4); u32 t = mem.read<u32>(vents + i * 4), end = t + (mem.read<u32>(t) >> 4), at = variable(imp);
+            for (t += 4; t + 8 <= end; t += 8) { u32 a2 = mem.read<u32>(t); if ((a2 & 15) != 1) throw Error("a variable wanted in a way that isn't known"); apply(m, a2 >> 8 & 255, a2 >> 16 & 15, mem.read<u32>(t + 4), at); }
+        }
         a += size;
     }
     modules.push_back(std::move(owned));
     return m;
+}
+
+u32 Linker::variable(const Import& i) {
+    auto e = exports_.find(key(i.library, i.nid)); if (e != exports_.end()) return e->second;
+    u32& at = variables_[key(i.library, i.nid)]; if (at) return at;
+    at = mem.allocate(0x1000, "system variable"); if (!at) throw Error("no room for the system's variables");
+    if (i.nid == 0x93B8AA67) mem.write<u32>(at, 0x5AFE57AC); // __stack_chk_guard: any number will do
+    else logf(Log::Warn, "%s: variable %08x isn't known, so it's left at 0", i.library_name.c_str(), i.nid);
+    return at;
+}
+std::vector<std::string> Linker::wants(const Module& m) const {
+    std::vector<std::string> r; auto it = pending_.find(&m); if (it == pending_.end()) return r;
+    for (auto& p : it->second) if (!exports_.count(key(p.imp.library, p.imp.nid)) && std::find(r.begin(), r.end(), p.imp.library_name) == r.end()) r.push_back(p.imp.library_name);
+    return r;
 }
 
 void Linker::link(Module& m) {

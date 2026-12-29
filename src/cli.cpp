@@ -50,12 +50,13 @@ static int usage() {
         "  --wav F          save the sound\n"
         "  --real-time      use the real clock instead of simulated time\n"
         "  --play           run as the app does, in real time, and report the speed each second\n"
+        "  --ours           use our own libraries even where Sony's have been brought in\n"
         "  --info           list the program's imports and stop\n"
         "  -v, -vv          say more\n");
     return 2;
 }
 int main(int argc, char** argv) try {
-    std::string path, shot, data, wav, import; double seconds = 60; std::vector<std::string> typed; std::vector<int> answers; bool info = false, real = false, play = false;
+    std::string path, shot, data, wav, import; double seconds = 60; std::vector<std::string> typed; std::vector<int> answers; bool info = false, ours = false, real = false, play = false;
     std::multimap<double, std::function<void(Input&)>> script;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i]; auto val = [&]() -> std::string { if (i + 1 >= argc) throw Error(a + " needs a value"); return argv[++i]; };
@@ -70,6 +71,7 @@ int main(int argc, char** argv) try {
         else if (a == "--answer") answers.push_back(std::stoi(val()));
         else if (a == "--real-time") real = true;
         else if (a == "--play") play = true;
+        else if (a == "--ours") ours = true;
         else if (a == "--info") info = true;
         else if (a == "-v") g_log_level = Log::Info;
         else if (a == "-vv") g_log_level = Log::Trace;
@@ -90,7 +92,7 @@ int main(int argc, char** argv) try {
     }
     Machine m(data);
     m.kernel.real_time = real;
-    m.load(path);
+    m.real_modules = !ours; m.load(path);
     if (info) {
         printf("%s\n", m.title.c_str()); int missing = 0;
         for (auto& i : m.linker.imports) { bool ok = m.hle.implemented(i.library, i.nid); missing += !ok; printf("  %s %s\n", ok ? "  " : "no", m.hle.name(i.library, i.nid).c_str()); }
