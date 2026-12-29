@@ -122,20 +122,24 @@ static u32 change_flag(Env& e, u32 id, u32 keep, u32 set) {
 static void stir(Env& e, u32 id) { // each side may let the other go on
     for (size_t before = ~size_t(0);;) { auto it = K.pipes.find(id); if (it == K.pipes.end() || it->second.data.size() == before) return; before = it->second.data.size(); K.wake(id); }
 }
-static u32 pipe_move(Env& e, u32 id, u32 buf, u32 n, u32 mode, Ptr<u32> done, u32 timeout, bool send) {
-    if (!K.pipes.count(id)) return 0x800281E1;
+// Modes, as a real Vita has them (tests/graphics): 0 as much as there is, 1 all of it (what there is, meanwhile, is taken), 0x10 look but don't take.
+static u32 pipe_move(Env& e, u32 id, u32 buf, u32 n, u32 mode, Ptr<u32> done, u32 timeout, bool send, bool wait = true) {
+    if (!K.pipes.count(id)) return 0x80028221;
+    if (mode & ~0x11u) return 0x80020010;
     if (n) e.mem.host(buf, n);
-    auto moved = std::make_shared<u32>(0);
-    auto go = [&e, id, buf, n, mode, done, send, moved](u32& r) {
+    auto moved = std::make_shared<u32>(0); bool look = mode & 0x10 && !send, all = mode & 1 && !look;
+    auto go = [&e, id, buf, n, done, send, look, all, moved](u32& r) {
         auto it = K.pipes.find(id); if (it == K.pipes.end()) { r = err::WAIT_DELETE; return true; }
-        auto& d = it->second.data; u32 k = std::min<u32>(n - *moved, u32(send ? it->second.size - d.size() : d.size()));
+        auto& d = it->second.data; u32 k = std::min<u32>(n - *moved, u32(send ? it->second.size - d.size() : d.size())); r = 0;
+        if (look) { if (k) std::memcpy(e.mem.host(buf, k), d.data(), k); return k || !n; }
         if (k) { u8* p = e.mem.host(buf + *moved, k); if (send) d.insert(d.end(), p, p + k); else { std::memcpy(p, d.data(), k); d.erase(d.begin(), d.begin() + k); } }
         *moved += k; if (done) done.write(e, *moved);
-        r = 0; return *moved == n || (*moved && mode & 1);
+        return *moved == n || (*moved && !all);
     };
+    if (!wait && all) { auto& p = K.pipes[id]; if ((send ? p.size - p.data.size() : p.data.size()) < n) return send ? 0x80028222 : 0x80028223; }
     u32 r = 0; bool ok = go(r); stir(e, id);
     if (ok) return r;
-    if (mode & 0x10) return *moved ? 0 : send ? 0x800281E3 : 0x800281E2;
+    if (!wait) return send ? 0x80028222 : 0x80028223;
     K.wait(id, go, timeout); return 0;
 }
 
@@ -190,11 +194,16 @@ void register_threads(Hle& h) {
     h.add(L, "sceKernelDeleteLwCond", +[](Env& e, Ptr<u32> w) { return drop_cond(e, w.read(e), true); });
 
     h.add(L, "sceKernelCreateMsgPipe", +[](Env& e, Str n, u32, u32 attr, u32 size, u32) -> u32 { if (!size) return err::ILLEGAL_SIZE; u32 id = K.new_uid(); K.pipes[id] = {n.get(e), (size + 0xFFF) & ~0xFFFu, attr, {}}; return id; });
-    h.add(T, "sceKernelDeleteMsgPipe", +[](Env& e, u32 id) -> u32 { if (!K.pipes.erase(id)) return 0x800281E1; K.wake_deleted(id); return 0; });
+    h.add(T, "sceKernelDeleteMsgPipe", +[](Env& e, u32 id) -> u32 { if (!K.pipes.erase(id)) return 0x80028221; K.wake_deleted(id); return 0; });
+    h.add(L, "sceKernelGetMsgPipeInfo", +[](Env& e, u32 id, u32 p) -> u32 {
+        auto it = K.pipes.find(id); if (it == K.pipes.end()) return 0x80028221;
+        if (!p) return 0x80020006;
+        u8* b = e.mem.host(p, 0x3C); std::memset(b + 4, 0, 0x38); std::memcpy(b + 8, it->second.name.data(), std::min<size_t>(31, it->second.name.size()));
+        e.mem.write<u32>(p + 4, id); e.mem.write<u32>(p + 40, it->second.attr); e.mem.write<u32>(p + 44, it->second.size); e.mem.write<u32>(p + 48, it->second.size - u32(it->second.data.size())); return 0; });
     h.add(L, "sceKernelSendMsgPipe sceKernelSendMsgPipeCB", +[](Env& e, u32 id, u32 b, u32 n, u32 m, Ptr<u32> d, u32 t) { return pipe_move(e, id, b, n, m, d, t, true); });
     h.add(L, "sceKernelReceiveMsgPipe sceKernelReceiveMsgPipeCB", +[](Env& e, u32 id, u32 b, u32 n, u32 m, Ptr<u32> d, u32 t) { return pipe_move(e, id, b, n, m, d, t, false); });
-    h.add(L, "sceKernelTrySendMsgPipe", +[](Env& e, u32 id, u32 b, u32 n, u32 m, Ptr<u32> d) { return pipe_move(e, id, b, n, m | 0x10, d, 0, true); });
-    h.add(L, "sceKernelTryReceiveMsgPipe", +[](Env& e, u32 id, u32 b, u32 n, u32 m, Ptr<u32> d) { return pipe_move(e, id, b, n, m | 0x10, d, 0, false); });
+    h.add(L, "sceKernelTrySendMsgPipe", +[](Env& e, u32 id, u32 b, u32 n, u32 m, Ptr<u32> d) { return pipe_move(e, id, b, n, m, d, 0, true, false); });
+    h.add(L, "sceKernelTryReceiveMsgPipe", +[](Env& e, u32 id, u32 b, u32 n, u32 m, Ptr<u32> d) { return pipe_move(e, id, b, n, m, d, 0, false, false); });
     h.add(L, "sceKernelGetSemaInfo", +[](Env& e, u32 id, Ptr<u32> p) -> u32 {
         auto it = K.semas.find(id); if (it == K.semas.end()) return err::UNKNOWN_SEMA_ID;
         std::string n = it->second.name.substr(0, 31); std::memset(e.mem.host(p.addr + 4, 0x34), 0, 0x34); p.write(e, id, 1); std::memcpy(e.mem.host(p.addr + 8, 32), n.c_str(), n.size());

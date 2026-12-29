@@ -1,0 +1,187 @@
+PASS pvf: open the library
+SEEN pvf fonts 18
+SEEN pvf 0: jpn0.pvf, , , weight 0, family 1 style 1.0 language 1 region 0 country 1
+SEEN pvf 1: jpn1.pvf, , , weight 0, family 2 style 1.0 language 1 region 0 country 1
+SEEN pvf 2: jpn2.pvf, , , weight 0, family 1 style 5.0 language 1 region 0 country 1
+SEEN pvf 3: jpn3.pvf, , , weight 0, family 2 style 5.0 language 1 region 0 country 1
+SEEN pvf 4: ltn0.pvf, , , weight 0, family 1 style 1.0 language 2 region 0 country 1
+SEEN pvf 5: ltn1.pvf, , , weight 0, family 2 style 1.0 language 2 region 0 country 1
+SEEN pvf 6: ltn2.pvf, , , weight 0, family 1 style 2.0 language 2 region 0 country 1
+SEEN pvf 7: ltn3.pvf, , , weight 0, family 2 style 2.0 language 2 region 0 country 1
+SEEN pvf 8: ltn4.pvf, , , weight 0, family 1 style 5.0 language 2 region 0 country 1
+SEEN pvf 9: ltn5.pvf, , , weight 0, family 2 style 5.0 language 2 region 0 country 1
+SEEN pvf 10: ltn6.pvf, , , weight 0, family 1 style 6.0 language 2 region 0 country 1
+SEEN pvf 11: ltn7.pvf, , , weight 0, family 2 style 6.0 language 2 region 0 country 1
+SEEN pvf 12: kr0.pvf, , , weight 0, family 1 style 1.0 language 3 region 0 country 3
+SEEN pvf 13: kr1.pvf, , , weight 0, family 2 style 1.0 language 3 region 0 country 3
+SEEN pvf 14: kr2.pvf, , , weight 0, family 1 style 5.0 language 3 region 0 country 3
+SEEN pvf 15: kr3.pvf, , , weight 0, family 2 style 5.0 language 3 region 0 country 3
+SEEN pvf 16: cn0.pvf, , , weight 0, family 1 style 1.0 language 4 region 0 country 1
+SEEN pvf 17: cn1.pvf, , , weight 0, family 2 style 1.0 language 4 region 0 country 1
+SEEN pvf best for language 0: 0, error 0
+SEEN pvf font 0: 0 2304 1014 -139  0 0 0 0  1152 1152, 15444 letters
+SEEN pvf font in ems: 0.0000 36.0000 15.8438 -2.1719 18.0000
+SEEN pvf U+0041 1 0 0 0: 0 0 0 0 0  776 899 899 0  0 899 -385 100  771 1152  box 13 15  drawn 20 35 32 49 ink 11318
+SEEN pvf U+0067 1 0 0 0: 0 0 13 0 0  561 881 647 -234  59 647 -291 318  700 1152  box 10 15  drawn 20 39 29 53 ink 11545
+SEEN pvf U+006A 1 0 0 0: 0 0 10 0 0  260 1122 899 -223  -53 899 -197 100  289 1152  box 5 19  drawn 19 35 23 53 ink 5511
+SEEN pvf U+002E 1 0 0 0: 0 0 5 0 0  105 131 131 0  147 131 -51 766  397 1152  box 2 3  drawn 22 47 23 49 ink 861
+SEEN pvf U+0020 1 0 0 0: 0 0 2 0 0  0 0 0 0  0 0 -198 880  397 1152  box 0 0  drawn 99 99 -1 -1 ink 0
+SEEN pvf U+00E9 1 0 0 0: 0 0 0 0 0  578 928 915 -13  54 915 -283 86  674 1152  box 10 16  drawn 20 35 29 50 ink 9866
+SEEN pvf U+3042 1 0 0 0: 0 0 10 0 0  998 1009 932 -77  76 932 -500 71  1152 1152  box 16 17  drawn 21 35 36 51 ink 19328
+SEEN pvf U+6F22 1 0 0 0: 0 0 16 0 0  1036 1035 950 -85  58 950 -518 55  1152 1152  box 18 17  drawn 20 35 37 51 ink 23822
+SEEN pvf U+D55C 0 0 0 0: 0 0 18 0 0  576 62 -122 -184  0 -122 -288 986  576 1152  box 9 2  drawn 20 51 28 52 ink 2232
+SEEN pvf A then V: 0 0 0 0.0000
+SEEN pvf best for language 1: 0, error 0
+SEEN pvf font 0: 0 2304 1014 -139  0 0 0 0  1152 1152, 15444 letters
+SEEN pvf font in ems: 0.0000 36.0000 15.8438 -2.1719 18.0000
+SEEN pvf U+0041 1 0 0 0: 0 0 9 0 0  776 899 899 0  0 899 -385 100  771 1152  box 13 15  drawn 20 35 32 49 ink 11318
+SEEN pvf U+0067 1 0 0 0: 0 0 13 0 0  561 881 647 -234  59 647 -291 318  700 1152  box 10 15  drawn 20 39 29 53 ink 11545
+SEEN pvf U+006A 1 0 0 0: 0 0 10 0 0  260 1122 899 -223  -53 899 -197 100  289 1152  box 5 19  drawn 19 35 23 53 ink 5511
+SEEN pvf U+002E 1 0 0 0: 0 0 5 0 0  105 131 131 0  147 131 -51 766  397 1152  box 2 3  drawn 22 47 23 49 ink 861
+SEEN pvf U+0020 1 0 0 0: 0 0 2 0 0  0 0 0 0  0 0 -198 880  397 1152  box 0 0  drawn 99 99 -1 -1 ink 0
+SEEN pvf U+00E9 1 0 0 0: 0 0 0 0 0  578 928 915 -13  54 915 -283 86  674 1152  box 10 16  drawn 20 35 29 50 ink 9866
+SEEN pvf U+3042 1 0 0 0: 0 0 10 0 0  998 1009 932 -77  76 932 -500 71  1152 1152  box 16 17  drawn 21 35 36 51 ink 19328
+SEEN pvf U+6F22 1 0 0 0: 0 0 16 0 0  1036 1035 950 -85  58 950 -518 55  1152 1152  box 18 17  drawn 20 35 37 51 ink 23822
+SEEN pvf U+D55C 0 0 0 0: 0 0 18 0 0  576 62 -122 -184  0 -122 -288 986  576 1152  box 9 2  drawn 20 51 28 52 ink 2232
+SEEN pvf A then V: 0 0 0 0.0000
+PASS pvf: a line of text
+SEEN pvf best for language 2: 4, error 0
+SEEN pvf font 0: 0 1383 922 -231  0 0 0 0  1406 1383, 462 letters
+SEEN pvf font in ems: 0.0000 21.6094 14.4062 -3.6094 21.9688
+SEEN pvf U+0041 1 0 0 0: 0 0 23 0 0  776 899 899 0  0 899 0 0  771 1152  box 13 15  drawn 20 35 32 49 ink 11318
+SEEN pvf U+0067 1 0 0 0: 0 0 13 0 0  561 881 647 -234  59 647 0 0  700 1152  box 10 15  drawn 20 39 29 53 ink 11545
+SEEN pvf U+006A 1 0 0 0: 0 0 10 0 0  260 1122 899 -223  -53 899 0 0  289 1152  box 5 19  drawn 19 35 23 53 ink 5511
+SEEN pvf U+002E 1 0 0 0: 0 0 5 0 0  105 131 131 0  147 131 0 0  397 1152  box 2 3  drawn 22 47 23 49 ink 861
+SEEN pvf U+0020 1 0 0 0: 0 0 2 0 0  0 0 0 0  0 0 0 0  397 1152  box 0 0  drawn 99 99 -1 -1 ink 0
+SEEN pvf U+00E9 1 0 0 0: 0 0 0 0 0  576 928 915 -13  54 915 0 0  674 1152  box 10 16  drawn 20 35 29 50 ink 9835
+SEEN pvf U+3042 0 0 0 0: 0 0 10 0 0  576 62 -122 -184  0 -122 0 0  576 1152  box 9 2  drawn 20 51 28 52 ink 2232
+SEEN pvf U+6F22 0 0 0 0: 0 0 9 0 0  576 62 -122 -184  0 -122 0 0  576 1152  box 9 2  drawn 20 51 28 52 ink 2232
+SEEN pvf U+D55C 0 0 0 0: 0 0 9 0 0  576 62 -122 -184  0 -122 0 0  576 1152  box 9 2  drawn 20 51 28 52 ink 2232
+SEEN pvf A then V: 0 0 0 0.0000
+PASS pvf: a line of text
+SEEN pvf best for language 3: 12, error 0
+SEEN pvf font 0: 0 1322 913 -225  0 0 0 0  1152 1322, 11421 letters
+SEEN pvf font in ems: 0.0000 20.6562 14.2656 -3.5156 18.0000
+SEEN pvf U+0041 1 0 0 0: 0 0 13 0 0  1 1 1 0  0 1 0 0  346 1152  box 1 1  drawn 99 99 -1 -1 ink 0
+SEEN pvf U+0067 1 0 0 0: 0 0 1 0 0  1 1 1 0  0 1 0 0  346 1152  box 1 1  drawn 99 99 -1 -1 ink 0
+SEEN pvf U+006A 1 0 0 0: 0 0 1 0 0  1 1 1 0  0 1 0 0  346 1152  box 1 1  drawn 99 99 -1 -1 ink 0
+SEEN pvf U+002E 1 0 0 0: 0 0 1 0 0  1 1 1 0  0 1 0 0  346 1152  box 1 1  drawn 99 99 -1 -1 ink 0
+SEEN pvf U+0020 1 0 0 0: 0 0 1 0 0  0 0 0 0  0 0 0 0  346 1152  box 0 0  drawn 99 99 -1 -1 ink 0
+SEEN pvf U+00E9 0 0 0 0: 0 0 0 0 0  1 1 1 0  0 1 0 0  346 1152  box 1 1  drawn 99 99 -1 -1 ink 0
+SEEN pvf U+3042 0 0 0 0: 0 0 1 0 0  1 1 1 0  0 1 0 0  346 1152  box 1 1  drawn 99 99 -1 -1 ink 0
+SEEN pvf U+6F22 0 0 0 0: 0 0 1 0 0  1 1 1 0  0 1 0 0  346 1152  box 1 1  drawn 99 99 -1 -1 ink 0
+SEEN pvf U+D55C 1 0 0 0: 0 0 1 0 0  1033 1062 894 -168  73 894 0 0  1106 1152  box 17 17  drawn 21 36 37 52 ink 19725
+SEEN pvf A then V: 0 0 0 0.0000
+PASS pvf: a line of text
+SEEN pvf best for language 4: 16, error 0
+SEEN pvf font 0: 0 1152 990 -162  0 0 0 0  1152 1152, 30429 letters
+SEEN pvf font in ems: 0.0000 18.0000 15.4688 -2.5312 18.0000
+SEEN pvf U+0041 1 0 0 0: 0 0 23 0 0  564 881 855 -26  5 855 -283 135  576 1152  box 9 15  drawn 20 36 28 50 ink 12160
+SEEN pvf U+0067 1 0 0 0: 0 0 9 0 0  445 776 615 -161  65 615 -223 375  576 1152  box 7 13  drawn 21 40 27 52 ink 11663
+SEEN pvf U+006A 1 0 0 0: 0 0 7 0 0  202 1014 855 -159  186 855 -102 135  576 1152  box 5 17  drawn 22 36 26 52 ink 5961
+SEEN pvf U+002E 1 0 0 0: 0 0 5 0 0  158 157 156 -1  208 156 -80 834  576 1152  box 3 4  drawn 23 47 25 50 ink 1547
+SEEN pvf U+0020 1 0 0 0: 0 0 3 0 0  0 0 0 0  0 0 -288 1152  576 1152  box 0 0  drawn 99 99 -1 -1 ink 0
+SEEN pvf U+00E9 1 0 0 0: 0 0 0 0 0  469 927 884 -43  341 884 -235 106  1152 1152  box 8 15  drawn 25 36 32 50 ink 11254
+SEEN pvf U+3042 1 0 0 0: 0 0 8 0 0  907 967 896 -71  122 896 -454 95  1152 1152  box 16 16  drawn 21 36 36 51 ink 22656
+SEEN pvf U+6F22 1 0 0 0: 0 0 16 0 0  1046 1045 937 -108  57 937 -519 53  1152 1152  box 18 17  drawn 20 35 37 51 ink 32697
+SEEN pvf U+D55C 0 0 0 0: 0 0 18 0 0  576 84 -77 -161  0 -77 -288 1067  576 1152  box 9 2  drawn 20 51 28 52 ink 3024
+SEEN pvf A then V: 0 0 0 0.0000
+PASS pvf: a line of text
+SEEN pvf best for language 5: 0, error 0
+SEEN pvf font 0: 0 2304 1014 -139  0 0 0 0  1152 1152, 15444 letters
+SEEN pvf font in ems: 0.0000 36.0000 15.8438 -2.1719 18.0000
+SEEN pvf U+0041 1 0 0 0: 0 0 23 0 0  776 899 899 0  0 899 -385 100  771 1152  box 13 15  drawn 20 35 32 49 ink 11318
+SEEN pvf U+0067 1 0 0 0: 0 0 13 0 0  561 881 647 -234  59 647 -291 318  700 1152  box 10 15  drawn 20 39 29 53 ink 11545
+SEEN pvf U+006A 1 0 0 0: 0 0 10 0 0  260 1122 899 -223  -53 899 -197 100  289 1152  box 5 19  drawn 19 35 23 53 ink 5511
+SEEN pvf U+002E 1 0 0 0: 0 0 5 0 0  105 131 131 0  147 131 -51 766  397 1152  box 2 3  drawn 22 47 23 49 ink 861
+SEEN pvf U+0020 1 0 0 0: 0 0 2 0 0  0 0 0 0  0 0 -198 880  397 1152  box 0 0  drawn 99 99 -1 -1 ink 0
+SEEN pvf U+00E9 1 0 0 0: 0 0 0 0 0  578 928 915 -13  54 915 -283 86  674 1152  box 10 16  drawn 20 35 29 50 ink 9866
+SEEN pvf U+3042 1 0 0 0: 0 0 10 0 0  998 1009 932 -77  76 932 -500 71  1152 1152  box 16 17  drawn 21 35 36 51 ink 19328
+SEEN pvf U+6F22 1 0 0 0: 0 0 16 0 0  1036 1035 950 -85  58 950 -518 55  1152 1152  box 18 17  drawn 20 35 37 51 ink 23822
+SEEN pvf U+D55C 0 0 0 0: 0 0 18 0 0  576 62 -122 -184  0 -122 -288 986  576 1152  box 9 2  drawn 20 51 28 52 ink 2232
+SEEN pvf A then V: 0 0 0 0.0000
+PASS pvf: a line of text
+SEEN pvf open a font there isn't: 0x0 80460003
+SEEN pvf open a missing file: 0x0 80460005
+PASS pvf: close the library
+PASS pgf: open the library
+SEEN pgf fonts 18
+SEEN pgf 0: jpn0.pgf, FTT-NewRodin Pro DB, size 10.125 10.125 at 128 128, weight 0, family 1 style 103.0 language 1 region 0 country 1
+SEEN pgf 1: ltn0.pgf, FTT-NewRodin Pro Latin, size 10.125 10.125 at 128 128, weight 0, family 1 style 1.0 language 2 region 0 country 1
+SEEN pgf 2: ltn1.pgf, FTT-Matisse Pro Latin, size 10.125 10.125 at 128 128, weight 0, family 2 style 1.0 language 2 region 0 country 1
+SEEN pgf 3: ltn2.pgf, FTT-NewRodin Pro Latin, size 10.125 10.125 at 128 128, weight 0, family 1 style 2.0 language 2 region 0 country 1
+SEEN pgf 4: ltn3.pgf, FTT-Matisse Pro Latin, size 10.125 10.125 at 128 128, weight 0, family 2 style 2.0 language 2 region 0 country 1
+SEEN pgf 5: ltn4.pgf, FTT-NewRodin Pro Latin, size 10.125 10.125 at 128 128, weight 0, family 1 style 5.0 language 2 region 0 country 1
+SEEN pgf 6: ltn5.pgf, FTT-Matisse Pro Latin, size 10.125 10.125 at 128 128, weight 0, family 2 style 5.0 language 2 region 0 country 1
+SEEN pgf 7: ltn6.pgf, FTT-NewRodin Pro Latin, size 10.125 10.125 at 128 128, weight 0, family 1 style 6.0 language 2 region 0 country 1
+SEEN pgf 8: ltn7.pgf, FTT-Matisse Pro Latin, size 10.125 10.125 at 128 128, weight 0, family 2 style 6.0 language 2 region 0 country 1
+SEEN pgf 9: ltn8.pgf, FTT-NewRodin Pro Latin, size 7 7 at 128 128, weight 0, family 1 style 1.0 language 2 region 0 country 1
+SEEN pgf 10: ltn9.pgf, FTT-Matisse Pro Latin, size 7 7 at 128 128, weight 0, family 2 style 1.0 language 2 region 0 country 1
+SEEN pgf 11: ltn10.pgf, FTT-NewRodin Pro Latin, size 7 7 at 128 128, weight 0, family 1 style 2.0 language 2 region 0 country 1
+SEEN pgf 12: ltn11.pgf, FTT-Matisse Pro Latin, size 7 7 at 128 128, weight 0, family 2 style 2.0 language 2 region 0 country 1
+SEEN pgf 13: ltn12.pgf, FTT-NewRodin Pro Latin, size 7 7 at 128 128, weight 0, family 1 style 5.0 language 2 region 0 country 1
+SEEN pgf 14: ltn13.pgf, FTT-Matisse Pro Latin, size 7 7 at 128 128, weight 0, family 2 style 5.0 language 2 region 0 country 1
+SEEN pgf 15: ltn14.pgf, FTT-NewRodin Pro Latin, size 7 7 at 128 128, weight 0, family 1 style 6.0 language 2 region 0 country 1
+SEEN pgf 16: ltn15.pgf, FTT-Matisse Pro Latin, size 7 7 at 128 128, weight 0, family 2 style 6.0 language 2 region 0 country 1
+SEEN pgf 17: kr0.pgf, AsiaNHH(512Johab), size 10.125 10.125 at 128 128, weight 0, family 1 style 1.0 language 3 region 0 country 3
+SEEN pgf best for language 0: 0, error 0
+SEEN pgf font 0: 1161 1251 1013 -139  1008 1204 -580 1151  1198 1152, 19 by 20, 9778 letters
+SEEN pgf U+0041 0 0: 15 15 0 14  936 916 896 -20  18 896 -468 118  972 1152  drawn 20 50 34 64 ink 18989
+SEEN pgf U+0067 0 0: 13 16 0 12  763 917 705 -212  38 705 -381 309  818 1152  drawn 20 51 32 65 ink 23443
+SEEN pgf U+006A 0 0: 6 18 0 14  319 1103 896 -207  5 896 -159 118  393 1152  drawn 20 50 25 67 ink 9775
+SEEN pgf U+002E 0 0: 4 4 0 3  176 170 150 -20  56 150 -88 864  295 1152  drawn 20 50 23 53 ink 1938
+SEEN pgf U+0020 0 0: 0 0 0 0  0 0 0 0  0 0 0 1014  397 1152  drawn 99 99 -1 -1 ink 0
+SEEN pgf U+00E9 0 0: 12 16 0 15  691 980 947 -33  54 947 -345 67  799 1152  drawn 20 50 31 65 ink 19686
+SEEN pgf U+3042 0 0: 17 18 1 16  1012 1078 962 -116  82 962 -506 52  1152 1152  drawn 20 51 36 67 ink 31365
+SEEN pgf U+6F22 0 0: 18 18 0 16  1087 1089 983 -106  33 983 -543 31  1152 1152  drawn 20 50 37 67 ink 37825
+SEEN pgf U+D55C 0 0: 9 1 0 -2  576 55 -137 -192  0 -137 -288 1151  576 1152  drawn 20 50 28 50 ink 2142
+SEEN pgf best for language 1: 0, error 0
+SEEN pgf font 0: 1161 1251 1013 -139  1008 1204 -580 1151  1198 1152, 19 by 20, 9778 letters
+SEEN pgf U+0041 0 0: 15 15 0 14  936 916 896 -20  18 896 -468 118  972 1152  drawn 20 50 34 64 ink 18989
+SEEN pgf U+0067 0 0: 13 16 0 12  763 917 705 -212  38 705 -381 309  818 1152  drawn 20 51 32 65 ink 23443
+SEEN pgf U+006A 0 0: 6 18 0 14  319 1103 896 -207  5 896 -159 118  393 1152  drawn 20 50 25 67 ink 9775
+SEEN pgf U+002E 0 0: 4 4 0 3  176 170 150 -20  56 150 -88 864  295 1152  drawn 20 50 23 53 ink 1938
+SEEN pgf U+0020 0 0: 0 0 0 0  0 0 0 0  0 0 0 1014  397 1152  drawn 99 99 -1 -1 ink 0
+SEEN pgf U+00E9 0 0: 12 16 0 15  691 980 947 -33  54 947 -345 67  799 1152  drawn 20 50 31 65 ink 19686
+SEEN pgf U+3042 0 0: 17 18 1 16  1012 1078 962 -116  82 962 -506 52  1152 1152  drawn 20 51 36 67 ink 31365
+SEEN pgf U+6F22 0 0: 18 18 0 16  1087 1089 983 -106  33 983 -543 31  1152 1152  drawn 20 50 37 67 ink 37825
+SEEN pgf U+D55C 0 0: 9 1 0 -2  576 55 -137 -192  0 -137 -288 1151  576 1152  drawn 20 50 28 50 ink 2142
+PASS pgf: a line of text
+SEEN pgf best for language 2: 16, error 0
+SEEN pgf font 0: 1082 806 576 -131  184 786 -541 12  1084 730, 18 by 14, 324 letters
+SEEN pgf U+0041 0 0: 10 9 -1 9  605 576 576 0  -56 576 -302 12  560 730  drawn 20 50 29 58 ink 6443
+SEEN pgf U+0067 0 0: 9 10 -1 7  521 533 391 -142  -13 391 -260 11  440 730  drawn 20 50 28 59 ink 7718
+SEEN pgf U+006A 0 0: 7 13 -2 10  393 729 587 -142  -73 587 -196 11  276 730  drawn 20 50 26 62 ink 4726
+SEEN pgf U+002E 0 0: 4 4 0 3  137 137 131 -6  62 131 -68 11  293 730  drawn 21 51 23 52 ink 952
+SEEN pgf U+0020 0 0: 0 0 0 0  0 0 0 0  0 0 0 12  293 730  drawn 99 99 -1 -1 ink 0
+SEEN pgf U+00E9 0 0: 7 10 0 9  399 564 557 -7  48 557 -199 11  434 730  drawn 20 50 26 59 ink 5253
+SEEN pgf U+3042 0 0: 6 2 0 -1  384 56 -116 -172  0 -116 -192 12  384 730  drawn 20 50 25 51 ink 1428
+SEEN pgf U+6F22 0 0: 6 2 0 -1  384 56 -116 -172  0 -116 -192 12  384 730  drawn 20 50 25 51 ink 1428
+SEEN pgf U+D55C 0 0: 6 2 0 -1  384 56 -116 -172  0 -116 -192 12  384 730  drawn 20 50 25 51 ink 1428
+PASS pgf: a line of text
+SEEN pgf best for language 3: 17, error 0
+SEEN pgf font 0: 1250 1185 1000 -250  913 971 -625 58  1250 1365, 21 by 20, 11837 letters
+SEEN pgf U+0041 0 0: 0 0 0 0  0 0 0 0  0 0 0 0  0 0  drawn 99 99 -1 -1 ink 0
+SEEN pgf U+0067 0 0: 0 0 0 0  0 0 0 0  0 0 0 0  0 0  drawn 99 99 -1 -1 ink 0
+SEEN pgf U+006A 0 0: 0 0 0 0  0 0 0 0  0 0 0 0  0 0  drawn 99 99 -1 -1 ink 0
+SEEN pgf U+002E 0 0: 0 0 0 0  0 0 0 0  0 0 0 0  0 0  drawn 99 99 -1 -1 ink 0
+SEEN pgf U+0020 0 0: 0 0 0 0  0 0 0 0  0 0 0 0  0 0  drawn 99 99 -1 -1 ink 0
+SEEN pgf U+00E9 0 0: 0 0 0 0  0 0 0 0  0 0 0 0  0 0  drawn 99 99 -1 -1 ink 0
+SEEN pgf U+3042 0 0: 0 0 0 0  0 0 0 0  0 0 0 0  0 0  drawn 99 99 -1 -1 ink 0
+SEEN pgf U+6F22 0 0: 0 0 0 0  0 0 0 0  0 0 0 0  0 0  drawn 99 99 -1 -1 ink 0
+SEEN pgf U+D55C 0 0: 19 19 0 15  1136 1099 931 -168  49 931 -568 58  1175 1365  drawn 22 50 39 67 ink 28934
+PASS pgf: a line of text
+SEEN pgf best for language 4: 0, error 0
+SEEN pgf font 0: 1161 1251 1013 -139  1008 1204 -580 1151  1198 1152, 19 by 20, 9778 letters
+SEEN pgf U+0041 0 0: 15 15 0 14  936 916 896 -20  18 896 -468 118  972 1152  drawn 20 50 34 64 ink 18989
+SEEN pgf U+0067 0 0: 13 16 0 12  763 917 705 -212  38 705 -381 309  818 1152  drawn 20 51 32 65 ink 23443
+SEEN pgf U+006A 0 0: 6 18 0 14  319 1103 896 -207  5 896 -159 118  393 1152  drawn 20 50 25 67 ink 9775
+SEEN pgf U+002E 0 0: 4 4 0 3  176 170 150 -20  56 150 -88 864  295 1152  drawn 20 50 23 53 ink 1938
+SEEN pgf U+0020 0 0: 0 0 0 0  0 0 0 0  0 0 0 1014  397 1152  drawn 99 99 -1 -1 ink 0
+SEEN pgf U+00E9 0 0: 12 16 0 15  691 980 947 -33  54 947 -345 67  799 1152  drawn 20 50 31 65 ink 19686
+SEEN pgf U+3042 0 0: 17 18 1 16  1012 1078 962 -116  82 962 -506 52  1152 1152  drawn 20 51 36 67 ink 31365
+SEEN pgf U+6F22 0 0: 18 18 0 16  1087 1089 983 -106  33 983 -543 31  1152 1152  drawn 20 50 37 67 ink 37825
+SEEN pgf U+D55C 0 0: 9 1 0 -2  576 55 -137 -192  0 -137 -288 1151  576 1152  drawn 20 50 28 50 ink 2142
+PASS pgf: a line of text
+PASS pgf: close the library
+13 passed, 0 failed

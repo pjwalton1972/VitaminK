@@ -84,35 +84,51 @@ SEEN  texture U8U8U8 BGR, linear, at 3, 2          ff7c5732
 SEEN  texture U8U8U8 RGB, linear, at 3, 2          ff32577c
 SEEN  texture P8 ABGR                              ff14283c
 SEEN  texture P4 ABGR                              ff070e15
-SEEN  swizzled 16 x 8              03e00000 0c040003 address  80000000
+SEEN  swizzled 16 x 8              03e00090 0c040003 address  80000000
 SEEN  swizzled at 3, 2                             8c67421d
 SEEN  swizzled at 13, 6                            b7926d48
 SEEN  swizzled 8 x 32 at 5, 21                     06e1bc97
-SEEN  tiled 64 x 64                03e00000 8c03f03f address  80000000
+SEEN  tiled 64 x 64                03e00090 8c03f03f address  80000000
 SEEN  tiled at 37, 35                              f3cea984
-SEEN  linear 13 x 9                03e00000 6c00c008 address  80000000
+SEEN  linear 13 x 9                03e00090 6c00c008 address  80000000
 SEEN  linear 13 x 9 at 3, 2                        b08b6641
-SEEN  strided 13 x 9, 80 bytes     00040600 cc00c008 address  80000000
+SEEN  strided 13 x 9, 80 bytes     00040690 cc00c008 address  80000000
 SEEN  strided at 3, 2                              502b06e1
 SEEN  its stride                                   00000050
-SEEN  blocks, format 85000000                      ffd6713d
+SEEN  blocks, format 85000000                      ffd6723e
 SEEN  blocks, format 86000000                      446b4131
-SEEN  blocks, format 87000000                      486b4131
-SEEN  before setting anything      03e00000 6c00f007 address  80000000
+SEEN  blocks, format 87000000                      496b4131
+SEEN  before setting anything      03e00090 6c00f007 address  80000000
 SEEN  filtering unless asked                       441ffad5
-SEEN  both filters linear          03e01400 6c00f007 address  80000000
+SEEN  both filters linear          03e01490 6c00f007 address  80000000
 SEEN  half way between two                         7a55b08b
 SEEN  address mode 0, beyond the right             b08b6641
 SEEN  address mode 0, before the left              e4bf9a75
-SEEN  address mode 1, beyond the right             e4bf9a75
-SEEN  address mode 1, before the left              b08b6641
+SEEN  address mode 1, beyond the right             b08b6641
+SEEN  address mode 1, before the left              e4bf9a75
 SEEN  address mode 2, beyond the right             a07b5631
 SEEN  address mode 2, before the left              f4cfaa85
 SEEN  address mode 3, beyond the right             a07b5631
-SEEN  address mode 3, before the left              f4cfaa85
-SEEN  address mode 7, beyond the right             00000000
-SEEN  address mode 7, before the left              00000000
-SEEN  address mode 7               03e001f8 6c00f007 address  80000000
+SEEN  address mode 3, before the left              b08b6641
+SEEN  address mode 7, beyond the right             a07b5631
+SEEN  address mode 7, before the left              b08b6641
+SEEN  address mode 7               03e000d8 6c00f007 address  80000000
+SEEN  mode 0, tiled    00000000  3b16f1cc 6f4a2500 7f5a3510
+SEEN  mode 0, swizzled 00000000  8c67421d 4f2a05e0 c49f7a55
+SEEN  mode 1, tiled    805b0003  2b06e1bc 7f5a3510 2b06e1bc
+SEEN  mode 1, swizzled 00000000  4f2a05e0 8c67421d 17f2cda8
+SEEN  mode 2, tiled    00000000  2b06e1bc 7f5a3510 2b06e1bc
+SEEN  mode 2, swizzled 00000000  17f2cda8 c49f7a55 17f2cda8
+SEEN  mode 3, tiled    00000000  2b06e1bc 3b16f1cc 2b06e1bc
+SEEN  mode 3, swizzled 00000000  17f2cda8 8c67421d 17f2cda8
+SEEN  mode 4, tiled    805b0003  2b06e1bc 7f5a3510 2b06e1bc
+SEEN  mode 4, swizzled 00000000  8c67421d 4f2a05e0 c49f7a55
+SEEN  mode 5, tiled    805b0003  2b06e1bc 7f5a3510 2b06e1bc
+SEEN  mode 5, swizzled 00000000  00000000 00000000 00000000
+SEEN  mode 6, tiled    805b0003  2b06e1bc 7f5a3510 2b06e1bc
+SEEN  mode 6, swizzled 00000000  17f2cda8 c49f7a55 17f2cda8
+SEEN  mode 7, tiled    805b0003  2b06e1bc 7f5a3510 2b06e1bc
+SEEN  mode 7, swizzled 00000000  00000000 00000000 00000000
 PASS  a program with bones
 SEEN  half bone 16, half bone 8: from              00000018
 SEEN  to                                           00000027
@@ -125,8 +141,8 @@ SEEN  2 samples: pixels in it whole                00000574
 SEEN  2 samples: pixels in its edges               00000084
 SEEN  2 samples: pixels in all, by weight          000005b7
 PASS  2 samples: an edge has shades
-SEEN  2 samples: covered, moving across            00011112
-SEEN  2 samples: covered, moving down              00011112
+SEEN  2 samples: covered, moving across            01111222
+SEEN  2 samples: covered, moving down              01111222
 PASS  4 samples: a target
 PASS  4 samples: a program
 SEEN  4 samples: what was there before             ff000040
@@ -135,16 +151,16 @@ SEEN  4 samples: pixels in it whole                00000574
 SEEN  4 samples: pixels in its edges               00000084
 SEEN  4 samples: pixels in all, by weight          000005b7
 PASS  4 samples: an edge has shades
-SEEN  4 samples: covered, moving across            01122224
-SEEN  4 samples: covered, moving down              01122224
+SEEN  4 samples: covered, moving across            01122334
+SEEN  4 samples: covered, moving down              01122334
 SEEN  copy 0, rows, 64 x 64            first      0 right      1 below     40
 SEEN  copy 1, rows, 64 x 64            first   1000 right   1001 below   1020
 SEEN  copy 2, rows, 64 x 64            first   1400 right   1401 below   1410
 SEEN  copy 3, rows, 64 x 64            first   1500 right   1501 below   1508
 SEEN  copy 0, rows, 48 x 24            first      0 right      1 below     30
-SEEN  copy 1, rows, 48 x 24            first    480 right    481 below    498
-SEEN  copy 2, rows, 48 x 24            first    5a0 right    5a1 below    5b0
-SEEN  copy 3, rows, 48 x 24            first    600 right    601 below    608
+SEEN  copy 1, rows, 48 x 24            first     31 right     33 below     91
+SEEN  copy 2, rows, 48 x 24            first    819 right    81b below    849
+SEEN  copy 3, rows, 48 x 24            first    a11 right    a13 below    a31
 SEEN  copy 0, swizzled, 32 x 32        first      0 right      2 below      1
 SEEN  copy 1, swizzled, 32 x 32        first    400 right    402 below    401
 SEEN  copy 2, swizzled, 32 x 32        first    500 right    502 below    501
@@ -153,12 +169,9 @@ SEEN  copy 0, swizzled, 33 x 20        first      0 right      2 below      1
 SEEN  copy 1, swizzled, 33 x 20        first    800 right    802 below    801
 SEEN  copy 2, swizzled, 33 x 20        first    a00 right    a02 below    a01
 SEEN  copy 3, swizzled, 33 x 20        first    a80 right    a82 below    a81
-SEEN  copy 0, tiled, 64 x 64           first      0 right      1 below     20
-SEEN  copy 1, tiled, 64 x 64           first   1000 right   1001 below   1020
-SEEN  copy 2, tiled, 64 x 64           first   1400 right   1401 below   1420
-SEEN  copy 3, tiled, 64 x 64           first   1800 right   1801 below   1820
-SEEN  4 copies                     03e60000 0c050005 address  80000000
-SEEN  asked for 0 copies           03e00000 0c050005 address  80000000
+SEEN  tiled, 64 x 64                               805b0003
+SEEN  4 copies                     03e60090 0c050005 address  80000000
+SEEN  asked for 0 copies           03fe0090 0c050005 address  80000000
 SEEN  asked for 0 copies, at half size             ff000003
 SEEN  half size, filter 0, between copies 0        ff00040f
 SEEN  half size, filter 0, between copies 1        ff00040f
@@ -192,22 +205,41 @@ PASS  twelve frames take twelve frames
 PASS  a message pipe
 SEEN  send 3, mode 1                               00000000
 SEEN    sent                                       00000003
-SEEN  ask for 5, mode 1                            00000000
+SEEN  ask for 5, mode 1                            80028005
 SEEN    got                                        00000003
 SEEN  empty, for a millisecond                     80028005
-SEEN  empty, without waiting                       800281e2
-SEEN  a reader that waited                         00000378
+SEEN  empty, without waiting                       80028223
+SEEN  a reader that waited                         80028005
+SEEN  ask for 5 of 3, mode 0     00000000 got 3 free 4096
+SEEN  ask for 5 of 3, mode 1     80028005 got 3 free 4096
+SEEN  ask for 5 of 3, mode 4     80020010 got 119 free 4093
+SEEN  ask for 5 of 3, mode 5     80020010 got 119 free 4093
+SEEN  ask for 5 of 3, mode 16    00000000 got 119 free 4093
+SEEN  ask for 5 of 3, mode 17    00000000 got 119 free 4093
+SEEN  ask for 5 of 3, mode 20    80020010 got 119 free 4093
 PASS  sceKernelGetSemaInfo
 PASS  a small heap
 PASS  a small heap, emptied
-PASS  sceNetInit
-PASS  a datagram to ourselves
-SEEN  nothing to read                              80410123
-PASS  a connection, quiet
-PASS  a connection, speaking
-PASS  a connection, closed
 PASS  a message box
 PASS  the answer was No
 PASS  the keyboard
 PASS  Vita was typed
-30 passed, 0 failed
+SEEN  sceNetInit                                   00000000
+SEEN  sceNetCtlInit                                00000000
+SEEN  connected?                                   00000003
+PASS  two datagram sockets
+SEEN  bind                                         00000000
+SEEN  send 5 to ourselves                          00000005
+SEEN  receive them                                 00000005
+SEEN  the first letter                             00000068
+SEEN  nothing to read                              80410123
+SEEN  bind                                         00000000
+SEEN  listen                                       00000000
+SEEN  connect                                      00000000
+PASS  accept
+SEEN  watch it                                     00000000
+SEEN  quiet                                        00000000
+SEEN  speaking                                     00000001
+SEEN  receive 4                                    00000004
+SEEN  closed                                       00000000
+27 passed, 0 failed

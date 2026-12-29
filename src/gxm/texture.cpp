@@ -21,7 +21,7 @@ u32 bits_per_pixel(u32 b) {
 }
 static bool blocks(u32 b) { return b >= UBC1 && b <= SBC5; }
 static u32 pow2(u32 v) { u32 p = 1; while (p < v) p <<= 1; return p; }
-// Textures that aren't powers of two across are kept as if they were, and each level is half of that.
+// As a real Vita has them (tests/graphics). Swizzled textures that aren't powers of two across are kept as if they were, and each level is half of that.
 static u32 row_pixels(const Texture& t, u32 w, u32 n) {
     switch (t.type()) { case Texture::Linear: return (w + 7) & ~7u; case Texture::Tiled: return (w + 31) & ~31u; case Texture::Swizzled: case Texture::Cube: return w; case Texture::LinearStrided: return w; default: return std::max(1u, pow2(t.width()) >> n); }
 }
@@ -33,7 +33,8 @@ std::vector<Level> levels(const Texture& t) {
     for (u32 n = 0; n < t.mips() && (!n || W >> n || H >> n); n++) {
         u32 w = std::max(1u, W >> n), h = std::max(1u, H >> n), row = row_pixels(t, w, n), rows = column_pixels(t, h, n);
         u32 bytes = t.type() == Texture::LinearStrided ? t.stride() * h : blocks(t.base()) ? (row + 3) / 4 * ((rows + 3) / 4) * b * 2 : u32((u64(row) * rows * b + 7) / 8);
-        r.push_back({w, h, at, bytes}); at += bytes;
+        r.push_back({w, h, at, bytes});
+        at += t.type() == Texture::Linear && !blocks(t.base()) ? u32((u64(pow2(W) >> n ? pow2(W) >> n : 1) * std::max(1u, pow2(H) >> n) * b + 7) / 8) : bytes; // (room for a power of two, though its rows are only as long as they need)
     }
     return r;
 }
@@ -100,15 +101,15 @@ static u32 texel(u32 b, u32 sw, const u8* p) {
 // S3TC and friends: 4 x 4 blocks
 static void alpha_block(const u8* p, u8 (&a)[16]) {
     u32 v[8] = {p[0], p[1]}; u64 bits = 0; for (int i = 0; i < 6; i++) bits |= u64(p[2 + i]) << (i * 8);
-    if (v[0] > v[1]) for (u32 i = 1; i < 7; i++) v[i + 1] = ((7 - i) * v[0] + i * v[1]) / 7; else { for (u32 i = 1; i < 5; i++) v[i + 1] = ((5 - i) * v[0] + i * v[1]) / 5; v[6] = 0; v[7] = 255; }
+    if (v[0] > v[1]) for (u32 i = 1; i < 7; i++) v[i + 1] = ((7 - i) * v[0] + i * v[1] + 3) / 7; else { for (u32 i = 1; i < 5; i++) v[i + 1] = ((5 - i) * v[0] + i * v[1] + 2) / 5; v[6] = 0; v[7] = 255; }
     for (int i = 0; i < 16; i++) a[i] = u8(v[bits >> (i * 3) & 7]);
 }
 static void colour_block(const u8* p, bool four, u32 (&o)[16]) {
     u16 c0, c1; u32 bits; std::memcpy(&c0, p, 2); std::memcpy(&c1, p + 2, 2); std::memcpy(&bits, p + 4, 4);
     u32 a[3] = {x5(c0 >> 11), x6(c0 >> 5), x5(c0)}, b[3] = {x5(c1 >> 11), x6(c1 >> 5), x5(c1)}, c[4];
     c[0] = rgba(a[0], a[1], a[2], 255); c[1] = rgba(b[0], b[1], b[2], 255);
-    if (four || c0 > c1) { c[2] = rgba((2 * a[0] + b[0]) / 3, (2 * a[1] + b[1]) / 3, (2 * a[2] + b[2]) / 3, 255); c[3] = rgba((a[0] + 2 * b[0]) / 3, (a[1] + 2 * b[1]) / 3, (a[2] + 2 * b[2]) / 3, 255); }
-    else { c[2] = rgba((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, 255); c[3] = 0; }
+    if (four || c0 > c1) { c[2] = rgba((2 * a[0] + b[0] + 1) / 3, (2 * a[1] + b[1] + 1) / 3, (2 * a[2] + b[2] + 1) / 3, 255); c[3] = rgba((a[0] + 2 * b[0] + 1) / 3, (a[1] + 2 * b[1] + 1) / 3, (a[2] + 2 * b[2] + 1) / 3, 255); }
+    else { c[2] = rgba((a[0] + b[0] + 1) / 2, (a[1] + b[1] + 1) / 2, (a[2] + b[2] + 1) / 2, 255); c[3] = 0; }
     for (int i = 0; i < 16; i++) o[i] = c[bits >> (i * 2) & 3];
 }
 bool decode(const Memory& m, const Texture& t, u32 face, const Level& l, u32 n, u32* out) {

@@ -19,12 +19,19 @@
 #include <psp2/message_dialog.h>
 #include <psp2/ime_dialog.h>
 #include <psp2/net/net.h>
+#include <psp2/net/netctl.h>
 #include <psp2/sysmodule.h>
 #include "screen.h"
 #include "programs.h"
 
-static int passed, failed; static std::string report;
-static void out(const char* f, ...) { char b[256]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); report += b; report += "\n"; screen_line(b); sceClibPrintf("%s\n", b); }
+static int passed, failed; 
+// Every line's saved as it comes, in case the next thing is a crash. If nothing comes for a while, something's stuck, and that's the end of it.
+static volatile unsigned lines; static volatile bool patient;
+static void keep(const char* b, bool first = false) { int f = sceIoOpen("ux0:data/vitamink-graphics/results.txt", SCE_O_WRONLY | SCE_O_CREAT | (first ? SCE_O_TRUNC : SCE_O_APPEND), 0777); if (f >= 0) { sceIoWrite(f, b, strlen(b)); sceIoClose(f); } }
+static void out(const char* f, ...) { char b[256]; va_list a; va_start(a, f); vsnprintf(b, sizeof b - 1, f, a); va_end(a); screen_line(b); sceClibPrintf("%s\n", b); strcat(b, "\n"); keep(b); lines = lines + 1; }
+static int watch(SceSize, void*) {
+    unsigned last = lines; for (int quiet = 0;; quiet++) { sceKernelDelayThread(1000000); if (last != lines || patient) { last = lines; quiet = 0; } if (quiet == 20) { out("STUCK: nothing for 20 seconds, so stopping"); sceKernelDelayThread(3000000); sceKernelExitProcess(0); } }
+}
 static void check(const char* name, bool ok) { ok ? passed++ : failed++; out("%s  %s", ok ? "PASS" : "FAIL", name); }
 static void seen(const char* name, unsigned v) { out("SEEN  %-44s %08x", name, v); }
 
@@ -41,11 +48,15 @@ static void on_flip(const void* d) { flip_data = *static_cast<const unsigned*>(d
 
 struct ColorVertex { float x, y; unsigned color; }; struct TextureVertex { float x, y, u, v; float r, g, b, a; };
 static SceGxmVertexProgram *clear_vp, *color_vp, *texture_vp; static SceGxmFragmentProgram *clear_fp, *color_fp, *texture_fp, *add_fp, *blend_fp, *sub_fp, *red_fp, *max_fp;
-static SceGxmShaderPatcherId id_of(const unsigned char* g) { SceGxmShaderPatcherId i; sceGxmShaderPatcherRegisterProgram(patcher, (const SceGxmProgram*)g, &i); return i; }
+static int trouble(const char* what, int r) { if (r) out("SEEN  %-44s %08x", what, r); return r; }
+static SceGxmShaderPatcherId id_of(const unsigned char* g) { // each one's told to the patcher once
+    static std::vector<std::pair<const unsigned char*, SceGxmShaderPatcherId>> known; for (auto& k : known) if (k.first == g) return k.second;
+    SceGxmShaderPatcherId i = nullptr; if (!trouble("a shader that isn't wanted", sceGxmProgramCheck((const SceGxmProgram*)g)) && !trouble("a shader the patcher won't have", sceGxmShaderPatcherRegisterProgram(patcher, (const SceGxmProgram*)g, &i))) known.push_back({g, i}); return i;
+}
 static unsigned reg(const unsigned char* g, const char* n) { return sceGxmProgramParameterGetResourceIndex(sceGxmProgramFindParameterByName((const SceGxmProgram*)g, n)); }
 static SceGxmFragmentProgram* fragment(const unsigned char* g, const unsigned char* v, unsigned mask, unsigned func, unsigned src, unsigned dst) {
     SceGxmBlendInfo b{}; b.colorMask = mask; b.colorFunc = b.alphaFunc = func; b.colorSrc = b.alphaSrc = src; b.colorDst = b.alphaDst = dst;
-    SceGxmFragmentProgram* f = nullptr; sceGxmShaderPatcherCreateFragmentProgram(patcher, id_of(g), SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_MULTISAMPLE_NONE, func == 99 ? nullptr : &b, (const SceGxmProgram*)v, &f); return f;
+    SceGxmFragmentProgram* f = nullptr; char n[64]; snprintf(n, sizeof n, "no program: mask %x func %d from %d onto %d", mask, func, src, dst); trouble(n, sceGxmShaderPatcherCreateFragmentProgram(patcher, id_of(g), SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_MULTISAMPLE_NONE, func == 99 ? nullptr : &b, (const SceGxmProgram*)v, &f)); return f;
 }
 static void start() {
     SceGxmInitializeParams ip{}; ip.displayQueueMaxPendingCount = 2; ip.displayQueueCallback = on_flip; ip.displayQueueCallbackDataSize = 4; ip.parameterBufferSize = SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE;
@@ -67,15 +78,15 @@ static void start() {
     indices = (unsigned short*)gpu(512, 64); for (int i = 0; i < 256; i++) indices[i] = i;
 
     SceGxmVertexAttribute a[3]{}; SceGxmVertexStream s{};
-    a[0] = {0, 0, SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, (unsigned short)reg(clear_v, "aPosition")}; s = {8, SCE_GXM_INDEX_SOURCE_INDEX_16BIT}; sceGxmShaderPatcherCreateVertexProgram(patcher, id_of(clear_v), a, 1, &s, 1, &clear_vp);
-    a[0] = {0, 0, SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, (unsigned short)reg(color_v, "aPosition")}; a[1] = {0, 8, SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4, (unsigned short)reg(color_v, "aColor")}; s.stride = sizeof(ColorVertex); sceGxmShaderPatcherCreateVertexProgram(patcher, id_of(color_v), a, 2, &s, 1, &color_vp);
+    a[0] = {0, 0, SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, (unsigned short)reg(clear_v, "aPosition")}; s = {8, SCE_GXM_INDEX_SOURCE_INDEX_16BIT}; trouble("no vertex program: clear_vp", sceGxmShaderPatcherCreateVertexProgram(patcher, id_of(clear_v), a, 1, &s, 1, &clear_vp));
+    a[0] = {0, 0, SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, (unsigned short)reg(color_v, "aPosition")}; a[1] = {0, 8, SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4, (unsigned short)reg(color_v, "aColor")}; s.stride = sizeof(ColorVertex); trouble("no vertex program: color_vp", sceGxmShaderPatcherCreateVertexProgram(patcher, id_of(color_v), a, 2, &s, 1, &color_vp));
     a[0] = {0, 0, SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, (unsigned short)reg(texture_v, "aPosition")}; a[1] = {0, 8, SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, (unsigned short)reg(texture_v, "aTexcoord")}; a[2] = {0, 16, SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, (unsigned short)reg(texture_v, "aColor")}; s.stride = sizeof(TextureVertex);
-    sceGxmShaderPatcherCreateVertexProgram(patcher, id_of(texture_v), a, 3, &s, 1, &texture_vp);
+    trouble("no vertex program: texture_vp", sceGxmShaderPatcherCreateVertexProgram(patcher, id_of(texture_v), a, 3, &s, 1, &texture_vp));
     clear_fp = fragment(clear_f, clear_v, 0, 99, 0, 0); color_fp = fragment(color_f, color_v, 0, 99, 0, 0); texture_fp = fragment(texture_f, texture_v, 0, 99, 0, 0);
     add_fp = fragment(color_f, color_v, SCE_GXM_COLOR_MASK_ALL, SCE_GXM_BLEND_FUNC_ADD, SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FACTOR_ONE);
     blend_fp = fragment(color_f, color_v, SCE_GXM_COLOR_MASK_ALL, SCE_GXM_BLEND_FUNC_ADD, SCE_GXM_BLEND_FACTOR_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
     sub_fp = fragment(color_f, color_v, SCE_GXM_COLOR_MASK_ALL, SCE_GXM_BLEND_FUNC_SUBTRACT, SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FACTOR_ONE);
-    max_fp = fragment(color_f, color_v, SCE_GXM_COLOR_MASK_ALL, SCE_GXM_BLEND_FUNC_MAX, SCE_GXM_BLEND_FACTOR_ZERO, SCE_GXM_BLEND_FACTOR_ZERO);
+    max_fp = fragment(color_f, color_v, SCE_GXM_COLOR_MASK_ALL, SCE_GXM_BLEND_FUNC_MAX, SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FACTOR_ONE);
     red_fp = fragment(color_f, color_v, SCE_GXM_COLOR_MASK_R | SCE_GXM_COLOR_MASK_A, SCE_GXM_BLEND_FUNC_NONE, 0, 0);
     check("shader programs", clear_vp && color_vp && texture_vp && clear_fp && color_fp && texture_fp && add_fp && blend_fp && sub_fp && max_fp && red_fp);
 }
@@ -129,7 +140,7 @@ static void drawing() {
     fill(0); begin(); box(-1, -1, 1, 1, 0xFF0000FF); box(-1, -1, 1, 1, 0xFF00FF00); end(); seen("the same distance again, with LESS_EQUAL", at(32, 32));
 
     struct { const char* n; SceGxmFragmentProgram* f; } b[] = {{"add", add_fp}, {"blend by alpha", blend_fp}, {"subtract", sub_fp}, {"the larger", max_fp}, {"red and alpha only", red_fp}};
-    for (auto& t : b) { fill(0x40302010); begin(); box(-1, -1, 1, 1, 0x80C08020, t.f); end(); char n[64]; snprintf(n, sizeof n, "20 80 C0 80 onto 10 20 30 40: %s", t.n); seen(n, at(32, 32)); }
+    for (auto& t : b) { if (!t.f) continue; fill(0x40302010); begin(); box(-1, -1, 1, 1, 0x80C08020, t.f); end(); char n[64]; snprintf(n, sizeof n, "20 80 C0 80 onto 10 20 30 40: %s", t.n); seen(n, at(32, 32)); }
     const struct { const char* n; unsigned f; int px; } fm[] = {{"ARGB", SCE_GXM_COLOR_FORMAT_U8U8U8U8_ARGB, 4}, {"RGBA", SCE_GXM_COLOR_FORMAT_U8U8U8U8_RGBA, 4}, {"BGRA", SCE_GXM_COLOR_FORMAT_U8U8U8U8_BGRA, 4}, {"565 BGR", SCE_GXM_COLOR_FORMAT_U5U6U5_BGR, 2}, {"565 RGB", SCE_GXM_COLOR_FORMAT_U5U6U5_RGB, 2}, {"1555 ABGR", SCE_GXM_COLOR_FORMAT_U1U5U5U5_ABGR, 2}, {"5551 RGBA", SCE_GXM_COLOR_FORMAT_U5U5U5U1_RGBA, 2}, {"4444 ABGR", SCE_GXM_COLOR_FORMAT_U4U4U4U4_ABGR, 2}, {"4444 RGBA", SCE_GXM_COLOR_FORMAT_U4U4U4U4_RGBA, 2}};
     for (auto& t : fm) { fill(0); begin(t.f); clear(0.2f, 0.4f, 0.8f, 1); end(); char n[64]; snprintf(n, sizeof n, ".2 .4 .8 1 drawn as %s", t.n); seen(n, t.px == 2 ? ((unsigned short*)image)[0] : image[0]); }
     for (int t = 0; t < 3; t++) { fill(0); begin(SCE_GXM_COLOR_FORMAT_U8U8U8U8_ABGR, (SceGxmColorSurfaceType)(t << 26)); shape(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, {{-1, 1, 0xFF000000}, {1, 1, 0xFF0000FF}, {-1, -1, 0xFF00FF00}, {1, -1, 0xFF00FFFF}}); end(); seen(t == 0 ? "a slope of colours, in rows: pixel 100" : t == 1 ? "... in tiles: pixel 100" : "... swizzled: pixel 100", image[100]); }
@@ -162,6 +173,7 @@ static void textures() {
     sceGxmTextureSetMagFilter(&tx, SCE_GXM_TEXTURE_FILTER_POINT); sceGxmTextureSetMinFilter(&tx, SCE_GXM_TEXTURE_FILTER_POINT);
     for (int m = 0; m < 8; m++) { if (m == 4 || m == 5 || m == 6) continue; sceGxmTextureSetUAddrMode(&tx, (SceGxmTextureAddrMode)m); sceGxmTextureSetVAddrMode(&tx, (SceGxmTextureAddrMode)m); char n[64]; snprintf(n, sizeof n, "address mode %d, beyond the right", m); seen(n, sample(19.5f / 16, 2.5f / 8)); snprintf(n, sizeof n, "address mode %d, before the left", m); seen(n, sample(-3.5f / 16, 2.5f / 8)); }
     words("address mode 7");
+    for (int m = 0; m < 8; m++) for (int k = 0; k < 2; k++) { k ? sceGxmTextureInitSwizzled(&tx, pixels, (SceGxmTextureFormat)F, 16, 8, 1) : sceGxmTextureInitTiled(&tx, pixels, (SceGxmTextureFormat)F, 16, 8, 1); sceGxmTextureSetMagFilter(&tx, SCE_GXM_TEXTURE_FILTER_POINT); sceGxmTextureSetMinFilter(&tx, SCE_GXM_TEXTURE_FILTER_POINT); int a = sceGxmTextureSetUAddrMode(&tx, (SceGxmTextureAddrMode)m); unsigned right = sample(19.5f / 16, 2.5f / 8), left = sample(-3.5f / 16, 2.5f / 8), edge = sample(16.2f / 16, 2.5f / 8); out("SEEN  mode %d, %s %08x  %08x %08x %08x", m, k ? "swizzled" : "tiled   ", a, right, left, edge); }
 }
 // Smoothed edges: several samples for each pixel, averaged at the end
 static void smoothing() {
@@ -176,7 +188,7 @@ static void smoothing() {
         snprintf(n, sizeof n, "%d samples: what was there before", S); seen(n, at(62, 2)); snprintf(n, sizeof n, "%d samples: inside", S); seen(n, at(20, 40)); snprintf(n, sizeof n, "%d samples: pixels in it whole", S); seen(n, whole); snprintf(n, sizeof n, "%d samples: pixels in its edges", S); seen(n, part); snprintf(n, sizeof n, "%d samples: pixels in all, by weight", S); seen(n, sum / 255);
         snprintf(n, sizeof n, "%d samples: an edge has shades", S); check(n, part > 40);
         // Where the samples are: a box whose edge moves across a pixel, an eighth at a time
-        unsigned across = 0, down = 0; for (int k = 0; k < 8; k++) { float e = (32 + (k + 0.5f) / 8) / 32 - 1; for (int d = 0; d < 2; d++) { fill(0); sceGxmBeginScene(ctx, 0, rt, nullptr, nullptr, nullptr, &s, &ds); if (d) box(-1, -e, 1, 1, ~0u, fp); else box(-1, -1, e, 1, ~0u, fp); end(); unsigned v = (at(32, 32) & 255) * S / 255; (d ? down : across) = (d ? down : across) << 4 | v; } }
+        unsigned across = 0, down = 0; for (int k = 0; k < 8; k++) { float e = (32 + (k + 0.5f) / 8) / 32 - 1; for (int d = 0; d < 2; d++) { fill(0); sceGxmBeginScene(ctx, 0, rt, nullptr, nullptr, nullptr, &s, &ds); if (d) box(-1, -e, 1, 1, ~0u, fp); else box(-1, -1, e, 1, ~0u, fp); end(); unsigned v = ((at(32, 32) & 255) * S + 128) / 255; (d ? down : across) = (d ? down : across) << 4 | v; } }
         snprintf(n, sizeof n, "%d samples: covered, moving across", S); seen(n, across); snprintf(n, sizeof n, "%d samples: covered, moving down", S); seen(n, down);
     }
 }
@@ -189,7 +201,7 @@ static void mipmaps() {
     unsigned* m = (unsigned*)gpu(0x20000, 4096); texels = (unsigned char*)m; for (int i = 0; i < 0x8000; i++) m[i] = 0xFF000000 | i; const SceGxmTextureFormat F = SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR; char n[64];
     const struct { const char* n; int (*init)(SceGxmTexture*, const void*, SceGxmTextureFormat, unsigned, unsigned, unsigned); int w, h; } kinds[] = {{"rows, 64 x 64", sceGxmTextureInitLinear, 64, 64}, {"rows, 48 x 24", sceGxmTextureInitLinear, 48, 24}, {"swizzled, 32 x 32", sceGxmTextureInitSwizzled, 32, 32}, {"swizzled, 33 x 20", sceGxmTextureInitSwizzledArbitrary, 33, 20}, {"tiled, 64 x 64", sceGxmTextureInitTiled, 64, 64}};
     auto plain = [] { sceGxmTextureSetMinFilter(&tx, SCE_GXM_TEXTURE_FILTER_POINT); sceGxmTextureSetMagFilter(&tx, SCE_GXM_TEXTURE_FILTER_POINT); sceGxmTextureSetMipFilter(&tx, SCE_GXM_TEXTURE_MIP_FILTER_DISABLED); };
-    for (auto& k : kinds) { if (k.init(&tx, m, F, k.w, k.h, 4)) { seen(k.n, ~0u); continue; } plain(); for (int l = 0; l < 4; l++) { int w = k.w >> l, h = k.h >> l; quad(w, h); snprintf(n, sizeof n, "copy %d, %s", l, k.n); out("SEEN  %-32s first %6x right %6x below %6x", n, at(0, 0) & 0xFFFFFF, at(1, 0) & 0xFFFFFF, at(0, 1) & 0xFFFFFF); } }
+    for (auto& k : kinds) { if (int bad = k.init(&tx, m, F, k.w, k.h, 4)) { seen(k.n, bad); continue; } plain(); for (int l = 0; l < 4; l++) { int w = k.w >> l, h = k.h >> l; quad(w, h); snprintf(n, sizeof n, "copy %d, %s", l, k.n); out("SEEN  %-32s first %6x right %6x below %6x", n, at(0, 0) & 0xFFFFFF, at(1, 0) & 0xFFFFFF, at(0, 1) & 0xFFFFFF); } }
     sceGxmTextureInitSwizzled(&tx, m, F, 32, 32, 4); words("4 copies"); sceGxmTextureInitSwizzled(&tx, m, F, 32, 32, 0); words("asked for 0 copies"); plain(); quad(16, 16); seen("asked for 0 copies, at half size", at(0, 0));
     for (int f = 0; f < 4; f++) for (int b = 0; b < 2; b++) { sceGxmTextureInitSwizzled(&tx, m, F, 32, 32, 4); plain(); sceGxmTextureSetMinFilter(&tx, (SceGxmTextureFilter)f); sceGxmTextureSetMipFilter(&tx, b ? SCE_GXM_TEXTURE_MIP_FILTER_ENABLED : SCE_GXM_TEXTURE_MIP_FILTER_DISABLED); quad(16, 16); snprintf(n, sizeof n, "half size, filter %d, between copies %d", f, b); seen(n, at(3, 3)); }
     for (int w : {31, 27, 24, 23, 22, 20, 17}) { sceGxmTextureInitSwizzled(&tx, m, F, 32, 32, 4); plain(); quad(w, w); snprintf(n, sizeof n, "32 drawn as %d: which copy?", w); seen(n, (at(0, 0) & 0xFFFFFF) >= 1024); }
@@ -198,7 +210,7 @@ static void mipmaps() {
 // Bones: matrices that the shader reads out of memory for itself
 static void bones() {
     struct Vertex { float p[3], n[3], uv[2]; unsigned char bone[4]; float weight[4]; }; SceGxmVertexAttribute a[5] = {{0, 0, SCE_GXM_ATTRIBUTE_FORMAT_F32, 3, (unsigned short)reg(skinned_lit_v, "a_pos")}, {0, 12, SCE_GXM_ATTRIBUTE_FORMAT_F32, 3, (unsigned short)reg(skinned_lit_v, "a_nrm")}, {0, 24, SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, (unsigned short)reg(skinned_lit_v, "a_uv")}, {0, 32, SCE_GXM_ATTRIBUTE_FORMAT_U8, 4, (unsigned short)reg(skinned_lit_v, "a_bones")}, {0, 36, SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, (unsigned short)reg(skinned_lit_v, "a_weights")}};
-    SceGxmVertexStream s = {sizeof(Vertex), SCE_GXM_INDEX_SOURCE_INDEX_16BIT}; SceGxmVertexProgram* vp = nullptr; sceGxmShaderPatcherCreateVertexProgram(patcher, id_of(skinned_lit_v), a, 5, &s, 1, &vp); SceGxmFragmentProgram* fp = fragment(clear_f, skinned_lit_v, 0, 99, 0, 0); check("a program with bones", vp && fp); if (!vp || !fp) return;
+    SceGxmVertexStream s = {sizeof(Vertex), SCE_GXM_INDEX_SOURCE_INDEX_16BIT}; SceGxmVertexProgram* vp = nullptr; trouble("no vertex program: vp", sceGxmShaderPatcherCreateVertexProgram(patcher, id_of(skinned_lit_v), a, 5, &s, 1, &vp)); SceGxmFragmentProgram* fp = fragment(clear_f, skinned_lit_v, 0, 99, 0, 0); check("a program with bones", vp && fp); if (!vp || !fp) return;
     float* m = (float*)gpu(2048, 256); for (int i = 0; i < 32; i++) { memcpy(m + i * 16, identity, 64); m[i * 16 + 12] = i * 0.0625f; } // bone n moves things n * 2 pixels right
     auto* v = (Vertex*)gpu(4 * sizeof(Vertex)); for (int i = 0; i < 4; i++) v[i] = {{i & 1 ? -0.5f : -1.f, i & 2 ? -0.5f : 0.5f, 0.5f}, {0, 0, 1}, {0, 0}, {16, 8, 31, 0}, {0.5f, 0.5f, 0, 0}};
     fill(0); begin(); sceGxmSetVertexProgram(ctx, vp); sceGxmSetFragmentProgram(ctx, fp); void* u; sceGxmReserveVertexDefaultUniformBuffer(ctx, &u); for (const char* k : {"u_mvp", "u_model"}) sceGxmSetUniformDataF(u, sceGxmProgramFindParameterByName((const SceGxmProgram*)skinned_lit_v, k), 0, 16, identity);
@@ -213,26 +225,35 @@ static void queue() {
 }
 // ---- Other new things: pipes, small heaps, sockets
 static int pipe_id;
-static int pipe_reader(SceSize, void*) { char b[8] = {}; unsigned got = 0; int r = sceKernelReceiveMsgPipe(pipe_id, b, 5, 1, &got, nullptr); return r ? r : (int)(got << 8 | (unsigned char)b[0]); }
+static int pipe_reader(SceSize, void*) { char b[8] = {}; unsigned got = 0, us = 1000000; int r = sceKernelReceiveMsgPipe(pipe_id, b, 5, 1, &got, &us); return r ? r : (int)(got << 8 | (unsigned char)b[0]); }
 static void others() {
     pipe_id = sceKernelCreateMsgPipe("pipe", 0x40, 0xC, 4096, nullptr); check("a message pipe", pipe_id > 0);
     unsigned done = 0; seen("send 3, mode 1", sceKernelSendMsgPipe(pipe_id, (void*)"abc", 3, 1, &done, nullptr)); seen("  sent", done);
     char b[8] = {}; done = 0; unsigned us = 1000; seen("ask for 5, mode 1", sceKernelReceiveMsgPipe(pipe_id, b, 5, 1, &done, &us)); seen("  got", done);
     us = 1000; seen("empty, for a millisecond", sceKernelReceiveMsgPipe(pipe_id, b, 5, 1, &done, &us)); seen("empty, without waiting", sceKernelTryReceiveMsgPipe(pipe_id, b, 5, 1, &done));
     int t = sceKernelCreateThread("reader", pipe_reader, 0x10000100, 0x4000, 0, 0, nullptr), st = 0; sceKernelStartThread(t, 0, nullptr); sceKernelDelayThread(2000); sceKernelSendMsgPipe(pipe_id, (void*)"xyz", 3, 1, &done, nullptr); sceKernelWaitThreadEnd(t, &st, nullptr); sceKernelDeleteThread(t); seen("a reader that waited", st);
+    // What the modes mean: ask for more than there is, each way
+    for (int mode : {0, 1, 4, 5, 0x10, 0x11, 0x14}) { sceKernelTryReceiveMsgPipe(pipe_id, b, 8, 0, &done); sceKernelSendMsgPipe(pipe_id, (void*)"abc", 3, 0, &done, nullptr); us = 1000; done = 0x77; int r = sceKernelReceiveMsgPipe(pipe_id, b, 5, mode, &done, &us); int left = 0; SceKernelMppInfo mi{}; mi.size = sizeof mi; sceKernelGetMsgPipeInfo(pipe_id, &mi); left = mi.freeSize; out("SEEN  %-26s %08x got %d free %d", (std::string("ask for 5 of 3, mode ") + std::to_string(mode)).c_str(), r, done, left); while (sceKernelTryReceiveMsgPipe(pipe_id, b, 1, 0, &done) == 0 && done == 1) {} }
     sceKernelDeleteMsgPipe(pipe_id);
     int s = sceKernelCreateSema("sema", 0, 2, 5, nullptr); sceKernelPollSema(s, 1); SceKernelSemaInfo si{}; si.size = sizeof si; int r = sceKernelGetSemaInfo(s, &si); check("sceKernelGetSemaInfo", !r && si.initCount == 2 && si.currentCount == 1 && si.maxCount == 5 && !strcmp(si.name, "sema")); sceKernelDeleteSema(s);
     void* m = malloc(0x10000); SceClibMspace sp = sceClibMspaceCreate(m, 0x10000); void* x = sceClibMspaceMalloc(sp, 1000), *y = sceClibMspaceMemalign(sp, 256, 500); check("a small heap", x && y && !((uintptr_t)y & 255) && !sceClibMspaceMalloc(sp, 0x20000)); sceClibMspaceFree(sp, x); sceClibMspaceFree(sp, y); check("a small heap, emptied", sceClibMspaceIsHeapEmpty(sp)); sceClibMspaceDestroy(sp); free(m);
 
-    sceSysmoduleLoadModule(SCE_SYSMODULE_NET); static char mem[0x40000]; SceNetInitParam np{mem, sizeof mem, 0}; check("sceNetInit", sceNetInit(&np) == 0);
-    auto address = [](unsigned short port) { SceNetSockaddrIn a{}; a.sin_len = sizeof a; a.sin_family = SCE_NET_AF_INET; a.sin_port = sceNetHtons(port); sceNetInetPton(SCE_NET_AF_INET, "127.0.0.1", &a.sin_addr); return a; };
-    auto A = address(41000), B = address(0); SceNetSockaddr* pa = (SceNetSockaddr*)&A; int u = sceNetSocket("u", SCE_NET_AF_INET, SCE_NET_SOCK_DGRAM, 0), v = sceNetSocket("v", SCE_NET_AF_INET, SCE_NET_SOCK_DGRAM, 0);
-    check("a datagram to ourselves", sceNetBind(u, pa, sizeof A) == 0 && sceNetSendto(v, "hello", 5, 0, pa, sizeof A) == 5 && sceNetRecvfrom(u, b, 8, 0, (SceNetSockaddr*)&B, &(us = sizeof B)) == 5 && !memcmp(b, "hello", 5));
-    int one = 1; sceNetSetsockopt(u, SCE_NET_SOL_SOCKET, SCE_NET_SO_NBIO, &one, 4); seen("nothing to read", sceNetRecv(u, b, 8, 0)); sceNetSocketClose(u); sceNetSocketClose(v);
-    int l = sceNetSocket("l", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0); sceNetSetsockopt(l, SCE_NET_SOL_SOCKET, SCE_NET_SO_REUSEADDR, &one, 4); r = sceNetBind(l, pa, sizeof A) | sceNetListen(l, 1); int c = sceNetSocket("c", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0); r |= sceNetConnect(c, pa, sizeof A); int a = sceNetAccept(l, nullptr, nullptr);
-    int ep = sceNetEpollCreate("e", 0); SceNetEpollEvent ev{}; ev.events = SCE_NET_EPOLLIN; ev.data.u32 = 77; sceNetEpollControl(ep, SCE_NET_EPOLL_CTL_ADD, a, &ev); SceNetEpollEvent got{}; check("a connection, quiet", !r && a >= 0 && sceNetEpollWait(ep, &got, 1, 10000) == 0);
-    sceNetSend(c, "over", 4, 0); check("a connection, speaking", sceNetEpollWait(ep, &got, 1, 1000000) == 1 && got.data.u32 == 77 && sceNetRecv(a, b, 8, 0) == 4 && !memcmp(b, "over", 4));
-    sceNetSocketClose(c); check("a connection, closed", sceNetRecv(a, b, 8, 0) == 0); sceNetSocketClose(a); sceNetSocketClose(l); sceNetEpollDestroy(ep); sceNetTerm();
+}
+static void network() {
+    sceSysmoduleLoadModule(SCE_SYSMODULE_NET); static char mem[0x40000]; SceNetInitParam np{mem, sizeof mem, 0}; int r = sceNetInit(&np); seen("sceNetInit", r); if (r < 0) return; seen("sceNetCtlInit", sceNetCtlInit()); int state = -1; sceNetCtlInetGetState(&state); seen("connected?", state);
+    char b[8] = {}; unsigned size; auto address = [](unsigned short port) { SceNetSockaddrIn a{}; a.sin_len = sizeof a; a.sin_family = SCE_NET_AF_INET; a.sin_port = sceNetHtons(port); sceNetInetPton(SCE_NET_AF_INET, "127.0.0.1", &a.sin_addr); return a; };
+    auto A = address(41000), B = address(0); SceNetSockaddr* pa = (SceNetSockaddr*)&A; int one = 1, soon = 2000000; auto quick = [&](int s) { sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &soon, 4); sceNetSetsockopt(s, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &soon, 4); };
+    int u = sceNetSocket("u", SCE_NET_AF_INET, SCE_NET_SOCK_DGRAM, 0), v = sceNetSocket("v", SCE_NET_AF_INET, SCE_NET_SOCK_DGRAM, 0); check("two datagram sockets", u >= 0 && v >= 0); if (u < 0 || v < 0) return; quick(u);
+    seen("bind", sceNetBind(u, pa, sizeof A)); seen("send 5 to ourselves", sceNetSendto(v, "hello", 5, 0, pa, sizeof A)); size = sizeof B; seen("receive them", sceNetRecvfrom(u, b, 8, 0, (SceNetSockaddr*)&B, &size)); seen("the first letter", b[0]);
+    sceNetSetsockopt(u, SCE_NET_SOL_SOCKET, SCE_NET_SO_NBIO, &one, 4); seen("nothing to read", sceNetRecv(u, b, 8, 0)); sceNetSocketClose(u); sceNetSocketClose(v);
+    int l = sceNetSocket("l", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0), c = sceNetSocket("c", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0), on = -1; sceNetSetsockopt(l, SCE_NET_SOL_SOCKET, SCE_NET_SO_REUSEADDR, &one, 4); quick(l); quick(c);
+    seen("bind", sceNetBind(l, pa, sizeof A)); seen("listen", r = sceNetListen(l, 1)); if (r >= 0) seen("connect", r = sceNetConnect(c, pa, sizeof A));
+    if (r >= 0) { size = sizeof B; on = sceNetAccept(l, (SceNetSockaddr*)&B, &size); check("accept", on >= 0); }
+    if (on >= 0) {
+        int ep = sceNetEpollCreate("e", 0); SceNetEpollEvent ev{}; ev.events = SCE_NET_EPOLLIN; ev.data.u32 = 77; seen("watch it", sceNetEpollControl(ep, SCE_NET_EPOLL_CTL_ADD, on, &ev)); SceNetEpollEvent got{}; seen("quiet", sceNetEpollWait(ep, &got, 1, 10000));
+        sceNetSend(c, "over", 4, 0); seen("speaking", sceNetEpollWait(ep, &got, 1, 1000000)); quick(on); seen("receive 4", sceNetRecv(on, b, 8, 0)); sceNetSocketClose(c); c = -1; seen("closed", sceNetRecv(on, b, 8, 0)); sceNetSocketClose(on); sceNetEpollDestroy(ep); }
+    if (c >= 0) sceNetSocketClose(c);
+    sceNetSocketClose(l); sceNetCtlTerm(); sceNetTerm();
 }
 static void frame() { // the system draws its boxes over whatever this names
     SceCommonDialogUpdateParam u{}; u.renderTarget.colorFormat = SCE_GXM_COLOR_FORMAT_A8B8G8R8; u.renderTarget.surfaceType = SCE_GXM_COLOR_SURFACE_LINEAR; u.renderTarget.width = 960; u.renderTarget.height = 544; u.renderTarget.strideInPixels = 960; u.renderTarget.colorSurfaceData = fb; u.displaySyncObject = sync_a;
@@ -241,7 +262,7 @@ static void frame() { // the system draws its boxes over whatever this names
 static void dialogs() {
     sceGxmMapMemory(fb, 0x200000, SCE_GXM_MEMORY_ATTRIB_RW); static SceCommonDialogConfigParam cc; sceCommonDialogConfigParamInit(&cc); sceCommonDialogSetConfigParam(&cc);
     SceMsgDialogParam p; sceMsgDialogParamInit(&p); SceMsgDialogUserMessageParam um{}; um.buttonType = SCE_MSG_DIALOG_BUTTON_TYPE_YESNO; um.msg = (const SceChar8*)"Please choose No."; p.mode = SCE_MSG_DIALOG_MODE_USER_MSG; p.userMsgParam = &um;
-    check("a message box", sceMsgDialogInit(&p) == 0); while (sceMsgDialogGetStatus() == SCE_COMMON_DIALOG_STATUS_RUNNING) frame();
+    patient = true; check("a message box", sceMsgDialogInit(&p) == 0); while (sceMsgDialogGetStatus() == SCE_COMMON_DIALOG_STATUS_RUNNING) frame();
     SceMsgDialogResult mr{}; sceMsgDialogGetResult(&mr); check("the answer was No", mr.buttonId == SCE_MSG_DIALOG_BUTTON_ID_NO); sceMsgDialogTerm();
     static SceWChar16 title[32], first[32], typed[33]; const char *t = "Type: Vita", *f = "Vit"; for (int i = 0; t[i]; i++) title[i] = t[i]; for (int i = 0; f[i]; i++) first[i] = f[i];
     SceImeDialogParam ip; sceImeDialogParamInit(&ip); ip.supportedLanguages = 0x0001FFFF; ip.languagesForced = SCE_TRUE; ip.title = title; ip.maxTextLength = 32; ip.initialText = first; ip.inputTextBuffer = typed; check("the keyboard", sceImeDialogInit(&ip) == 0);
@@ -249,10 +270,9 @@ static void dialogs() {
     SceImeDialogResult ir{}; sceImeDialogGetResult(&ir); check("Vita was typed", ir.button == SCE_IME_DIALOG_BUTTON_ENTER && typed[0] == 'V' && typed[3] == 'a' && !typed[4]); sceImeDialogTerm();
 }
 int main() {
-    screen_open(); start(); if (!failed) { drawing(); textures(); bones(); smoothing(); mipmaps(); queue(); } others(); dialogs();
-    out("%d passed, %d failed", passed, failed);
-    sceIoMkdir("ux0:data/vitamink-graphics", 0777); int f = sceIoOpen("ux0:data/vitamink-graphics/results.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777); sceIoWrite(f, report.data(), report.size()); sceIoClose(f);
-    out("Saved to ux0:data/vitamink-graphics/results.txt"); out("Press Start to finish.");
+    sceIoMkdir("ux0:data/vitamink-graphics", 0777); keep("", true); screen_open(); out("The drawing is done out of sight: these lines are what it found."); int w = sceKernelCreateThread("watch", watch, 0x10000100, 0x4000, 0, 0, nullptr); sceKernelStartThread(w, 0, nullptr);
+    start(); if (clear_vp && clear_fp && color_vp && color_fp && texture_vp && texture_fp) { drawing(); textures(); bones(); smoothing(); mipmaps(); queue(); } others(); dialogs(); patient = false; network(); patient = true;
+    out("%d passed, %d failed", passed, failed); out("Saved to ux0:data/vitamink-graphics/results.txt"); out("Press Start to finish.");
     for (SceCtrlData c{}; !(c.buttons & SCE_CTRL_START);) { sceCtrlReadBufferPositive(0, &c, 1); sceDisplayWaitVblankStart(); }
     sceKernelExitProcess(0);
 }

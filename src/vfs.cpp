@@ -28,6 +28,7 @@ Vfs::Where Vfs::resolve(const std::string& path) const {
     for (auto d : devs) if (w.dev == d) { w.ok = !data.empty(); w.host = w.rel.empty() ? data / w.dev : data / w.dev / w.rel; }
     w.system = w.dev == "sa0" || w.dev == "vs0";
     std::error_code ec;
+    if (w.ok && w.dev == "ux0") fs::create_directories(data / "ux0/data", ec); // every Vita has one
     if (w.ok && !w.system) fs::create_directories(data / w.dev, ec);
     return w;
 }

@@ -11,7 +11,7 @@ namespace gxm {
 #include "copy.inc"
 // Vulkan is loaded when first wanted: the rest of the emulator runs without it.
 #define GLOBAL_FUNCTIONS(X) X(CreateInstance)
-#define INSTANCE_FUNCTIONS(X) X(DestroyInstance) X(EnumeratePhysicalDevices) X(GetPhysicalDeviceProperties) X(GetPhysicalDeviceFeatures) X(GetPhysicalDeviceMemoryProperties) \
+#define INSTANCE_FUNCTIONS(X) X(DestroyInstance) X(EnumeratePhysicalDevices) X(EnumerateDeviceExtensionProperties) X(GetPhysicalDeviceProperties) X(GetPhysicalDeviceFeatures) X(GetPhysicalDeviceMemoryProperties) \
     X(GetPhysicalDeviceQueueFamilyProperties) X(GetPhysicalDeviceFormatProperties) X(CreateDevice) X(GetDeviceProcAddr)
 #define DEVICE_FUNCTIONS(X) X(DestroyDevice) X(DeviceWaitIdle) X(GetDeviceQueue) X(CreateCommandPool) X(DestroyCommandPool) X(ResetCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) X(QueueSubmit) \
     X(CreateFence) X(DestroyFence) X(WaitForFences) X(ResetFences) X(CreateBuffer) X(DestroyBuffer) X(GetBufferMemoryRequirements) X(BindBufferMemory) X(CreateImage) X(DestroyImage) X(GetImageMemoryRequirements) X(BindImageMemory) \
@@ -127,6 +127,9 @@ private:
         VkPhysicalDeviceFeatures have{}, want{}; vkGetPhysicalDeviceFeatures(phy_, &have); want.fillModeNonSolid = lines_ = have.fillModeNonSolid; want.largePoints = have.largePoints; want.samplerAnisotropy = 0;
         float prio = 1; VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}; qi.queueFamilyIndex = family; qi.queueCount = 1; qi.pQueuePriorities = &prio;
         VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.pEnabledFeatures = &want;
+        static const char* const once = "VK_KHR_sampler_mirror_clamp_to_edge"; u32 en = 0; vkEnumerateDeviceExtensionProperties(phy_, nullptr, &en, nullptr); std::vector<VkExtensionProperties> ex(en); vkEnumerateDeviceExtensionProperties(phy_, nullptr, &en, ex.data());
+        for (auto& x : ex) if (!std::strcmp(x.extensionName, once)) mirror_once_ = true;
+        if (mirror_once_) { di.enabledExtensionCount = 1; di.ppEnabledExtensionNames = &once; }
         check(vkCreateDevice(phy_, &di, nullptr, &dev_), "open the graphics processor");
 #undef X
 #define X(n) vk##n = reinterpret_cast<PFN_vk##n>(vkGetDeviceProcAddr(dev_, "vk" #n)); if (!vk##n) throw Error("Vulkan here lacks vk" #n);
@@ -299,10 +302,10 @@ private:
         c.hash = sum; c.cube = cube; c.made = true; return c;
     }
     VkSampler sampler(const Texture& t) {
-        u32 key = t.u_mode() | t.v_mode() << 3 | (t.mag() & 1) << 6 | (t.min() & 1) << 7 | u32(t.min() == 1 || t.min() == 2) << 8 | u32(t.mips() > 1) << 9 | u32(t.mip_blend()) << 10 | (t.mips() > 1 ? t.w[0] >> 21 & 63 : 0) << 11; VkSampler& s = samplers_[key]; if (s) return s;
+        u32 key = t.u_mode() | t.v_mode() << 3 | (t.mag() & 1) << 6 | (t.min() & 1) << 7 | u32(t.min() == 1 || t.min() == 2) << 8 | u32(t.mips() > 1) << 9 | u32(t.mip_blend()) << 10 | (t.mips() > 1 ? t.w[0] >> 21 & 63 : 0) << 11 | (t.mips() > 1 ? u32(std::lround(-t.bias() * 256)) & 0x1FFF : 0) << 17; VkSampler& s = samplers_[key]; if (s) return s;
         static const VkSamplerAddressMode mode[8] = {VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER};
         VkSamplerCreateInfo i{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO}; i.magFilter = t.mag() & 1 ? VK_FILTER_LINEAR : VK_FILTER_NEAREST; i.minFilter = t.min() == 1 || t.min() == 2 ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-        i.addressModeU = mode[t.u_mode()]; i.addressModeV = mode[t.v_mode()]; i.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; i.maxLod = 0.25f;
+        auto pick = [&](u32 m) { return m == 3 && mirror_once_ ? VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE : mode[m]; }; i.addressModeU = pick(t.u_mode()); i.addressModeV = pick(t.v_mode()); i.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; i.maxLod = 0.25f;
         if (t.mips() > 1) { i.maxLod = VK_LOD_CLAMP_NONE; i.mipmapMode = t.mip_blend() ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST; i.mipLodBias = std::clamp(t.bias(), -max_bias_, max_bias_); }
         i.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
         check(vkCreateSampler(dev_, &i, nullptr, &s), "make a sampler"); return s;
@@ -447,7 +450,7 @@ private:
 
     Memory& mem_; std::function<void(const std::string&)> problem_; std::set<std::string> told_; std::string name_; void* lib_ = nullptr;
     VkInstance inst_{}; VkPhysicalDevice phy_{}; VkDevice dev_{}; VkQueue queue_{}; VkCommandPool pool_{}; VkCommandBuffer cmd_[2]{}; VkFence fence_{}; VkRenderPass pass_[6]{}; VkDescriptorSetLayout set_layout_{}; VkPipelineLayout layout_{};
-    VkPhysicalDeviceMemoryProperties memory_{}; VkFormat depth_format_{}; VkDeviceSize ubo_align_ = 256; u32 ubo_max_ = 16384; float max_bias_ = 2; u32 samples_ok_ = 1; VkPipeline copy_[2]{}; VkSampler plain_{}; bool lines_ = false;
+    VkPhysicalDeviceMemoryProperties memory_{}; VkFormat depth_format_{}; VkDeviceSize ubo_align_ = 256; u32 ubo_max_ = 16384; float max_bias_ = 2; u32 samples_ok_ = 1; bool mirror_once_ = false; VkPipeline copy_[2]{}; VkSampler plain_{}; bool lines_ = false;
     std::map<std::array<u32, 3>, Target> targets_; std::map<std::array<u32, 4>, Cached> textures_; std::map<u32, VkSampler> samplers_; std::map<u64, VkShaderModule> modules_; std::map<u64, std::string> why_; std::map<std::array<u64, 5>, VkPipeline> pipelines_;
     std::vector<Buffer> chunks_; size_t chunk_ = 0; std::vector<VkDescriptorPool> pools_; size_t pool_i_ = 0;
     Scene scene_; Target* target_ = nullptr; u64 scene_n_ = 0; u32 samples_ = 1; bool open_ = false; VkPipeline bound_pipeline_{}; VkDescriptorSet set_{}; std::vector<u64> set_key_;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Textures and drawing surfaces as the Vita keeps them in memory, to and from plain RGBA.
 #pragma once
+#include <cmath>
+#include <algorithm>
 #include "../memory.h"
 
 namespace gxm {
@@ -24,7 +26,8 @@ struct Texture {
     u32 min() const { return type() == LinearStrided ? mag() : w[0] >> 10 & 3; }
     u32 mips() const { u32 n = type() == LinearStrided ? 0 : w[0] >> 17 & 15; return n == 15 ? 1 : n + 1; } // (asked for none at all, it's 15)
     bool mip_blend() const { return type() != LinearStrided && (w[0] >> 9 & 1); }
-    float bias() const { return type() == LinearStrided ? 0 : float(i32(w[0] >> 21 & 63) - 31) / 8; }
+    // The Vita reckons how much smaller a texture's drawn from the power of two below its size.
+    float bias() const { if (type() == LinearStrided) return 0; u32 n = std::max(width(), height()), p = 1; while (p * 2 <= n) p *= 2; return float(i32(w[0] >> 21 & 63) - 31) / 8 + std::log2(float(p) / float(n)); }
     bool cube() const { return type() == Cube || type() == CubeArbitrary; }
 };
 struct Level { u32 width, height, at, bytes; }; // one size of a texture

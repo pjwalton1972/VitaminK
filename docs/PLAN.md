@@ -59,17 +59,19 @@ VitaGXM's five samples run: a lit cube, 300 moving blocks, sprites, video and sh
 
 Smoothed edges: the scene is drawn with two or four samples for each pixel (four, where the device has no two), and averaged at the end. Still to do: pictures and distances that keep every sample.
 
-Mipmaps: each smaller copy follows the one before; faces of cubes then start every 2048 bytes. How textures that aren't powers of two are laid out, when the smaller copies are used, and what the detail bias means, are our best guess until `tests/graphics` has been run on a real Vita.
+Mipmaps: each smaller copy follows the one before; faces of cubes then start every 2048 bytes. The layouts, and when each copy is used, are as `tests/graphics` found them on a real Vita (`tests/graphics/vita.txt`), but for cubes. Two differences remain: the Vita reckons sizes a little more roughly between copies, and leaves odd values in the parts of a colour that a texture doesn't have.
 
 Also still to do: 16-bit float surfaces, and textures in vertex shaders.
 
 # Text
 
-ScePvf and ScePgf are both our own (`src/hle/fonts`), drawn with FreeType. They use the fonts in `sa0:data/font/pvf`, which are ordinary outline fonts under another name, and otherwise whatever the device has. `src/import` looks through a folder for them, checks each file by what's in it, and copies in the good ones. It also keeps the older `.pgf` fonts and decrypted copies of `libpgf` and `libpvf`, which nothing uses yet.
+ScePvf and ScePgf are both our own (`src/hle/fonts`). ScePvf's fonts (`sa0:data/font/pvf`) are ordinary outline fonts under another name, drawn with FreeType. ScePgf's (`sa0:data/font/pgf`) are Sony's older kind, small pictures of each letter, read by `src/pgf`; Korean syllables there are made of up to three others. Without a Vita's fonts, both use whatever the device has.
 
-Still to do: reading `.pgf` fonts, whose letters are pictures, so text through ScePgf is the right size but not the same shapes; shadows; and vertical writing's own letter forms.
+`src/import` looks through a folder for them, checks each file by opening it, and copies in the good ones. It also keeps decrypted copies of `libpgf` and `libpvf`, which nothing uses yet.
 
-`tests/text` writes its measurements to a file. Until a real Vita's have been compared, the sizes, the rounding, and what each font's called are all our best guess.
+`tests/text` writes its measurements to a file, and `tests/text/vita.txt` is a real Vita's. With the same fonts ours agrees with it on every size, position and name; the shading of ScePvf's letters is within 2%.
+
+Still to do: shadows, positions between pixels for the older fonts, and vertical writing's own letter forms.
 
 # First big target: RetroBeeb
 

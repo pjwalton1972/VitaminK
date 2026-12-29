@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "import.h"
 #include "formats.h"
+#include "pgf.h"
 #include <algorithm>
 #include <filesystem>
 #include <set>
@@ -39,7 +40,7 @@ SystemFiles look_through(const std::string& folder) {
         std::string name = p.filename().string(), n = lower(name), ext = lower(p.extension().string()), stem = lower(p.stem().string()); std::error_code x; u64 size = fs::file_size(p, x);
         if (x || !size || size > 64 << 20) { r.unreadable.push_back(name); continue; }
         if (ext == ".pvf" || ext == ".pgf") {
-            Bytes b = start_of(p, 16); bool pvf = ext == ".pvf", good = pvf ? usable(p) : b.size() >= 8 && !std::memcmp(&b[4], "PGF0", 4);
+            bool pvf = ext == ".pvf", good = pvf && usable(p); if (!pvf) try { Pgf(std::make_shared<Bytes>(start_of(p, size_t(size)))); good = true; } catch (const Error&) {}
             if (!good) { r.unreadable.push_back(name); continue; }
             if (!have.insert(n).second) continue;
             (pvf ? r.fonts : r.old_fonts).push_back({p.string(), std::string("sa0/data/font/") + (pvf ? "pvf/" : "pgf/") + n});
@@ -71,7 +72,7 @@ std::string import_folder(const std::string& folder, const std::string& data) {
     const std::vector<SystemFiles::Item>* sets[3] = {&i.fonts, &i.old_fonts, &i.modules};
     for (int k = 0; k < 3; k++) for (auto& it : *sets[k]) if (keep(it, data)) kept[k]++; else lost.push_back(fs::path(it.from).filename().string());
     if (kept[0]) say("Fonts: " + count(kept[0], "is", "are") + " in and ready to use (" + languages(i, true) + ").");
-    if (kept[1]) say("Older fonts (.pgf): " + count(kept[1], "is", "are") + " in. They're kept for later: the newer ones stand in for them now.");
+    if (kept[1]) say("Older fonts (.pgf): " + count(kept[1], "is", "are") + " in and ready to use.");
     if (kept[2]) say("System modules: " + count(kept[2], "is", "are") + " in, decrypted. They're kept for later: VitaminK has its own for now.");
     if (!i.encrypted.empty()) say("Still encrypted: " + names(i.encrypted) + ". Those need decrypting on your Vita first. Text works without them.");
     if (!i.unreadable.empty()) say("Not what they should be, so left alone: " + names(i.unreadable) + ".");
@@ -85,7 +86,7 @@ std::string imported(const std::string& data) {
     SystemFiles i = look_through(data + "/sa0/data/font"), m = look_through(data + "/vs0/sys/external"); std::string s;
     if (i.fonts.empty()) s = "No fonts from a Vita yet, so programs' text uses this device's own.";
     else s = count(i.fonts.size(), "font", "fonts") + " from your Vita (" + languages(i, true) + ").";
-    if (!i.old_fonts.empty()) s += "\n" + count(i.old_fonts.size(), "older font", "older fonts") + ", kept for later.";
+    if (!i.old_fonts.empty()) s += "\n" + count(i.old_fonts.size(), "older font", "older fonts") + ".";
     if (!m.modules.empty()) s += "\n" + count(m.modules.size(), "system module", "system modules") + ", kept for later.";
     return s;
 }

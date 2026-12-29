@@ -135,7 +135,8 @@ static u32 create_fp(Env& e, u32, u32 id, u32, u32 /*smoothing: the scene decide
     auto it = G.programs.find(id); if (it == G.programs.end()) return BAD_VALUE;
     gxm::FragmentProgram f; f.header = it->second; f.code = parsed(e, f.header); if (!f.code->fragment) return BAD_VALUE;
     f.id = gxm::hash(e.mem.host(f.header, f.code->size), f.code->size) ^ 0x66;
-    if (blend) { const u8* b = e.mem.host(blend, 4); f.blend = true; f.mask = b[0]; f.color_func = b[1] & 15; f.alpha_func = b[1] >> 4; f.color_src = b[2] & 15; f.color_dst = b[2] >> 4; f.alpha_src = b[3] & 15; f.alpha_dst = b[3] >> 4; }
+    if (blend) { const u8* b = e.mem.host(blend, 4); f.blend = true; f.mask = b[0]; f.color_func = b[1] & 15; f.alpha_func = b[1] >> 4; f.color_src = b[2] & 15; f.color_dst = b[2] >> 4; f.alpha_src = b[3] & 15; f.alpha_dst = b[3] >> 4;
+        if ((f.color_func >= 4 && !f.color_src && !f.color_dst) || (f.alpha_func >= 4 && !f.alpha_src && !f.alpha_dst)) return BAD_VALUE; } // (the smaller or larger, of nothing and nothing)
     u32 handle = G.handle(e); G.fps[handle] = f; out.write(e, handle); return 0;
 }
 template <class M> static u32 release(Env& e, M& m, u32 h) { auto it = m.find(h); if (it == m.end()) return BAD_VALUE; if (!--it->second.refs) { m.erase(it); G.spare.push_back(h); } return 0; }
@@ -204,6 +205,8 @@ static void set_stencil(Env& e, u32 c, u32 back, u32 func, u32 fail, u32 depth_f
 // ---- Textures: the control words are the hardware's own
 static gxm::Texture tex(Env& e, Ptr<u32> p) { gxm::Texture t; for (u32 i = 0; i < 4; i++) t.w[i] = p.read(e, i); return t; }
 static void bits(Env& e, Ptr<u32> p, u32 word, u32 at, u32 n, u32 v) { u32 m = ((1u << n) - 1) << at; p.write(e, (p.read(e, word) & ~m) | (v << at & m), word); }
+// Textures kept in rows or tiles can only repeat, clamp, or mirror once and clamp.
+static u32 set_mode(Env& e, Ptr<u32> p, u32 at, u32 v) { u32 k = tex(e, p).type(); bool swizzled = k == gxm::Texture::Swizzled || k == gxm::Texture::SwizzledArbitrary || tex(e, p).cube(); if (v > 7 || (!swizzled && v != 0 && v != 2 && v != 3)) return BAD_VALUE; bits(e, p, 0, at, 3, v); return 0; }
 template <u32 TYPE> static u32 texture_init(Env& e, Ptr<u32> p, u32 data, u32 format, u32 w, u32 h, u32 last) {
     if (!p) return BAD_POINTER;
     if (!w || !h || w > 4096 || h > 4096) return BAD_VALUE;
@@ -211,9 +214,10 @@ template <u32 TYPE> static u32 texture_init(Env& e, Ptr<u32> p, u32 data, u32 fo
     bool cube = TYPE == gxm::Texture::Swizzled || TYPE == gxm::Texture::Cube;
     if (cube) { if ((w & (w - 1)) || (h & (h - 1))) return BAD_VALUE; bits(e, p, 1, 0, 4, u32(std::lround(std::log2(h)))); bits(e, p, 1, 16, 4, u32(std::lround(std::log2(w)))); }
     else { bits(e, p, 1, 0, 12, h - 1); bits(e, p, 1, 12, 12, w - 1); }
-    bits(e, p, 0, 3, 3, TYPE == gxm::Texture::Cube ? 2 : 0); bits(e, p, 0, 6, 3, TYPE == gxm::Texture::Cube ? 2 : 0);
+    if (TYPE == gxm::Texture::Tiled && last > 1) return BAD_VALUE;
+    bits(e, p, 0, 3, 3, 2); bits(e, p, 0, 6, 3, 2); // clamped
     if constexpr (TYPE == gxm::Texture::LinearStrided) { if (last & 3 || !last) return BAD_VALUE; u32 s = last / 4 - 1; bits(e, p, 0, 9, 3, s); bits(e, p, 0, 17, 10, s >> 3); bits(e, p, 0, 1, 2, s >> 13); }
-    else { bits(e, p, 0, 17, 4, last ? last - 1 : 0); bits(e, p, 0, 21, 6, 31); }
+    else { bits(e, p, 0, 17, 4, last - 1); bits(e, p, 0, 21, 6, 31); }
     bits(e, p, 0, 31, 1, format >> 31); bits(e, p, 1, 24, 5, format >> 24); bits(e, p, 1, 29, 3, TYPE); bits(e, p, 3, 28, 3, format >> 12); bits(e, p, 3, 31, 1, 1);
     p.write(e, data & ~3u, 2); return 0;
 }
@@ -374,9 +378,9 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmTextureSetMinFilter", +[](Env& e, Ptr<u32> p, u32 v) { if (tex(e, p).type() != T::LinearStrided) bits(e, p, 0, 10, 2, v); return 0u; });
     h.add(X, "sceGxmTextureGetMinFilter", +[](Env& e, Ptr<u32> p) { return tex(e, p).min(); });
     h.add(X, "sceGxmTextureSetMipFilter", +[](Env& e, Ptr<u32> p, u32 v) { if (tex(e, p).type() != T::LinearStrided) bits(e, p, 0, 9, 1, v >> 9); return 0u; });
-    h.add(X, "sceGxmTextureSetUAddrMode", +[](Env& e, Ptr<u32> p, u32 v) { bits(e, p, 0, 6, 3, v); return 0u; });
+    h.add(X, "sceGxmTextureSetUAddrMode", +[](Env& e, Ptr<u32> p, u32 v) { return set_mode(e, p, 6, v); });
     h.add(X, "sceGxmTextureGetUAddrMode", +[](Env& e, Ptr<u32> p) { return tex(e, p).u_mode(); });
-    h.add(X, "sceGxmTextureSetVAddrMode", +[](Env& e, Ptr<u32> p, u32 v) { bits(e, p, 0, 3, 3, v); return 0u; });
+    h.add(X, "sceGxmTextureSetVAddrMode", +[](Env& e, Ptr<u32> p, u32 v) { return set_mode(e, p, 3, v); });
     h.add(X, "sceGxmTextureGetVAddrMode", +[](Env& e, Ptr<u32> p) { return tex(e, p).v_mode(); });
     h.add(X, "sceGxmTextureSetLodBias", +[](Env& e, Ptr<u32> p, u32 v) { if (tex(e, p).type() != T::LinearStrided) bits(e, p, 0, 21, 6, v); return 0u; });
     h.add(X, "sceGxmTextureSetGammaMode", +[](Env& e, Ptr<u32> p, u32 v) { bits(e, p, 0, 27, 2, v >> 27); return 0u; });

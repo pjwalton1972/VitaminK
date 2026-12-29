@@ -36,7 +36,7 @@ endif()
 find_package(ZLIB REQUIRED)
 
 add_library(vita STATIC src/common.cpp src/memory.cpp src/formats.cpp src/module.cpp src/cpu.cpp src/kernel.cpp src/vfs.cpp src/audio.cpp
-  src/machine.cpp src/import.cpp src/session.cpp src/hle/hle.cpp src/hle/threads.cpp src/hle/system.cpp src/hle/io.cpp src/hle/devices.cpp src/hle/rtc.cpp src/hle/audio.cpp src/hle/services.cpp src/hle/gxm.cpp src/hle/dialogs.cpp src/hle/net.cpp src/hle/fonts.cpp
+  src/machine.cpp src/import.cpp src/pgf.cpp src/session.cpp src/hle/hle.cpp src/hle/threads.cpp src/hle/system.cpp src/hle/io.cpp src/hle/devices.cpp src/hle/rtc.cpp src/hle/audio.cpp src/hle/services.cpp src/hle/gxm.cpp src/hle/dialogs.cpp src/hle/net.cpp src/hle/fonts.cpp
   src/gxm/gxp.cpp src/gxm/usse.cpp src/gxm/spirv.cpp src/gxm/texture.cpp src/gxm/renderer.cpp)
 target_include_directories(vita PUBLIC src)
 target_link_libraries(vita PUBLIC ZLIB::ZLIB PRIVATE dynarmic freetype ${CMAKE_DL_LIBS})
