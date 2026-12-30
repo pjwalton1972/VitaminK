@@ -97,4 +97,5 @@ All built from source with vitasdk, and run through `vitamink`.
 | Hydra Castle Labyrinth (SDL2, Ogg music) | Plays, with sound |
 | Celeste Classic (SDL2) | Plays, with sound |
 | ElevenMPV (vita2d, FreeType) | Plays FLAC, MP3, Ogg, Opus and WAV |
+| The Legend of Heroes: Trails of Cold Steel (a game from a card, decrypted on its owner's Vita) | Its program and its own libraries start, and it opens its archive and asks for its files. Not tried with them yet |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |

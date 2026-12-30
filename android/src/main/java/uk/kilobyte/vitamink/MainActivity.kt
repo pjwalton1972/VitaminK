@@ -254,7 +254,7 @@ class MainActivity : Activity() {
         val up = dir.parentFile?.takeIf { dir != storage && it.canRead() }
         prefs.edit().putString("browsed", dir.path).apply()
         panel("Open file", dir.path, listOfNotNull(up?.let { Row("..", "Up to ${it.name}") { browse(it) } }) +
-            files.filter { it.isDirectory }.sortedBy { it.name.lowercase() }.map { d -> Row(d.name + "/") { browse(d) } } +
+            files.filter { it.isDirectory }.sortedBy { it.name.lowercase() }.map { d -> if (File(d, "eboot.bin").isFile) Row(d.name, "A program") { val p = Program.of(d); if (p != null) start(p) else say("Can't open that", "${d.name} is damaged.") } else Row(d.name + "/") { browse(d) } } +
             files.filter { it.extension.equals("vpk", true) }.sortedBy { it.name.lowercase() }.map { f ->
                 Row(f.name, "%.1f MB".format(f.length() / 1048576f)) { val p = Program.of(f); if (p != null) start(p) else say("Can't open that", "${f.name} isn't a program for the Vita, or it's damaged.") } })
     }
@@ -318,7 +318,7 @@ class MainActivity : Activity() {
         if (p[1] == "keyboard") return type(id, p[2], p[3], p[5].toInt(), p[6].toInt(), p[7] == "1", p[8] == "1")
         val buttons = p.drop(9); val progress = p[4].toInt()
         asking = id
-        panel(playing?.title ?: "", p[3] + if (progress >= 0) "\n\n$progress%" else "", buttons.mapIndexed { i, b -> Row(b) { reply(id, i + 1) } })
+        panel(playing?.title ?: "", p[3] + if (progress >= 0) "\n\n$progress%" else "", buttons.mapIndexed { i, b -> Row(b.substringBefore('\t'), b.substringAfter('\t', "")) { reply(id, i + 1) } })
     }
     private fun reply(id: Long, button: Int, text: String = "") {
         Native.answer(id, button, text.toByteArray()); forget()
