@@ -57,7 +57,7 @@ adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/j
 adb shell am force-stop $P
 adb push programs/vitamink-selftest.vpk /sdcard/VitaminK/games/selftest.vpk
 adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/games/selftest.vpk -t application/octet-stream -n $P/.MainActivity; sleep 9
-shot 18-selftest
+shot 18-selftest; adb pull /sdcard/VitaminK/log.txt shots/log.txt; grep "build 0.1" shots/log.txt
 adb pull /sdcard/VitaminK/ux0/data/vitamink-selftest/results.txt shots/results.txt
 python3 tests/selftest/compare.py --slow < shots/results.txt
 # drawing, message boxes and the keyboard

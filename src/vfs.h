@@ -11,7 +11,7 @@ class Vfs {
 public:
     std::shared_ptr<Zip> package;             // app0:
     std::vector<std::filesystem::path> folders; // or app0: is one of these, the first that has the file: a game's patch, then the game
-    std::string title_id;
+    std::string title_id, not_there;      // (the second: the last of the program's own files that it asked for and doesn't have)
     std::filesystem::path data;               // holds ux0/, uma0/ ...
 
     struct File {

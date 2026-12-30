@@ -267,7 +267,7 @@ void Kernel::fault(const std::string& what, u32 pc) {
 std::string Kernel::describe_threads() const {
     std::string s;
     for (auto& [id, t] : threads)
-        s += fmt("  %08x %-24s prio %3d %s pc %s\n", id, t->name.c_str(), t->priority,
-                 t->state == TState::Ready ? "ready  " : t->state == TState::Waiting ? "waiting" : "dormant", linker.where(t->ctx.r[15]).c_str());
+        s += fmt("  %08x %-24s prio %3d %s on %08x pc %s, from %s\n", id, t->name.c_str(), t->priority,
+                 t->state == TState::Ready ? "ready  " : t->state == TState::Waiting ? "waiting" : "dormant", t->state == TState::Waiting ? t->wait_uid : 0, linker.where(t->ctx.r[15]).c_str(), linker.where(t->ctx.r[14]).c_str());
     return s;
 }

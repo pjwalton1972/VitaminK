@@ -77,7 +77,7 @@ u32 Vfs::open(const std::string& path, u32 flags, std::shared_ptr<File>& out) {
     if (!r && i.dir) return io_error(EISDIR);
     if (w.app) {
         if (flags & 2) return io_error(EACCES); // (even if it isn't there)
-        if (r) return r;
+        if (r) { if (w.rel.compare(0, 6, "patch/")) not_there = w.rel; return r; } // (updates are asked for file by file, and mostly aren't there)
         if (folders.empty()) f->bytes = package->read(w.rel); else if (!(f->f = fopen(w.host.c_str(), "rb"))) return host_error(errno);
     } else {
         if (w.system && flags & 2) return io_error(EROFS);

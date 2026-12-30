@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "machine.h"
 #include <chrono>
+#include <algorithm>
+#include <cstring>
+#include <memory>
 
 Machine::Machine(std::string data_dir) {
     vfs.data = std::move(data_dir);
@@ -28,11 +31,22 @@ void Machine::bring_own(Module& m, std::vector<Module*>& loaded) {
     for (auto& w : linker.wants(m)) {
         auto f = FILES.find(w); if (f == FILES.end() || brought.count(f->second)) continue;
         std::string name = "app0:sce_module/" + f->second + ".suprx"; std::shared_ptr<Vfs::File> file; Bytes d;
-        if (vfs.open(name, 1, file)) { logf(Log::Warn, "%s isn't here, and the program needs it", name.c_str()); continue; }
+        if (vfs.open(name, 1, file)) { env.problem(fmt("The game needs %s, which isn't in its folder.", name.substr(5).c_str())); continue; }
         if (file->f) { fseeko(file->f, 0, SEEK_END); d.resize(size_t(ftello(file->f))); fseeko(file->f, 0, SEEK_SET); if (fread(d.data(), 1, d.size(), file->f) != d.size()) throw Error("couldn't read " + name); } else d = file->bytes;
         brought.insert(f->second); Module& x = linker.load(parse_executable(d)); bring_own(x, loaded); loaded.push_back(&x);
         logf(Log::Info, "using the program's own %s", f->second.c_str());
     }
+}
+// Is all of an archive there? It starts with a list of what's in it and where, so one that was cut short can be told.
+static std::string check_archive(const std::filesystem::path& p) {
+    std::error_code ec; const u64 size = std::filesystem::file_size(p, ec); std::unique_ptr<FILE, int (*)(FILE*)> f(fopen(p.c_str(), "rb"), fclose); u8 h[32];
+    if (ec || !f) return "can't be read";
+    if (fread(h, 1, 32, f.get()) != 32 || std::memcmp(h, "PSAR", 4)) return "isn't the kind of file it should be";
+    auto n = [](const u8* b, u32 k) { u64 v = 0; while (k--) v = v << 8 | *b++; return v; };
+    const u64 each = n(h + 16, 4), count = n(h + 20, 4), flags = n(h + 28, 4); if (flags & 4 || each < 30 || each > 64 || count > 1000000) return "";
+    Bytes list(size_t(each * count)); if (fread(list.data(), 1, list.size(), f.get()) != list.size()) return "isn't all there: it was cut short";
+    u64 last = 0; for (u64 i = 0; i < count; i++) last = std::max(last, n(&list[size_t(i * each + 25)], 5));
+    return last < size ? "" : fmt("isn't all there: it's %.2f GB, and should be at least %.2f GB", double(size) / 1e9, double(last) / 1e9);
 }
 void Machine::load(const std::string& given) {
     std::string path = given; namespace fs = std::filesystem;
@@ -42,6 +56,11 @@ void Machine::load(const std::string& given) {
         if (fs::is_directory(patch, ec)) vfs.folders.push_back(patch);
         vfs.folders.push_back(top); vfs.title_id = id; title = id; FileInfo i;
         for (auto& f : vfs.folders) if (fs::exists(f / "sce_sys/param.sfo", ec)) try { auto sfo = parse_sfo(read_file((f / "sce_sys/param.sfo").string())); if (sfo.count("TITLE_ID")) vfs.title_id = sfo["TITLE_ID"]; if (sfo.count("TITLE")) title = sfo["TITLE"]; break; } catch (const Error&) {}
+        for (auto& f : vfs.folders) { // what's there, for when something's missing
+            logf(Log::Info, "in %s:", f.string().c_str()); int n = 0;
+            for (auto x = fs::recursive_directory_iterator(f, fs::directory_options::skip_permission_denied, ec); !ec && x != fs::recursive_directory_iterator() && n < 80; x.increment(ec)) { std::error_code e2; if (x.depth() > 1) { x.disable_recursion_pending(); continue; } n++; bool dir = x->is_directory(e2); logf(Log::Info, "  %s%s", fs::relative(x->path(), f, e2).string().c_str(), dir ? "/" : fmt("  %llu", (unsigned long long)x->file_size(e2)).c_str()); }
+        }
+        for (auto& f : vfs.folders) for (auto& x : fs::directory_iterator(f, ec)) if (x.path().extension() == ".psarc") if (std::string bad = check_archive(x.path()); !bad.empty()) env.problem(fmt("%s %s.", x.path().filename().c_str(), bad.c_str()));
         path.clear(); for (auto& f : vfs.folders) if (fs::exists(f / "eboot.bin", ec)) { path = (f / "eboot.bin").string(); break; }
         if (path.empty()) throw Error("there's no eboot.bin in that folder");
     }

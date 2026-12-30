@@ -98,17 +98,26 @@ static void replace(std::shared_ptr<Session> next) {
     while (old && old.use_count() > 1) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
+// What happened in the last program to run, in VitaminK/log.txt
+static std::mutex log_lock; static FILE* log_file = nullptr; static int log_lines = 0; static std::chrono::steady_clock::time_point log_start;
+#ifndef BUILD_NUMBER
+#define BUILD_NUMBER 0
+#endif
+
 #define FN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_uk_kilobyte_vitamink_Native_##name
 FN(jstring, start)(JNIEnv* e, jobject, jstring path, jstring data) {
     static std::once_flag once;
     std::call_once(once, [] {
         g_log_level = Log::Info;
-        g_log_sink = [](Log l, const std::string& s) { __android_log_write(l == Log::Error ? ANDROID_LOG_ERROR : l == Log::Warn ? ANDROID_LOG_WARN : ANDROID_LOG_INFO, "VitaminK", s.c_str()); };
+        g_log_sink = [](Log l, const std::string& s) { __android_log_write(l == Log::Error ? ANDROID_LOG_ERROR : l == Log::Warn ? ANDROID_LOG_WARN : ANDROID_LOG_INFO, "VitaminK", s.c_str());
+            std::lock_guard g(log_lock); if (log_file && log_lines++ < 20000) { fprintf(log_file, "%8.2f  %s%s\n", double(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - log_start).count()) / 1000, l == Log::Error ? "ERROR " : l == Log::Warn ? "NOTE " : "", s.c_str()); fflush(log_file); } };
         std::thread(draw_loop).detach();
     });
     replace(nullptr);
+    { std::lock_guard g(log_lock); if (log_file) fclose(log_file); log_file = fopen((str(e, data) + "/log.txt").c_str(), "w"); log_start = std::chrono::steady_clock::now(); log_lines = 0; }
+    logf(Log::Info, "VitaminK, build 0.1.%d; %s", BUILD_NUMBER, str(e, path).c_str());
     try { replace(std::make_shared<Session>(str(e, path), str(e, data), report_work)); }
-    catch (const std::exception& x) { return java(e, x.what()); }
+    catch (const std::exception& x) { logf(Log::Error, "%s", x.what()); return java(e, x.what()); }
     if (!stream || audio_lost) open_audio();
     return java(e, "");
 }

@@ -18,7 +18,7 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild {
             cmake {
-                arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_static", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
+                arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_FLAGS=-DBUILD_NUMBER=${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}", "-DANDROID_STL=c++_static", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
                 System.getenv("BOOST_HEADERS")?.let { arguments += "-DBoost_INCLUDE_DIR=$it" } // dynarmic needs these to build
                 targets += "app"
             }

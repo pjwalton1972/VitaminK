@@ -10,7 +10,7 @@ VitaminK shares no code with any other Vita emulator. It contains no Sony softwa
 
 Get VitaminK.apk from the [latest build](https://github.com/pjwalton1972/VitaminK/releases/tag/latest). It needs a 64-bit device with Android 9 or later, and Vulkan for most programs. It asks for the network because some programs use it.
 
-Put `.vpk` files in a folder called `VitaminK` in the device's storage, or open them from anywhere with Open file. What programs save goes in `VitaminK/ux0`.
+Put `.vpk` files in a folder called `VitaminK` in the device's storage, or open them from anywhere with Open file. What programs save goes in `VitaminK/ux0`. `VitaminK/log.txt` says what happened in the last program you ran.
 
 Programs that write with the Vita's own fonts use your device's until you bring in the real ones: copy the folder `sa0:data/font` from your Vita to the device, then choose Vita fonts in the app. They stay on your device.
 

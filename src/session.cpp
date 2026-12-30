@@ -28,9 +28,10 @@ void Session::run() {
         case Kernel::Stop::Exit: s = State::Ended; end = k.exit_code ? fmt("It finished, with code %d.", int(k.exit_code)) : "It finished."; break;
         case Kernel::Stop::Deadlock: end = "Every part of it is waiting for something that will never come."; break;
         case Kernel::Stop::Limit: s = State::Ended; break;
-        default: end = k.trouble; break;
+        default: end = k.trouble; if (end.empty() || end.back() != '.') end += "."; for (auto& [p, c] : machine_->env.problems) if (p.compare(0, 8, "The game") == 0 || p.find("all there") != p.npos || p.find("kind of file") != p.npos) end = p + "\n\n" + end; break;
         }
     } catch (const std::exception& e) { end = e.what(); }
+    logf(Log::Info, "stopped: %s", end.c_str());
     std::lock_guard g(lock_);
     ending_ = end; state_ = s; drawn_.notify_all();
 }
@@ -78,6 +79,9 @@ bool Session::round() {
     }
     if (u64 t = m.kernel.now(); t - second_ >= 1000000) {
         fps_ = float(double(m.env.flips - flips_) * 1e6 / double(t - second_)); flips_ = m.env.flips; second_ = t;
+        // Nothing new to see for a while? Say what everything's waiting for, a few times over.
+        stuck_ = m.env.flips == stuck_flips_ ? stuck_ + 1 : 0; stuck_flips_ = m.env.flips;
+        if ((stuck_ == 5 || stuck_ == 15 || stuck_ == 40) && told_stuck_++ < 12) { logf(Log::Info, "no new picture for %u seconds (%llu so far); its threads:", stuck_, (unsigned long long)m.env.flips); std::string all = m.kernel.describe_threads(); for (size_t i = 0; i < all.size();) { size_t j = std::min(all.find('\n', i), all.size()); logf(Log::Info, "%s", all.substr(i, j - i).c_str()); i = j + 1; } }
         missing_.clear(); for (auto& [n, c] : m.hle.missing) missing_.push_back(n);
         problems_.clear(); for (auto& [n, c] : m.env.problems) problems_.push_back(n);
         auto& o = m.env.output; if (o.size() > 16384) o.erase(0, o.size() - 8192);
