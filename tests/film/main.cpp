@@ -13,13 +13,14 @@
 #include <psp2/gxm.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
+#include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/sysmodule.h>
 #include "screen.h"
 extern "C" int sceAvPlayerStreamCount(SceAvPlayerHandle), sceAvPlayerEnableStream(SceAvPlayerHandle, uint32_t); // (in the library, but not in its header)
 static SceUID out; static int good, bad;
-static void line(const char* f, ...) { char s[160]; va_list a; va_start(a, f); vsnprintf(s, sizeof s, f, a); va_end(a); screen_line(s); printf("%s\n", s); if (out >= 0) { sceIoWrite(out, s, strlen(s)); sceIoWrite(out, "\n", 1); } }
+static void line(const char* f, ...) { char s[160]; va_list a; va_start(a, f); vsnprintf(s, sizeof s, f, a); va_end(a); screen_line(s); sceClibPrintf("%s\n", s); if (out >= 0) { sceIoWrite(out, s, strlen(s)); sceIoWrite(out, "\n", 1); } }
 static void check(const char* what, bool ok, const char* f = "", ...) { char s[100]; va_list a; va_start(a, f); vsnprintf(s, sizeof s, f, a); va_end(a); line("%s  %s %s", ok ? "PASS" : "FAIL", what, s); (ok ? good : bad)++; }
 static void* get(void*, uint32_t align, uint32_t n) { return memalign(align < 16 ? 16 : align, n); }
 static void give_back(void*, void* p) { free(p); }
@@ -40,7 +41,7 @@ static void happened(void*, int32_t what, int32_t, void*) {
     sceAvPlayerStart(player);
 }
 int main() {
-    setvbuf(stdout, nullptr, _IONBF, 0); screen_open(); sceIoMkdir("ux0:data/vitamink-film", 0777); out = sceIoOpen("ux0:data/vitamink-film/results.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    screen_open(); sceIoMkdir("ux0:data/vitamink-film", 0777); out = sceIoOpen("ux0:data/vitamink-film/results.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     line("VitaminK film test 1"); check("the player loads", sceSysmoduleLoadModule(SCE_SYSMODULE_AVPLAYER) >= 0);
     SceGxmInitializeParams g = {}; g.displayQueueMaxPendingCount = 2; g.displayQueueCallback = [](const void*) {}; g.displayQueueCallbackDataSize = 4; g.parameterBufferSize = SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE; sceGxmInitialize(&g);
     SceAvPlayerInitData d = {}; d.memoryReplacement = {nullptr, get, give_back, get_picture, give_back_picture}; d.eventReplacement.eventCallback = happened; d.basePriority = 0xA0; d.numOutputVideoFrameBuffers = 2;

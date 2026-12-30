@@ -257,11 +257,16 @@ public:
             from += b.offset; const size_t have = size_t(b.size);
             if (t_.video) {
                 const u32 w = t_.width, h = t_.height; p->at_us = b.presentationTimeUs; p->data.assign(size_t(w) * h * 3 / 2, 128); u8* o = p->data.data(); const bool planar = colours_ == 19 || colours_ == 20;
+                if (planes_[0].across) { // it says where everything is
+                    for (u32 k = 0; k < 3; k++) { const Plane& q = planes_[k]; const u32 pw = k ? w / 2 : w, ph = k ? h / 2 : h; if (q.at + u64(q.down) * (ph - 1) + u64(q.across) * (pw - 1) >= room) { bad = "this device's decoder gives smaller pictures than it says"; break; }
+                        for (u32 y = 0; y < ph; y++) { const u8* in = from + q.at + size_t(q.down) * y; if (!k) { if (q.across == 1) std::memcpy(o + size_t(y) * w, in, w); else for (u32 x = 0; x < w; x++) o[size_t(y) * w + x] = in[x * q.across]; } else { u8* to = o + size_t(w) * h + size_t(y) * w + k - 1; for (u32 x = 0; x < pw; x++) to[x * 2] = in[x * q.across]; } } }
+                } else {
                 const size_t uv = size_t(row_) * rows_, last = planar ? uv + size_t(row_) / 2 * rows_ : uv + size_t(row_) * (h / 2 - 1) + w; if (!planar && colours_ != 21 && colours_ != 39 && colours_ != 0x7F420888) bad = fmt("this device gives films' colours in a way we don't know (%x)", colours_);
                 else if (last > have + size_t(row_) * 16 || last > room) bad = "this device's decoder gives smaller pictures than it says";
                 else {
                     for (u32 y = 0; y < h; y++, o += w) std::memcpy(o, from + size_t(y) * row_, w);
                     for (u32 y = 0; y < h / 2; y++, o += w) if (!planar) std::memcpy(o, from + uv + size_t(y) * row_, w); else { const u8 *u = from + uv + size_t(y) * (row_ / 2), *v = u + size_t(row_) / 2 * (rows_ / 2); for (u32 x = 0; x < w / 2; x++) { o[x * 2] = u[x]; o[x * 2 + 1] = v[x]; } }
+                }
                 }
             } else { s->at_us = b.presentationTimeUs; s->data.resize(have / 2); std::memcpy(s->data.data(), from, s->data.size() * 2); }
         }
@@ -272,9 +277,14 @@ public:
 private:
     void shape() {
         AMediaFormat* f = AMediaCodec_getOutputFormat(c_); i32 v; auto get = [&](const char* n, u32 other) { return AMediaFormat_getInt32(f, n, &v) && v > 0 ? u32(v) : other; };
-        colours_ = get("color-format", 21); row_ = get("stride", get("width", t_.width)); rows_ = get("slice-height", get("height", t_.height)); AMediaFormat_delete(f);
+        colours_ = get("color-format", 21); row_ = get("stride", get("width", t_.width)); rows_ = get("slice-height", get("height", t_.height));
+        // Where the three parts are, exactly: what kind, how many, width, height, two about bits, then for each its place, the steps across and down, and how much smaller it is
+        void* image = nullptr; size_t n = 0; planes_[0].across = 0; if (t_.video && AMediaFormat_getBuffer(f, "image-data", &image, &n) && image && n >= 24 + 3 * 20) {
+            u32 w[21]; std::memcpy(w, image, sizeof w); if (w[0] == 1 && w[1] >= 3 && w[4] == 8 && w[5] == 8 && w[9] == 1 && w[14] == 2 && w[15] == 2 && w[19] == 2 && w[20] == 2 && i32(w[7]) > 0 && i32(w[8]) > 0 && i32(w[12]) > 0 && i32(w[13]) > 0 && i32(w[17]) > 0 && i32(w[18]) > 0) for (u32 k = 0; k < 3; k++) planes_[k] = {w[6 + k * 5], w[7 + k * 5], w[8 + k * 5]}; }
+        if (t_.video) logf(Log::Info, "film pictures: format %x, %u x %u%s", colours_, row_, rows_, planes_[0].across ? fmt(", parts at %u +%u, %u +%u, %u +%u", planes_[0].at, planes_[0].across, planes_[1].at, planes_[1].across, planes_[2].at, planes_[2].across).c_str() : "");
+        AMediaFormat_delete(f);
     }
-    Track t_; AMediaCodec* c_; bool last_ = false, over_ = false; u32 colours_ = 21, row_ = t_.width, rows_ = t_.height;
+    Track t_; AMediaCodec* c_; bool last_ = false, over_ = false; struct Plane { u32 at = 0, across = 0, down = 0; } planes_[3]; u32 colours_ = 21, row_ = t_.width, rows_ = t_.height;
 };
 #endif
 }
