@@ -86,3 +86,15 @@ Still to do: shadows, positions between pixels for the older fonts, and vertical
 # First big target: RetroBeeb
 
 It runs. All 227 system functions it uses are there, and it draws everything with real shaders. The network uses the host's own sockets. There's no camera or tilt sensor yet, and nothing is ever plugged in.
+
+## Programs tried
+
+All built from source with vitasdk, and run through `vitamink`.
+
+| Program | How it does |
+|---|---|
+| RetroBeeb, VitaGXM's five samples | Right |
+| Hydra Castle Labyrinth (SDL2, Ogg music) | Plays, with sound |
+| Celeste Classic (SDL2) | Plays, with sound |
+| ElevenMPV (vita2d, FreeType) | Plays FLAC, MP3, Ogg, Opus and WAV |
+| vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |

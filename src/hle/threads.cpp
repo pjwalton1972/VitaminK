@@ -169,6 +169,8 @@ void register_threads(Hle& h) {
     h.add(T, "sceKernelDelayThread sceKernelDelayThreadCB sceKernelDelayThread200 sceKernelDelayThreadCB200", delay);
     h.add(T, "sceKernelGetProcessId", +[](Env&) { return 0x10005u; });
     h.add(T, "sceKernelGetSystemTimeWide", +[](Env& e) { return K.now(); });
+    // Nothing we have calls anyone back this way yet, so there's never one waiting.
+    h.add(T, "sceKernelCreateCallback", +[](Env& e, u32, u32, u32 f, u32) { return f ? K.new_uid() : 0x80020001u; }); h.add(T, "sceKernelDeleteCallback sceKernelCancelCallback sceKernelGetCallbackCount", +[](Env&, u32) { return 0u; });
     h.add(T, "sceKernelCheckCallback", +[](Env&) { return 0u; });
 
     h.add(L, "sceKernelCreateMutex", create_mutex);

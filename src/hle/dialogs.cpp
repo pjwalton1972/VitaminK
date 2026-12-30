@@ -113,7 +113,7 @@ void register_dialogs(Hle& h) {
     h.add("SceCtrl", "sceCtrlSetLightBar sceCtrlSetActuator", +[](Env&) { return 0u; });
 
     h.add(M, "sceMotionStartSampling sceMotionStopSampling sceMotionReset sceMotionMagnetometerOn sceMotionMagnetometerOff sceMotionSetGyroBiasCorrection", +[](Env&) { return 0u; });
-    h.add(M, "sceMotionSetTiltCorrection sceMotionSetDeadband sceMotionSetAngleThreshold sceMotionRotateYaw", +[](Env&, u32) { return 0u; });
+    h.add(M, "sceMotionSetTiltCorrection sceMotionRotateYaw", +[](Env&, u32) { return 0u; });
     h.add(M, "sceMotionGetTiltCorrection sceMotionGetGyroBiasCorrection sceMotionGetMagnetometerState", +[](Env&) { return 0u; });
     h.add(M, "sceMotionGetSensorState", +[](Env& e, u32 p, u32 n) -> u32 {
         if (!p || !n || n > 64) return 0x80360200;
@@ -128,7 +128,13 @@ void register_dialogs(Hle& h) {
         for (u32 m : {0x40u, 0x80u}) for (u32 i = 0; i < 4; i++) e.mem.write<float>(p + m + i * 20, 1.f);
         return 0; });
 
+    static u32 deadband = 1; static float threshold = 0;
+    h.add(M, "sceMotionSetDeadband", +[](Env&, u32 v) { deadband = v != 0; return 0u; }); h.add(M, "sceMotionGetDeadband", +[](Env&) { return deadband; });
+    h.add(M, "sceMotionSetAngleThreshold", +[](Env&, float v) -> u32 { if (!(v >= 0 && v <= 45)) return 0x80360200; threshold = v; return 0; }); h.add(M, "sceMotionGetAngleThreshold", +[](Env&) { return threshold; });
+
     // There's no camera.
+    for (const char* n : {"Saturation", "Brightness", "Contrast", "Sharpness", "Reverse", "Effect", "EV", "Zoom", "AntiFlicker", "ISO", "Gain", "WhiteBalance", "Backlight", "Nightmode", "ExposureCeiling", "AutoControlHold", "ImageQuality", "NoiseReduction", "SharpnessOff"})
+        h.add(P, (std::string("sceCameraGet") + n + " sceCameraSet" + n).c_str(), +[](Env&) { return 0x802E0004u; });
     h.add(P, "sceCameraOpen", +[](Env&) { return 0x802E0010u; });
     h.add(P, "sceCameraClose sceCameraStart sceCameraStop sceCameraRead", +[](Env&) { return 0x802E0004u; });
     h.add(P, "sceCameraIsActive", +[](Env&) { return 0u; });

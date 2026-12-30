@@ -28,6 +28,10 @@ void register_services(Hle& h) {
     h.add("SceAppMgr", "sceAppMgrAcquireBgmPort sceAppMgrReleaseBgmPort", +[](Env&) { return 0u; });
     h.add("SceAppMgrUser", "sceAppMgrAppParamGetString", +[](Env& e, u32, u32 id, u32 p, u32 n) -> u32 {
         std::string s = id == 9 ? "" : id == 12 ? e.vfs.title_id : ""; if (s.empty() || s.size() >= n) return 0x80800003; std::memcpy(e.mem.host(p, n), s.c_str(), s.size() + 1); return 0; });
+    h.add(U, "sceAppUtilMusicMount sceAppUtilMusicUmount sceAppUtilPhotoMount sceAppUtilPhotoUmount", +[](Env&) { return 0u; });
+    // There's no PS button here to stop anyone pressing, and nothing to tell them about the power.
+    h.add("SceShellUtil", "sceShellUtilInitEvents sceShellUtilRegisterEventHandler sceShellUtilLock sceShellUtilUnlock", +[](Env&) { return 0u; });
+    h.add(P, "scePowerRegisterCallback scePowerUnregisterCallback", +[](Env&, u32) { return 0u; });
     h.add("SceSharedFb", "_sceSharedFbOpen", +[](Env&) { return 0x80020005u; });
     h.add("SceCtrl", "sceCtrlGetControllerPortInfo", +[](Env& e, u32 p) { std::memset(e.mem.host(p, 16), 0, 16); e.mem.write<u8>(p, 1); return 0u; });
     h.add("SceCtrl", "sceCtrlIsMultiControllerSupported", +[](Env&) { return 0u; });
