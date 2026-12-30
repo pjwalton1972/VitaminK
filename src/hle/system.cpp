@@ -96,7 +96,8 @@ void register_system(Hle& h) {
     h.add(L, "sceKernelCallModuleExit", +[](Env&) { return 0u; });
     h.add(L, "sceKernelGetModuleInfoByAddr", +[](Env& e, u32 a, Ptr<u32> o) -> u32 {
         for (auto& m : K.linker.modules) for (auto& s : m->segs) if (a - s.base < s.size) {
-            if (!o || o.read(e) != 0x1B8) return err::ILLEGAL_SIZE;
+            if (!o) return err::ILLEGAL_SIZE;
+            o.write(e, 0x1B8); // (its size, which Sony's own C library doesn't fill in when it asks)
             std::memset(e.mem.host(o.addr + 4, 0x1B4), 0, 0x1B4); std::string n = m->name.substr(0, 27); o.write(e, m->uid, 1); std::memcpy(e.mem.host(o.addr + 0x0C, 28), n.c_str(), n.size());
             o.write(e, m->start, 11); o.write(e, m->stop, 12); for (u32 i = 0; i < 4; i++) o.write(e, m->unwind[i], 14 + i);
             o.write(e, m->tls_start, 18); o.write(e, m->tls_filesz, 19); o.write(e, m->tls_memsz, 20);
