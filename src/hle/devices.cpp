@@ -9,6 +9,8 @@ static u64 vcount(Env& e) { return u64(double(K.now()) * FPS / 1e6); }
 static u32 wait_vblanks(Env& e, u32 n) {
     K.sleep_until(u64(double(vcount(e) + n) * 1e6 / FPS) + 1); return 0;
 }
+// Counted from when the program last gave it a picture, so there may be nothing left to wait for.
+static u32 wait_since_shown(Env& e, u32 n) { const u64 now = vcount(e), to = e.shown_at + n; if (to <= now) return 0; return wait_vblanks(e, u32(to - now)); }
 static u32 set_fb(Env& e, Ptr<u32> p, u32) {
     if (!p) { e.fb = {}; e.elsewhere = false; return 0; }
     if (p.read(e) != 0x18 && p.read(e) != 0x1C) return 0x80290001;
@@ -19,7 +21,7 @@ static u32 set_fb(Env& e, Ptr<u32> p, u32) {
         if (f.format != 0 && f.format != 0x60800000) return 0x80290003;
         if ((f.base & 0xFF) || !e.mem.valid(f.base, f.pitch * f.height * 4)) return 0x80290002;
     }
-    e.fb = f; e.flips++; const bool plain = f.base && f.format == 0 && e.on_show && e.on_show(f.base, f.width, f.height, f.pitch); e.elsewhere = plain && e.shown; return 0;
+    e.fb = f; e.flips++; e.shown_at = vcount(e); const bool plain = f.base && f.format == 0 && e.on_show && e.on_show(f.base, f.width, f.height, f.pitch); e.elsewhere = plain && e.shown; return 0;
 }
 static u32 get_fb(Env& e, Ptr<u32> p, u32) {
     if (p.read(e) != 0x18 && p.read(e) != 0x1C) return 0x80290001;
@@ -59,8 +61,10 @@ void register_devices(Hle& h) {
     h.add(D, "sceDisplayGetVcount", +[](Env& e) { return u32(vcount(e) & 0xFFFF); });
     h.add(D, "sceDisplayGetPrimaryHead", +[](Env&) { return 0u; });
     h.add(D, "sceDisplayGetRefreshRate", +[](Env& e, Ptr<float> p) { p.write(e, float(FPS)); return 0u; });
-    h.add(D, "sceDisplayWaitVblankStart sceDisplayWaitVblankStartCB sceDisplayWaitSetFrameBuf sceDisplayWaitSetFrameBufCB", +[](Env& e) { return wait_vblanks(e, 1); });
-    h.add(D, "sceDisplayWaitVblankStartMulti sceDisplayWaitVblankStartMultiCB sceDisplayWaitSetFrameBufMulti sceDisplayWaitSetFrameBufMultiCB", wait_vblanks);
+    h.add(D, "sceDisplayWaitVblankStart sceDisplayWaitVblankStartCB", +[](Env& e) { return wait_vblanks(e, 1); });
+    h.add(D, "sceDisplayWaitSetFrameBuf sceDisplayWaitSetFrameBufCB", +[](Env& e) { return wait_since_shown(e, 1); });
+    h.add(D, "sceDisplayWaitSetFrameBufMulti sceDisplayWaitSetFrameBufMultiCB", wait_since_shown);
+    h.add(D, "sceDisplayWaitVblankStartMulti sceDisplayWaitVblankStartMultiCB", wait_vblanks);
 
     h.add(C, "sceCtrlSetSamplingMode sceCtrlSetSamplingModeExt", +[](Env&, u32) { return 0u; });
     h.add(C, "sceCtrlPeekBufferPositive sceCtrlPeekBufferPositive2 sceCtrlPeekBufferPositiveExt sceCtrlPeekBufferPositiveExt2", +[](Env& e, u32, u32 p, u32 n) { return pad(e, p, n, false); });
