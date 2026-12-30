@@ -42,6 +42,12 @@ object Native {
     external fun addGame(from: String, data: String, id: String): String
     external fun addProgress(): Float
     external fun addStop()
+    external fun addDone(): Long
+    external fun addAll(): Long
+    /** A folder on the user's Vita, by FTP. A line each: d or f, size, name, with tabs between; or ! and what's wrong. */
+    external fun vitaList(address: String, path: String): String
+    /** Copies one into the "fetched" folder, for addGame to take. Answers what's wrong, or nothing. */
+    external fun vitaFetch(address: String, path: String, data: String): String
 }
 
 /** The Vita's buttons. */

@@ -70,6 +70,7 @@ class MainActivity : Activity() {
     private var gamepad = false                // the last thing used
     private var cutouts = Rect()
     private var refresh = 0
+    private var looking = 0                          // which look at the Vita the answer is for
     private var asked = ""                     // what the program's asking, as last shown
     private var asking = 0L                    // its number, while our panel shows it
     private var typing: AlertDialog? = null
@@ -267,9 +268,60 @@ class MainActivity : Activity() {
         val up = dir.parentFile?.takeIf { dir != storage && it.canRead() }
         prefs.edit().putString("added", dir.path).apply()
         panel("Add a game", "Choose the folder or archive that holds the game you took off your Vita, decrypted. If it's in parts, choose the first (.001). It's copied, so you can delete yours afterwards.\n\n${dir.path}", listOfNotNull(
+            Row("Fetch it from the Vita", "Over Wi-Fi, with nothing to zip or copy") { vitaAddress() }) + waiting().map { (id, n) -> Row("$id is waiting for $n file${if (n == 1) "" else "s"}", "See which") { add(File(folder, "app/$id").path, id, "") } } + listOfNotNull(
             if (dir != storage) Row("Use this folder", "And everything in it") { add(dir.path, dir.name, "") } else null, up?.let { Row("..", "Up to ${it.name}") { addFrom(it) } }) +
             all.filter { it.isFile && packed(it) }.map { f -> Row(f.name, "%.1f MB%s".format(f.length() / 1048576f, if (f.extension == "001") ", the first part" else "")) { add(f.path, f.name, "") } } +
             all.filter { it.isDirectory }.map { d -> Row(d.name + "/") { addFrom(d) } })
+    }
+    /** Games that still want some of their files decrypted. */
+    private fun waiting() = (File(folder, "cache").listFiles() ?: emptyArray()).filter { it.extension == "wanted" }.sortedBy { it.name }.mapNotNull { f -> f.nameWithoutExtension.let { id -> f.readLines().count { l -> l.isNotEmpty() && !File(folder, l.replaceFirst("/", "/$id/")).exists() }.takeIf { it > 0 }?.let { id to it } } }
+
+    // ---- Fetching one from the Vita itself. Its file manager shares its files, once a game's folder has been opened there with "Open decrypted".
+    private fun vitaAddress() {
+        val was = prefs.getString("vita", "") ?: ""
+        val box = EditText(this).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_DONE; hint = "192.168.1.25:1337"; setText(was); setSelection(text.length) }
+        fun go() { val a = box.text.toString().trim(); if (a.isNotEmpty()) { prefs.edit().putString("vita", a).apply(); vitaBrowse(a, "ux0:/app") } }
+        fun ask() {
+            (box.parent as? ViewGroup)?.removeView(box)
+            val d = AlertDialog.Builder(this).setTitle("The Vita's address").setView(FrameLayout(this).apply { val m = (20 * dp).toInt(); setPadding(m, 0, m, 0); addView(box) })
+                .setPositiveButton("Connect") { _, _ -> go() }.setNegativeButton("Cancel", null).show(); box.requestFocus()
+            box.setOnEditorActionListener { _, _, _ -> d.dismiss(); go(); true }
+        }
+        panel("Fetch it from the Vita", "Have the Vita and this device on the same Wi-Fi. Then, on the Vita:\n\n1. In VitaShell, go to ux0: and then app, and find the game's folder.\n2. Press Triangle and choose Open decrypted.\n3. Press Select to start the FTP. It shows an address.\n\nLeave that screen open. Big games can take half an hour or more, and if it's interrupted it carries on from where it was.", listOfNotNull(
+            if (was.isNotEmpty()) Row("Connect to $was", "The address from last time") { vitaBrowse(was, "ux0:/app") } else null, Row(if (was.isEmpty()) "Type the address" else "Another address") { ask() }, Row("Cancel") { back() }))
+    }
+    private fun vitaBrowse(address: String, path: String) {
+        val turn = ++looking; panel("The Vita", "Looking in $path", listOf(Row("Cancel") { looking++; back() }))
+        worker.execute {
+            val said = Native.vitaList(address, path)
+            handler.post {
+                if (turn != looking || playing != null) return@post
+                if (said.startsWith("!")) return@post panel("That didn't work", said.drop(1).replaceFirstChar { it.uppercase() } + ".", listOf(Row("Try again") { vitaBrowse(address, path) }, Row("Drives") { vitaBrowse(address, "/") }, Row("Back") { vitaAddress() }))
+                val all = said.lines().map { it.split('\t', limit = 3) }.filter { it.size == 3 }; val top = path.trimEnd('/').substringAfterLast('/').endsWith(":") || path == "/"
+                val inside = { n: String -> if (path == "/") "$n/" else path.trimEnd('/') + "/" + n }
+                panel("The Vita", if (path == "/") "Its drives" else path, listOfNotNull(
+                    if (!top) Row("Fetch this folder", "And everything in it: ${all.count { it[0] == "f" }} files here, ${all.count { it[0] == "d" }} folders") { fetch(address, path) } else null,
+                    if (path != "/") Row("..", "Up") { vitaBrowse(address, if (top) "/" else path.trimEnd('/').substringBeforeLast('/').let { if (it.endsWith(":")) "$it/" else it }) } else null) +
+                    all.filter { it[0] == "d" }.map { d -> Row(d[2] + "/") { vitaBrowse(address, inside(d[2])) } } + all.filter { it[0] == "f" }.map { f -> Row(f[2], "%.1f MB".format(f[1].toLong() / 1048576f)) { } } + Row("Cancel") { back() })
+            }
+        }
+    }
+    private fun fetch(address: String, path: String) {
+        val dir = folder; val name = path.trimEnd('/').substringAfterLast('/'); var over = false; var since = 0L; var first = 0L
+        val show = object : Runnable { override fun run() {
+            if (over || playing != null) return
+            val done = Native.addDone(); val all = Native.addAll(); val now = System.currentTimeMillis(); if (all > 0 && since == 0L) { since = now; first = done }
+            val speed = if (since > 0 && now - since > 3000) (done - first) * 1000.0 / (now - since) else 0.0; val left = if (speed > 1000) ((all - done) / speed).toLong() else -1
+            panel("Fetching $name", if (all <= 0) "Seeing what's there" else "%.0f of %.0f MB".format(done / 1e6, all / 1e6) + (if (speed > 0) ", at %.1f MB a second".format(speed / 1e6) else "") + (if (left > 90) "\nAbout ${(left + 59) / 60} minutes to go" else if (left >= 0) "\nNearly there" else ""), listOf(Row("Stop", "What's come so far is kept") { Native.addStop() })); handler.postDelayed(this, 1000) } }
+        show.run()
+        worker.execute {
+            dir.mkdirs(); val wrong = Native.vitaFetch(address, path, dir.path)
+            handler.post {
+                over = true; if (playing != null) return@post
+                if (wrong.isEmpty()) add(File(dir, "fetched").path, name, "")
+                else panel("Not all of it came", wrong.replaceFirstChar { it.uppercase() } + ".", listOf(Row("Carry on", "From where it was") { fetch(address, path) }, Row("Choose another folder") { vitaBrowse(address, path) }, Row("Close") { back() }))
+            }
+        }
     }
     private fun add(from: String, name: String, id: String) {
         val dir = folder; var over = false

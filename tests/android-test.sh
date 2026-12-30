@@ -90,8 +90,14 @@ text 29-text-own; grep -q "pvf fonts 1" shots/29-text-own.txt
 # adding a game, from an archive of our own that's laid out like one
 rm -rf addme; mkdir -p addme/VTMK00006; (cd addme/VTMK00006 && unzip -q ../../programs/vitamink-film.vpk && cd .. && zip -qr VTMK00006.zip VTMK00006)
 adb shell mkdir -p /sdcard/Download; adb push addme/VTMK00006.zip /sdcard/Download/VTMK00006.zip; adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity; sleep 5
-key DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_LEFT DPAD_LEFT; sleep 1; shot 30-home; key BUTTON_A; sleep 2; shot 31-add; key DPAD_DOWN DPAD_DOWN; key BUTTON_A; sleep 5; shot 32-added
+key DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_LEFT DPAD_LEFT; sleep 1; shot 30-home; key BUTTON_A; sleep 2; shot 31-add; key DPAD_DOWN DPAD_DOWN DPAD_DOWN; key BUTTON_A; sleep 5; shot 32-added
 adb shell ls -l /sdcard/VitaminK/app/VTMK00006 | tee shots/added.txt; grep -q eboot.bin shots/added.txt || echo "(it wasn't added)"
+# and fetching one, from a server on this machine that answers as a Vita's does
+mkdir -p vita/ux0/app; cp -r addme/VTMK00006 vita/ux0/app/VTMK00016; python3 "$(dirname "$0")/fetch/server.py" 1337 vita & server=$!
+adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity; sleep 5
+for i in 1 2 3 4 5 6; do key DPAD_DOWN; done; key DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_LEFT DPAD_LEFT; sleep 1; shot 33-home; key BUTTON_A; sleep 2; key BUTTON_A; sleep 1; shot 34-fetch; key BUTTON_A; sleep 2
+adb shell input text 10.0.2.2:1337; sleep 1; shot 35-address; key ENTER; sleep 4; shot 36-vita; key DPAD_DOWN DPAD_DOWN BUTTON_A; sleep 3; shot 37-game; key BUTTON_A; sleep 6; shot 38-fetched
+adb shell ls -l /sdcard/VitaminK/app/VTMK00016 | tee shots/fetched.txt; grep -q eboot.bin shots/fetched.txt || echo "(it wasn't fetched)"; kill $server || true
 if [ -f RetroBeeb.vpk ]; then
   adb shell am force-stop $P; adb push RetroBeeb.vpk /sdcard/VitaminK/games/RetroBeeb.vpk
   adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/games/RetroBeeb.vpk -t application/octet-stream -n $P/.MainActivity; sleep 30

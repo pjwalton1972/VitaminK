@@ -3,6 +3,7 @@
 // The Android app's side of the emulator: a window, sound, and calls from Kotlin.
 #include "import.h"
 #include "adding.h"
+#include "fetch.h"
 #include "session.h"
 #include <aaudio/AAudio.h>
 #include <android/log.h>
@@ -132,6 +133,16 @@ FN(jstring, addGame)(JNIEnv* e, jobject, jstring from, jstring data, jstring id)
     std::string s = r.which ? "?" : r.id; for (const std::string& x : {std::string(r.ready ? "1" : ""), r.path, r.text}) { s += '\0'; s += x; } return java(e, s);
 }
 FN(jfloat, addProgress)(JNIEnv*, jobject) { u64 a = adding.all; return a ? jfloat(double(adding.done) / double(a)) : 0; }
+// The Vita's own files, over the network. A list is a line each: d or f, its size, its name; or ! and what's wrong.
+FN(jstring, vitaList)(JNIEnv* e, jobject, jstring address, jstring path) {
+    std::string s; try { for (auto& r : vita_list(str(e, address), str(e, path))) s += fmt("%c\t%llu\t", r.folder ? 'd' : 'f', static_cast<unsigned long long>(r.size)) + r.name + "\n"; } catch (const std::exception& x) { s = std::string("!") + x.what(); } return java(e, s);
+}
+FN(jstring, vitaFetch)(JNIEnv* e, jobject, jstring address, jstring path, jstring data) { // nothing if it went well
+    adding.done = adding.all = 0; adding.stop = false; std::string p = str(e, path); logf(Log::Info, "fetching %s", p.c_str());
+    try { vita_fetch(str(e, address), p, str(e, data), adding); } catch (const std::exception& x) { return java(e, x.what()); } return java(e, "");
+}
+FN(jlong, addDone)(JNIEnv*, jobject) { return jlong(adding.done.load()); }
+FN(jlong, addAll)(JNIEnv*, jobject) { return jlong(adding.all.load()); }
 FN(void, addStop)(JNIEnv*, jobject) { adding.stop = true; }
 FN(void, stop)(JNIEnv*, jobject) { replace(nullptr); close_audio(); }
 FN(void, pause)(JNIEnv*, jobject, jboolean on) {

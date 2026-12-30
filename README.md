@@ -14,7 +14,7 @@ Put `.vpk` files in a folder called `VitaminK` in the device's storage, or open 
 
 ### Games
 
-VitaminK runs games that you've taken off your own Vita, already decrypted. It doesn't decrypt anything itself, and has no use for licence files.
+VitaminK runs games that you've taken off your own Vita, already decrypted. It doesn't decrypt anything itself, and has no use for licence files. "Add a game" takes a folder, a .zip or a .7z, or fetches the game from the Vita over Wi-Fi (once it's been opened there with VitaShell's "Open decrypted"). It can come in any order and a bit at a time: VitaminK says which files it's still waiting for.
 
 Choose Add a game, then the folder or archive (.zip or .7z, whole or in parts) that they're in. It sorts out what's what, puts it in place, and says if anything's still encrypted, cut short or missing. You can add a game's program, data and update in one go or separately. By hand, the game goes in `VitaminK/app/ID` and its update in `VitaminK/patch/ID`, as on the Vita.
 

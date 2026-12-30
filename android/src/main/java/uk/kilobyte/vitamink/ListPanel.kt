@@ -64,7 +64,7 @@ class ListPanel(context: Context, private val onBack: () -> Unit) : LinearLayout
         setBackgroundColor(0xFF101828.toInt())
         isClickable = true // touches mustn't reach the game's controls underneath
         heading.apply { textSize = 21f; setTextColor(0xFFFFB43A.toInt()); setPadding(px(16), px(14), px(16), px(2)) }
-        note.apply { textSize = 14f; setTextColor(0xFFAEB9D0.toInt()); setPadding(px(16), 0, px(16), px(8)) }
+        note.apply { movementMethod = android.text.method.ScrollingMovementMethod(); isFocusable = false; textSize = 14f; setTextColor(0xFFAEB9D0.toInt()); setPadding(px(16), 0, px(16), px(8)) }
         list.apply {
             divider = null
             isFocusable = false
@@ -95,7 +95,8 @@ class ListPanel(context: Context, private val onBack: () -> Unit) : LinearLayout
 
     fun show(title: String, text: String, items: List<Row>, select: Int = 0) {
         heading.text = title
-        note.text = text
+        if (note.text.toString() != text) { note.text = text; note.scrollTo(0, 0) }
+        note.maxHeight = maxOf(px(90), resources.displayMetrics.heightPixels / 2) // a long one scrolls, and leaves room for what can be chosen
         note.visibility = if (text.isEmpty()) GONE else VISIBLE
         rows = items
         selected = select.coerceIn(0, maxOf(0, items.size - 1))

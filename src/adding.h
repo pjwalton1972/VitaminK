@@ -12,4 +12,6 @@ struct Adding {
 struct Added { std::string id, path, text; bool ready = false, which = false; }; // which: it can't tell what game these belong to, so call again with one (and nothing in `from`)
 Added add_game(const std::string& from, const std::string& data, const std::string& id, Adding& progress);
 std::string check_archive(const std::string& path);   // a .psarc: nothing if it's all there
+bool unwanted(const std::string& path);               // a licence, or some other thing that's no part of what a game needs
+bool still_locked(const std::string& path);           // a data file that isn't what its name says. (Programs don't count: they have a lock of their own)
 bool locked_program(const Bytes& b);                  // one with any encrypted part
