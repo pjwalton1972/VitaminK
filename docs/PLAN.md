@@ -83,6 +83,10 @@ Where those are there, programs use them in place of ours, running on our kernel
 
 Still to do: shadows, positions between pixels for the older fonts, and vertical writing's own letter forms.
 
+# Films
+
+SceAvPlayer (`src/hle/films.cpp`) plays MP4 films. We read the files (`src/film.cpp`); H.264 and AAC are decoded by the device's own decoders on Android, and by FFmpeg's libavcodec elsewhere if it's installed. `tests/film` plays a short film of our own and checks its pictures, times and sound. Not yet tried on a real Vita. Not done: subtitles, playing fast or backwards, and a program's own functions for reading files.
+
 # First big target: RetroBeeb
 
 It runs. All 227 system functions it uses are there, and it draws everything with real shaders. The network uses the host's own sockets. There's no camera or tilt sensor yet, and nothing is ever plugged in.
@@ -97,5 +101,5 @@ All built from source with vitasdk, and run through `vitamink`.
 | Hydra Castle Labyrinth (SDL2, Ogg music) | Plays, with sound |
 | Celeste Classic (SDL2) | Plays, with sound |
 | ElevenMPV (vita2d, FreeType) | Plays FLAC, MP3, Ogg, Opus and WAV |
-| The Legend of Heroes: Trails of Cold Steel (a game from a card, decrypted on its owner's Vita) | Title, menu, New Game and the opening scenes, drawn as they should be with focus blur, shadows and glow, and with music, voices and effects. Films are skipped for now. Played only as far as the first few minutes, on a computer; not yet on a phone |
+| The Legend of Heroes: Trails of Cold Steel (a game from a card, decrypted on its owner's Vita) | Title, menu, New Game and the opening scenes, drawn as they should be with focus blur, shadows and glow, and with music, voices and effects. Its films play too. Played only as far as the first few minutes, on a computer; not yet on a phone |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |

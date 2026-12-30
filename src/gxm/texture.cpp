@@ -124,7 +124,7 @@ bool decode(const Memory& m, const Texture& t, u32 face, const Level& l, u32 n, 
         for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) {
             u32 cx = x / 2, cy = y / 2; int Y = src[y * stride + x] - 16, U, V;
             if (b == YUV420P2) { const u8* c = uv + cy * stride + cx * 2; U = c[0]; V = c[1]; } else { U = uv[cy * stride / 2 + cx]; V = v2[cy * stride / 2 + cx]; }
-            if (sw & 1) std::swap(U, V);
+            if (!(sw & 1)) std::swap(U, V); // (as with other formats, the name gives the parts from the top down: YVU has U first in memory)
             U -= 128; V -= 128; auto c = [](int v) { return u32(std::clamp((v + 128) >> 8, 0, 255)); };
             out[y * w + x] = rgba(c(298 * Y + 409 * V), c(298 * Y - 100 * U - 208 * V), c(298 * Y + 516 * U), 255);
         }

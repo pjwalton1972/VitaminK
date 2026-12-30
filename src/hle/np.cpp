@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// PlayStation Network, which nobody's signed in to, and trophies, which are kept here. Also screenshots, touch gestures
-// and films, so far only as much as a program needs to get past them.
+// PlayStation Network, which nobody's signed in to, and trophies, which are kept here. Also screenshots and touch
+// gestures, so far only as much as a program needs to get past them.
 #include "hle.h"
 #include <cstring>
-#include <deque>
 #include <fstream>
 #include <set>
 #define K e.kernel
 
 namespace {
-constexpr u32 SIGNED_OUT = 0x8055050B, SVC_FILM = Hle::INTERNAL + 3; // (games know this one, and explain it)
+constexpr u32 SIGNED_OUT = 0x8055050B;
 enum : u32 { NOT_IN_USE = 0x80020411, NOT_FINISHED = 0x80020410, NULL_PARAM = 0x80020402 };
 
 struct Trophies {
@@ -25,34 +24,11 @@ Trophies& trophies(Env& e) { if (!e.trophies) e.trophies = std::make_shared<Trop
 // Dialogs that are over as soon as they're opened.
 u32 quick[2]; // 0 the network check, 1 the trophies being set up: 0 closed, 2 finished
 
-// Films aren't played yet, so every one's over at once. The player still tells the program about each stage from a thread of its own, since that's what moves the program on.
-struct Film { u32 object = 0, callback = 0, thread = 0, wait = 0; bool active = false; std::deque<u32> events; };
-std::map<u32, Film>& films(Env& e) { if (!e.films) e.films = std::make_shared<std::map<u32, Film>>(); return *std::static_pointer_cast<std::map<u32, Film>>(e.films); }
-constexpr u32 BAD_FILM = 0x806A0001; enum : u32 { Stopped = 1, Ready = 2, Playing = 3, Paused = 4 };
-void tell(Env& e, Film& f, u32 what) { if (f.callback) { f.events.push_back(what); K.wake(f.wait); } }
-u32 film_open(Env& e, u32 p) {
-    if (!p) return 0;
-    u32 id = K.new_uid(); Film& f = films(e)[id]; f.object = e.mem.read<u32>(p + 40); f.callback = e.mem.read<u32>(p + 44); f.wait = K.new_uid();
-    if (f.callback) { //  loop: svc next (r0-r4: whose, what, which source, nothing, who to call);  blx r4;  b loop
-        u32 code = e.mem.allocate(0x1000, "film"); if (!code) return 0;
-        const u32 c[] = {0xEF000000 | SVC_FILM, 0xE12FFF34, 0xEAFFFFFC}; std::memcpy(e.mem.host(code, sizeof c), c, sizeof c); e.cpu.invalidate(code, sizeof c);
-        u32 error = 0; Thread* t = K.create_thread("SceAvPlayer", code, 160, 0x10000, 0, 0, error); if (!t) return 0;
-        f.thread = t->uid; K.start_thread(*t, 0, 0);
-    }
-    return id;
-}
-void film_next(Env& e) {
-    Film* f = nullptr; for (auto& [id, x] : films(e)) if (x.thread == K.current->uid) f = &x;
-    if (!f) { K.exit_current(0, true); return; }
-    auto& r = e.cpu.regs(); r[4] = f->callback; r[0] = f->object; r[2] = r[3] = 0;
-    if (!f->events.empty()) { r[1] = f->events.front(); f->events.pop_front(); return; }
-    r[1] = 0; Thread* t = K.current; K.wait(f->wait, [f, t](u32& result) { if (f->events.empty()) return false; t->ctx.r[1] = f->events.front(); f->events.pop_front(); result = f->object; return true; });
-}
 }
 
 void register_np(Hle& h) {
     quick[0] = quick[1] = 0;
-    const char *M = "SceNpManager", *T = "SceNpTrophy", *C = "SceCommonDialog", *S = "SceScreenShot", *G = "SceSystemGesture", *A = "SceAvPlayer";
+    const char *M = "SceNpManager", *T = "SceNpTrophy", *C = "SceCommonDialog", *S = "SceScreenShot", *G = "SceSystemGesture";
     h.add(M, "sceNpInit", +[](Env&, u32, u32) { return 0u; }); h.add(M, "sceNpTerm sceNpCheckCallback sceNpUnregisterServiceStateCallback", +[](Env&) { return 0u; });
     h.add(M, "sceNpRegisterServiceStateCallback", +[](Env&, u32, u32) { return 0u; });
     h.add(M, "sceNpGetServiceState", +[](Env& e, Ptr<u32> p) { p.write(e, 1); return 0u; }); // 1 is signed out, 2 signed in, 3 connected as well
@@ -86,15 +62,4 @@ void register_np(Hle& h) {
     h.add(G, "sceSystemGestureInitializePrimitiveTouchRecognizer sceSystemGestureFinalizePrimitiveTouchRecognizer sceSystemGestureResetPrimitiveTouchRecognizer sceSystemGestureUpdatePrimitiveTouchRecognizer sceSystemGestureCreateTouchRecognizer sceSystemGestureUpdateTouchRecognizer sceSystemGestureResetTouchRecognizer sceSystemGestureUpdateTouchRecognizerRectangle", +[](Env&, u32) { return 0u; });
     h.add(G, "sceSystemGestureGetTouchEventsCount sceSystemGestureGetPrimitiveTouchEventsCount", +[](Env&, u32) { return 0u; });
     h.add(G, "sceSystemGestureGetTouchEventByIndex sceSystemGestureGetTouchEventByEventID sceSystemGestureGetPrimitiveTouchEventByIndex sceSystemGestureGetPrimitiveTouchEventByPrimitiveID", +[](Env&, u32, u32, u32) { return 0x80890003u; }); // there isn't one
-
-    h.add_internal(SVC_FILM, film_next); h.add(A, "sceAvPlayerInit", film_open);
-    h.add(A, "sceAvPlayerAddSource", +[](Env& e, u32 id, Str name) -> u32 { auto it = films(e).find(id); if (it == films(e).end()) return BAD_FILM; e.problem("films aren't played yet: " + name.get(e)); it->second.active = true; tell(e, it->second, Ready); return 0; });
-    h.add(A, "sceAvPlayerStart", +[](Env& e, u32 id) -> u32 { auto it = films(e).find(id); if (it == films(e).end()) return BAD_FILM; tell(e, it->second, Playing); tell(e, it->second, Stopped); it->second.active = false; return 0; });
-    h.add(A, "sceAvPlayerStop", +[](Env& e, u32 id) -> u32 { auto it = films(e).find(id); if (it == films(e).end()) return BAD_FILM; if (it->second.active) tell(e, it->second, Stopped); it->second.active = false; return 0; });
-    h.add(A, "sceAvPlayerClose", +[](Env& e, u32 id) -> u32 { auto it = films(e).find(id); if (it == films(e).end()) return BAD_FILM; u32 t = it->second.thread; films(e).erase(it); if (Thread* x = K.thread(t)) { x->state = TState::Dormant; K.delete_thread(t); } return 0; });
-    h.add(A, "sceAvPlayerPause sceAvPlayerResume", +[](Env& e, u32 id) -> u32 { return films(e).count(id) ? 0u : BAD_FILM; });
-    h.add(A, "sceAvPlayerSetLooping sceAvPlayerSetTrickSpeed sceAvPlayerEnableStream sceAvPlayerDisableStream sceAvPlayerJumpToTime", +[](Env& e, u32 id, u32) -> u32 { return films(e).count(id) ? 0u : BAD_FILM; });
-    h.add(A, "sceAvPlayerIsActive", +[](Env& e, u32 id) -> u32 { auto it = films(e).find(id); return it != films(e).end() && it->second.active; });
-    h.add(A, "sceAvPlayerStreamCount sceAvPlayerGetAudioData sceAvPlayerGetVideoData", +[](Env&, u32, u32) { return 0u; });
-    h.add(A, "sceAvPlayerGetStreamInfo", +[](Env&, u32, u32, u32) { return BAD_FILM; }); h.add(A, "sceAvPlayerCurrentTime", +[](Env&, u32) { return u64(0); });
 }

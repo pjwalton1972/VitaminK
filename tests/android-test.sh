@@ -70,6 +70,12 @@ shot 21-graphics
 adb logcat -d -s VitaminK | tail -20
 adb pull /sdcard/VitaminK/ux0/data/vitamink-graphics/results.txt shots/graphics.txt
 python3 tests/graphics/compare.py < shots/graphics.txt || echo "(not the same as on Linux)"
+# a film, with the device's own decoders
+adb shell am force-stop $P; adb logcat -c
+adb push programs/vitamink-film.vpk /sdcard/VitaminK/games/film.vpk
+adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/games/film.vpk -t application/octet-stream -n $P/.MainActivity; sleep 20
+shot 21a-film; adb logcat -d -s VitaminK | tail -10
+adb pull /sdcard/VitaminK/ux0/data/vitamink-film/results.txt shots/film.txt; cat shots/film.txt; grep -q " 0 failed" shots/film.txt
 # text, with the device's own fonts, then with some brought in through the app
 text() {
   adb shell am force-stop $P; adb push programs/vitamink-text.vpk /sdcard/VitaminK/games/text.vpk

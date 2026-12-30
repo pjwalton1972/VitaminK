@@ -21,7 +21,7 @@ jobs:
           sudo install -d -o "$USER" "$(dirname "$VITASDK")"
           ./bootstrap-vitasdk.sh
           echo "$VITASDK/bin" >> "$GITHUB_PATH"
-      - run: for t in selftest graphics text shadertest; do cmake -S tests/$t -B build-$t && cmake --build build-$t && cp build-$t/vitamink-$t.vpk .; done
+      - run: for t in selftest graphics text shadertest film; do cmake -S tests/$t -B build-$t && cmake --build build-$t && cp build-$t/vitamink-$t.vpk .; done
       - uses: actions/upload-artifact@v4
         with:
           name: vitamink-selftest
@@ -34,13 +34,14 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build zlib1g-dev libboost-dev libvulkan-dev mesa-vulkan-drivers fonts-dejavu-core fonts-noto-cjk
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build zlib1g-dev libboost-dev libvulkan-dev mesa-vulkan-drivers fonts-dejavu-core fonts-noto-cjk libavcodec60
       - run: cmake -B build -G Ninja && cmake --build build --target vitamink shader-tests && build/shader-tests
       - uses: actions/download-artifact@v4
         with:
           name: vitamink-selftest
       - run: build/vitamink --data "$RUNNER_TEMP/vita" --press 12:4000 vitamink-selftest.vpk | python3 tests/selftest/compare.py
       - run: build/vitamink --data "$RUNNER_TEMP/vita" --press 20:8 --answer 2 --type Vita vitamink-graphics.vpk | python3 tests/graphics/compare.py
+      - run: build/vitamink --data "$RUNNER_TEMP/vita" --press 12:4000 vitamink-film.vpk | tee film.txt && grep -q "16 passed, 0 failed" film.txt
       - run: build/vitamink --data "$RUNNER_TEMP/vita" --press 50:4000 vitamink-text.vpk | tee text.txt && grep -q "13 passed, 0 failed" text.txt
       - run: |
           D="$RUNNER_TEMP/vita/ux0/data/vitamink-shaders"; mkdir -p "$D"; tests/shadertest/compare.py --strip tests/shadertest/vita.bin.xz "$D/results.bin"
