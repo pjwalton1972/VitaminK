@@ -68,6 +68,6 @@ Program parse(const u8* d, size_t size) {
         o.psize = take(p.varyings_out & 0x100, 1);
         o.total = p.varyings_out >> 24;
     }
-    return p;
+    p.raw.assign(d, d + size); return p;
 }
 }

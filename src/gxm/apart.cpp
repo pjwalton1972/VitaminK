@@ -28,8 +28,9 @@ public:
         thread_ = std::thread([this] { run(); }); while (!going_) std::this_thread::yield();
     }
     ~Apart() override { settle(); quit_ = true; wake(); thread_.join(); mem_.on_guarded = inner_look_; mem_.on_release = inner_forget_; }
-    void begin(const Scene& s) override { push(Begin, s); }
+    void begin(const Scene& s) override { scene_ = s; push(Begin, s); }
     void draw(const Draw& d) override {
+        r_->soon(scene_, d);
         Painting p; p.d = d; p.state = *d.state; p.has_vt = d.vertex_textures; p.has_vb = d.vertex_blocks; p.has_fb = d.fragment_blocks;
         if (p.has_vt) std::memcpy(p.vertex_textures, d.vertex_textures, sizeof p.vertex_textures);
         if (p.has_vb) std::memcpy(p.vertex_blocks, d.vertex_blocks, 14 * 4);
@@ -103,7 +104,7 @@ private:
         }
     }
     Memory& mem_; std::unique_ptr<Renderer> r_; std::function<void(u32, u32)> inner_look_, inner_forget_;
-    Bytes queue_; std::atomic<u64> in_{0}, out_{0}, busy_us_{0}; u64 busy_then_ = 0; size_t size_ = 0;
+    Bytes queue_; std::atomic<u64> in_{0}, out_{0}, busy_us_{0}; u64 busy_then_ = 0; size_t size_ = 0; Scene scene_;
     std::mutex lock_; std::condition_variable more_, done_; std::atomic<bool> asleep_{false}, quit_{false}, going_{false}; std::thread thread_; std::thread::id id_;
 };
 std::unique_ptr<Renderer> put_apart(Memory& m, std::unique_ptr<Renderer> r) { return std::make_unique<Apart>(m, std::move(r)); }

@@ -214,6 +214,12 @@ void unpatch(Env& e, Patch* p) {
     auto& in = p->to->inputs; in.erase(std::remove(in.begin(), in.end(), p), in.end()); p->from->outputs[p->output][p->slot] = nullptr; ngs(e).patches.erase(p->handle);
 }
 void unpatch_all(Env& e, Voice& v) { while (!v.inputs.empty()) unpatch(e, v.inputs.back()); for (auto& o : v.outputs) for (Patch*& p : o) if (p) unpatch(e, p); }
+// For the log: a program that stops a long sound before its end, as when a speech is skipped.
+void note_cut(Env& e, Voice& v) {
+    if (!v.active || v.kind > SimpleAtrac9 || v.modules[0].id != PCM_PARAMS) return;
+    u32 p = v.params(0), b = p + 8 + u32(v.player.buffer & 3) * 12, bytes = e.mem.read<u32>(b + 4); if (e.mem.read<i16>(b + 8) || !e.mem.read<u8>(p + 79) || bytes < 20000 || v.player.at >= bytes) return;
+    const float each = 16.f * float(std::clamp<int>(e.mem.read<u8>(p + 76), 1, 2)) * e.mem.read<float>(p + 56) / 28; if (each > 0) logf(Log::Info, "sound: the program stopped one after %.1f of its %.1f seconds", double(float(v.player.at) / each), double(float(bytes) / each));
+}
 void stop(Voice& v) { v.active = v.paused = v.key_off = false; v.player.reset(); }
 
 u32 rack_size(Env& e, u32 d) { return RACK_ROOM + e.mem.read<u32>(d + 4) * VOICE_ROOM; }
@@ -332,7 +338,7 @@ void register_ngs(Hle& h) {
         if (flags & 4) { for (auto& m : v->modules) m.callback = 0; v->finished = 0; }
         return flags & 2 ? preset(e, *v, p) : 0; });
     h.add(L, "sceNgsVoicePlay", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (v->active) return BAD_STATE; v->player.reset(); v->active = true; v->updates = 0; return 0; });
-    h.add(L, "sceNgsVoiceKill", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; stop(*v); return 0; });
+    h.add(L, "sceNgsVoiceKill", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; note_cut(e, *v); stop(*v); return 0; });
     // With no envelope there's nothing to fade, so a key that's let go stops its sound.
     h.add(L, "sceNgsVoiceKeyOff", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (!v->active) return BAD_STATE; v->key_off = true; if (v->kind <= SimpleAtrac9) v->player.done = true; return 0; });
     h.add(L, "sceNgsVoicePause", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; v->paused = true; return 0; });

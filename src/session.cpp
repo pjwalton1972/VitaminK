@@ -4,6 +4,8 @@
 #include <chrono>
 #include <utility>
 
+static std::string sound_trouble(Mixer& m) { auto [dry, lost] = m.trouble(); return dry || lost ? fmt("; sound ran dry %u times, %u ms lost", dry, lost) : ""; }
+
 static u64 us() { using namespace std::chrono; return u64(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count()); }
 
 Session::Session(const std::string& path, const std::string& data_dir, std::function<void(u64)> work) : on_work(std::move(work)), machine_(std::make_unique<Machine>(data_dir)) {
@@ -80,7 +82,7 @@ bool Session::round() {
     }
     if (u64 t = m.kernel.now(); t - second_ >= 1000000) {
         fps_ = float(double(m.env.flips - flips_) * 1e6 / double(t - second_)); flips_ = m.env.flips; second_ = t;
-        if (++seconds_ % 5 == 0 && m.env.report && m.env.flips != stuck_flips_ && reports_++ < 400) { logf(Log::Info, "%.0f frames a second, %.0f%% busy; in 5 seconds: the program took %.0f ms, %s", double(fps_), double(load_) * 100, double(work_all_ - work_then_) / 1000, m.env.report().c_str()); work_then_ = work_all_; }
+        if (++seconds_ % 5 == 0 && m.env.report && m.env.flips != stuck_flips_ && reports_++ < 400) { logf(Log::Info, "%.0f frames a second, %.0f%% busy; in 5 seconds: the program took %.0f ms, %s%s", double(fps_), double(load_) * 100, double(work_all_ - work_then_) / 1000, m.env.report().c_str(), sound_trouble(m.env.mixer).c_str()); work_then_ = work_all_; }
         // Nothing new to see for a while? Say what everything's waiting for, a few times over.
         stuck_ = m.env.flips == stuck_flips_ ? stuck_ + 1 : 0; stuck_flips_ = m.env.flips;
         if ((stuck_ == 5 || stuck_ == 15 || stuck_ == 40) && told_stuck_++ < 12) { logf(Log::Info, "no new picture for %u seconds (%llu so far); its threads:", stuck_, (unsigned long long)m.env.flips); std::string all = m.kernel.describe_threads(); for (size_t i = 0; i < all.size();) { size_t j = std::min(all.find('\n', i), all.size()); logf(Log::Info, "%s", all.substr(i, j - i).c_str()); i = j + 1; } }

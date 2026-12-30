@@ -35,6 +35,7 @@ public:
     virtual void begin(const Scene&) = 0;
     virtual void draw(const Draw&) = 0;          // problems are reported, not thrown
     virtual void end() = 0;
+    virtual void soon(const Scene&, const Draw&) {} // this will be drawn before long, so get ready for it
     virtual std::string device() const = 0;
     virtual std::string report() = 0;            // what it's done since the last one, for the log
     // The program shows this memory on the screen (0: nothing we could have drawn). While `showing`, the picture's in the graphics

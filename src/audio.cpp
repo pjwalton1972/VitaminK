@@ -10,7 +10,7 @@ void Mixer::push(int port, const i16* pcm, u32 frames, u32 channels, u32 rate, f
     Port& p = *slot;
     p.block = u32(u64(frames) * RATE / rate);
     auto put = [&](float l, float r) {
-        if (p.in - p.out >= SIZE) return; // the host isn't keeping up: drop it
+        if (p.in - p.out >= SIZE) { lost_++; return; } // the host isn't keeping up: drop it
         float* d = &p.data[(p.in++ % SIZE) * 2]; d[0] = l * left; d[1] = r * right;
     };
     // `last` is the sample before this block.
@@ -36,11 +36,12 @@ void Mixer::pull(float* out, u32 frames) {
         if (!p.playing) { if (have < 1024) continue; p.playing = true; }
         // The two clocks drift apart: if a backlog builds, skip some of it.
         u64 keep = std::max<u64>(2400, p.block * 2);
-        if (have > keep + 7200) { p.out = p.in - keep; have = keep; }
+        if (have > keep + 7200) { lost_ += have - keep; p.out = p.in - keep; have = keep; }
         u32 n = u32(std::min<u64>(have, frames));
         for (u32 i = 0; i < n; i++, p.out++) { const float* s = &p.data[(p.out % SIZE) * 2]; out[i * 2] += s[0]; out[i * 2 + 1] += s[1]; }
-        if (n < frames) p.playing = false;
+        if (n < frames) { p.playing = false; dry_++; }
     }
     for (u32 i = 0; i < frames * 2; i++) out[i] = std::clamp(out[i], -1.f, 1.f);
 }
+std::pair<u32, u32> Mixer::trouble() { std::lock_guard g(lock_); return {std::exchange(dry_, 0), u32(std::exchange(lost_, 0) / (RATE / 1000))}; }
 void Mixer::clear() { std::lock_guard g(lock_); for (auto& p : ports_) p.reset(); }
