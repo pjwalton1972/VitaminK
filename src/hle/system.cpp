@@ -82,6 +82,29 @@ void register_system(Hle& h) {
         if (tz) { tz.write(e, 0); tz.write(e, 0, 1); }
         return 0; });
     h.add(P, "sceKernelLibcTime", +[](Env& e, Ptr<u32> p) { u32 t = u32(e.unix_us() / 1000000); if (p) p.write(e, t); return t; });
+    // Dates in the C library's own way: nine numbers. There's no time zone, so local time is the same.
+    auto broken = +[](Env& e, Ptr<u32> t, Ptr<i32> o) -> u32 { time_t s = t.read(e); tm m{}; gmtime_r(&s, &m); const int v[9] = {m.tm_sec, m.tm_min, m.tm_hour, m.tm_mday, m.tm_mon, m.tm_year, m.tm_wday, m.tm_yday, 0}; for (u32 i = 0; i < 9; i++) o.write(e, v[i], i); return 0; };
+    h.add(P, "sceKernelLibcGmtime_r sceKernelLibcLocaltime_r", broken);
+    h.add(P, "sceKernelLibcMktime", +[](Env& e, Ptr<i32> p, Ptr<u32> t) -> u32 { tm m{}; m.tm_sec = p.read(e); m.tm_min = p.read(e, 1); m.tm_hour = p.read(e, 2); m.tm_mday = p.read(e, 3); m.tm_mon = p.read(e, 4); m.tm_year = p.read(e, 5); time_t s = timegm(&m); if (t) t.write(e, u32(s)); return 0; });
+    h.add(P, "sceKernelGetProcessParam", +[](Env& e) { return K.linker.modules.empty() ? 0u : K.linker.modules.front()->process_param; });
+    h.add(P, "sceKernelCallAbortHandler", +[](Env&, u32 how, u32) { logf(Log::Info, "the program is ending itself (%x)", how); return 0u; });
+    h.add(L, "sceKernelGetProcessTime", +[](Env& e, Ptr<u64> p) { p.write(e, K.now()); return 0u; });
+    h.add(L, "__stack_chk_fail", +[](Env&) -> u32 { throw Error("the program has written over its own stack"); });
+    h.add(L, "__sce_aeabi_idiv0 __sce_aeabi_ldiv0", +[](Env& e) { return e.cpu.regs()[0]; });
+    h.add(L, "sceKernelCallModuleExit", +[](Env&) { return 0u; });
+    h.add(L, "sceKernelGetModuleInfoByAddr", +[](Env& e, u32 a, Ptr<u32> o) -> u32 {
+        for (auto& m : K.linker.modules) for (auto& s : m->segs) if (a - s.base < s.size) {
+            if (!o || o.read(e) != 0x1B8) return err::ILLEGAL_SIZE;
+            std::memset(e.mem.host(o.addr + 4, 0x1B4), 0, 0x1B4); std::string n = m->name.substr(0, 27); o.write(e, m->uid, 1); std::memcpy(e.mem.host(o.addr + 0x0C, 28), n.c_str(), n.size());
+            o.write(e, m->start, 11); o.write(e, m->stop, 12); for (u32 i = 0; i < 4; i++) o.write(e, m->unwind[i], 14 + i);
+            o.write(e, m->tls_start, 18); o.write(e, m->tls_filesz, 19); o.write(e, m->tls_memsz, 20);
+            for (u32 i = 0; i < 4 && i < m->segs.size(); i++) { u32 q = 0x154 / 4 + i * 6; o.write(e, 0x18, q); o.write(e, i ? 6 : 5, q + 1); o.write(e, m->segs[i].base, q + 2); o.write(e, m->segs[i].size, q + 3); o.write(e, m->segs[i].size, q + 4); }
+            return 0; }
+        return 0x8002D081; });
+    h.add("SceDbg", "sceDbgAssertionHandler", +[](Env& e, Str file, u32 line, u32, Str component, Str text, Args a) { e.print(fmt("%s:%u: %s: %s\n", file.get(e).c_str(), line, component.get(e).c_str(), guest_format(e, text.get(e), a).c_str())); return 0u; });
+    h.add("SceAppMgr", "sceAppMgrIsGameProgram", +[](Env&) { return 1u; });
+    h.add("49f67fcf", "d7f0f610 f9c0f5da", +[](Env&, u32, u32, u32) { return 0u; }); // libult tells the debugger about its objects
+    h.add("SceUlobjMgr", "_sceUlobjMgrRegisterLibultProtocolRevision", +[](Env&, u32) { return 0u; });
     h.add(P, "sceKernelLibcClock", +[](Env& e) { return u32(K.now()); });
     h.add("SceLibRng", "sceKernelGetRandomNumber", +[](Env& e, u32 p, u32 n) -> u32 {
         // Repeatable when time is simulated, properly random otherwise.

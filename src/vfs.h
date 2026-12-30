@@ -5,11 +5,12 @@
 #include "formats.h"
 #include <filesystem>
 
-struct FileInfo { bool dir = false; u64 size = 0; i64 mtime = 0; std::string name; };
+struct FileInfo { bool dir = false; u64 size = 0; i64 mtime = 0; std::string name; bool fixed = false; };
 
 class Vfs {
 public:
     std::shared_ptr<Zip> package;             // app0:
+    std::vector<std::filesystem::path> folders; // or app0: is one of these, the first that has the file: a game's patch, then the game
     std::string title_id;
     std::filesystem::path data;               // holds ux0/, uma0/ ...
 
@@ -25,5 +26,6 @@ public:
 private:
     struct Where { bool ok = false, app = false, system = false; std::string dev, rel; std::filesystem::path host; };
     Where resolve(const std::string& path) const;
+    std::filesystem::path in_app(const std::string& rel) const; // nothing if it isn't there
 };
 constexpr u32 io_error(int e) { return 0x80010000u | u32(e); }

@@ -25,7 +25,7 @@ static void put_time(Env& e, u32 p, i64 t) {
 }
 static void put_stat(Env& e, u32 p, const FileInfo& i) {
     std::memset(e.mem.host(p, 0x58), 0, 0x58);
-    e.mem.write<u32>(p, (i.dir ? 0010000 : 0020000) | 0606); e.mem.write<u64>(p + 8, i.size);
+    e.mem.write<u32>(p, (i.dir ? 0010000 : 0020000) | (i.fixed ? 0404 : 0606)); e.mem.write<u64>(p + 8, i.size);
     for (u32 k = 0; k < 3; k++) put_time(e, p + 0x10 + k * 0x10, i.mtime);
 }
 static u32 open(Env& e, Str path, u32 flags, u32) {
@@ -79,6 +79,8 @@ void register_io(Hle& h) {
     h.add(I, "sceIoRead", read); h.add(I, "sceIoWrite", write);
     h.add(L, "sceIoLseek", +[](Env& e, u32 fd, i64 off, u32 wh) { return seek(e, fd, off, wh); });
     h.add(I, "sceIoLseek32", +[](Env& e, u32 fd, i32 off, u32 wh) { return i32(seek(e, fd, off, wh)); });
+    h.add(L, "sceIoPread", +[](Env& e, u32 fd, u32 buf, u32 n, u64 at) -> u32 { auto f = file(fd); if (!f) return BADFD; u64 was = f->pos; f->pos = at; u32 r = read(e, fd, buf, n); f->pos = was; return r; });
+    h.add(L, "sceIoPwrite", +[](Env& e, u32 fd, u32 buf, u32 n, u64 at) -> u32 { auto f = file(fd); if (!f) return BADFD; u64 was = f->pos; f->pos = at; u32 r = write(e, fd, buf, n); f->pos = was; return r; });
     h.add(I, "sceIoClose", +[](Env&, u32 fd) { return io().files.erase(fd) ? 0u : BADFD; });
     h.add(I, "sceIoSyncByFd", +[](Env&, u32 fd, u32) { return file(fd) ? 0u : BADFD; });
     h.add(L, "sceIoSync", +[](Env&, u32, u32) { return 0u; });

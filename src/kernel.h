@@ -36,7 +36,9 @@ struct Thread {
     u32 wait_uid = 0; u64 wait_seq = 0, deadline = 0; u32 timeout_ptr = 0;
     std::function<bool(u32& result)> poll;
     std::function<void()> on_timeout;
-    bool signalled = false;
+    bool signalled = false; int signals = 0; // (the second is for sceKernelSendSignal)
+    bool overlays_off = false;            // see fios.cpp
+    std::function<void()> then;           // when it ends
 };
 struct Mutex { std::string name; bool recursive, light; u32 owner = 0; int count = 0; };
 struct Sema { std::string name; int count, max; int init = 0; };
@@ -66,7 +68,7 @@ public:
     void sleep_until(u64 us, u32 result = 0);
     void poll_every(u64 us, std::function<bool(u32& result)> poll); // for things outside, which can't wake us
     void wake(u32 uid);                 // the object changed: let its waiters have another look
-    void wake_deleted(u32 uid);
+    void wake_deleted(u32 uid, u32 why = err::WAIT_DELETE);
     void rewait(Thread& t, u32 uid, std::function<bool(u32&)> poll);
 
     // Mutexes, shared by the ordinary and light ones, and used by conditions

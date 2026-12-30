@@ -14,6 +14,7 @@ public:
 
 private:
     bool bring(const std::string& library, std::vector<Module*>& loaded);
+    void bring_own(Module& m, std::vector<Module*>& loaded); // the libraries that a game carries with it
     std::set<std::string> brought; // the libraries that are Sony's
 public:
     Memory mem; Linker linker{mem}; Cpu cpu{mem}; Kernel kernel{mem, cpu, linker}; Vfs vfs; Env env{mem, cpu, kernel, vfs}; Hle hle{env, linker};

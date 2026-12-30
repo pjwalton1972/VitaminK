@@ -64,6 +64,7 @@ void Kernel::exit_current(u32 status, bool del) {
     // A thread that ends lets go of its locks. The C library's own thread exit relies on it.
     for (auto& [uid, m] : mutexes) if (m.owner == t.uid) { m.owner = 0; m.count = 0; wake(uid); }
     wake(t.uid);
+    if (t.then) { auto f = std::move(t.then); t.then = nullptr; f(); }
     cpu.stop();
 }
 bool Kernel::delete_thread(u32 uid) {
@@ -125,7 +126,7 @@ void Kernel::wake(u32 uid) {
         }
     }
 }
-void Kernel::wake_deleted(u32 uid) { for (Thread* t : waiters(threads, uid)) ready(*t, err::WAIT_DELETE); }
+void Kernel::wake_deleted(u32 uid, u32 why) { for (Thread* t : waiters(threads, uid)) ready(*t, why); }
 void Kernel::expire() {
     u64 n = now();
     for (auto& [id, t] : threads) {
@@ -251,6 +252,15 @@ void Kernel::fault(const std::string& what, u32 pc) {
     logf(Log::Error, "%s, in thread \"%s\"", what.c_str(), current ? current->name.c_str() : "?");
     logf(Log::Error, "  pc %08x  %s", pc, linker.where(pc).c_str());
     logf(Log::Error, "  lr %08x  %s", r[14], linker.where(r[14]).c_str());
+    // Whatever on the stack looks like the way back from a call: some are left over from earlier, but it's mostly how we got here.
+    int shown = 0;
+    for (u32 a = r[13] & ~3u; shown < 16 && current && a >= current->stack && a < current->stack + current->stack_size && a < r[13] + 0x1000; a += 4) {
+        u32 v = mem.read<u32>(a); if (!(v & 1)) continue;
+        for (auto& m : linker.modules) if (!m->segs.empty() && v - m->segs[0].base >= 4 && v - m->segs[0].base < m->segs[0].size) {
+            u32 h = mem.read<u16>(v - 5), l = mem.read<u16>(v - 3);
+            if (((h & 0xF800) == 0xF000 && (l & 0xC000) == 0xC000) || (l & 0xFF87) == 0x4780) { logf(Log::Error, "     %08x  %s", v, linker.where(v).c_str()); shown++; }
+        }
+    }
     for (int i = 0; i < 16; i += 4) logf(Log::Error, "  r%-2d %08x %08x %08x %08x", i, r[i], r[i + 1], r[i + 2], r[i + 3]);
     cpu.stop();
 }

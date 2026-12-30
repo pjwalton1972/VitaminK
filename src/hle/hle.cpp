@@ -13,13 +13,14 @@ static const NidRow* row(u32 lib, u32 nid) {
 }
 
 Hle::Hle(Env& e, Linker& l) : env_(e), linker_(l) {
-    register_threads(*this); register_system(*this); register_io(*this); register_devices(*this); register_rtc(*this); register_audio(*this); register_services(*this); register_gxm(*this); register_dialogs(*this); register_net(*this); register_http(*this); register_fonts(*this);
+    register_threads(*this); register_system(*this); register_io(*this); register_devices(*this); register_rtc(*this); register_audio(*this); register_services(*this); register_gxm(*this); register_dialogs(*this); register_net(*this); register_http(*this); register_fonts(*this); register_fios(*this);
 }
 void Hle::bind(const char* lib, const char* names, Fn fn) {
     static const auto idx = [] { std::unordered_map<std::string, const NidRow*> m; for (auto& r : NIDS) m[std::string(r.lib_name) + ":" + r.name] = &r; return m; }();
     std::istringstream s(names); std::string n;
     while (s >> n) {
         auto it = idx.find(std::string(lib) + ":" + n);
+        if (it == idx.end() && n.size() == 8 && n.find_first_not_of("0123456789abcdef") == n.npos) { table_[Linker::key(u32(std::stoul(lib, nullptr, 16)), u32(std::stoul(n, nullptr, 16)))] = fn; continue; } // one with no known name
         if (it == idx.end()) throw Error(fmt("no such function: %s:%s", lib, n.c_str())); // a typo of ours
         table_[Linker::key(it->second->lib, it->second->nid)] = fn;
     }
@@ -43,7 +44,7 @@ void Hle::call(u32 i) {
     }
     auto& r = env_.cpu.regs();
     if (g_log_level >= Log::Trace)
-        logf(Log::Trace, "%-16s %s(%x, %x, %x, %x)", env_.kernel.current->name.c_str(), name(imp.library, imp.nid).c_str(), r[0], r[1], r[2], r[3]);
+        logf(Log::Trace, "%-16s %s(%x, %x, %x, %x) from %x", env_.kernel.current->name.c_str(), name(imp.library, imp.nid).c_str(), r[0], r[1], r[2], r[3], r[14]);
     if (!*fast_[i]) {
         std::string n = name(imp.library, imp.nid);
         if (!missing[n]++) logf(Log::Warn, "not implemented: %s (from %s)", n.c_str(), linker_.where(r[14]).c_str());

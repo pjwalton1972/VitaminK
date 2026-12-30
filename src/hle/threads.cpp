@@ -173,6 +173,12 @@ void register_threads(Hle& h) {
     h.add(T, "sceKernelCreateCallback", +[](Env& e, u32, u32, u32 f, u32) { return f ? K.new_uid() : 0x80020001u; }); h.add(T, "sceKernelDeleteCallback sceKernelCancelCallback sceKernelGetCallbackCount", +[](Env&, u32) { return 0u; });
     h.add(T, "sceKernelCheckCallback", +[](Env&) { return 0u; });
 
+    h.add(T, "sceKernelSendSignal", +[](Env& e, u32 id) -> u32 { Thread* t = K.thread(id); if (!t) return err::UNKNOWN_THREAD_ID; if (t->signals) return 0x80028069; t->signals = 1; K.wake(id); return 0; });
+    h.add(L, "sceKernelWaitSignal sceKernelWaitSignalCB", +[](Env& e, u32, u32, u32 timeout) -> u32 { Thread* t = K.current; if (t->signals) { t->signals = 0; return 0; } K.wait(t->uid, [t](u32&) { if (!t->signals) return false; t->signals = 0; return true; }, timeout); return 0; });
+    h.add(L, "sceKernelRegisterThreadEventHandler", +[](Env& e, u32, u32, u32, u32, u32) { return K.new_uid(); }); h.add(T, "sceKernelUnregisterThreadEventHandler", +[](Env&, u32) { return 0u; });
+    h.add(T, "sceKernelChangeThreadVfpException", +[](Env&, u32, u32) { return 0u; });
+    h.add(L, "sceKernelGetThreadCpuAffinityMask2", +[](Env& e, u32 id) -> u32 { Thread* t = K.thread(id); return t ? t->affinity << 16 : err::UNKNOWN_THREAD_ID; });
+    h.add(L, "sceKernelCancelEventFlag", +[](Env& e, u32 id, u32 bits, Ptr<u32> n) -> u32 { auto it = K.flags.find(id); if (it == K.flags.end()) return err::UNKNOWN_EVF_ID; u32 k = 0; for (auto& [u, t] : K.threads) k += t->state == TState::Waiting && t->wait_uid == id; it->second.bits = bits; if (n) n.write(e, k); K.wake_deleted(id, 0x80028008); return 0; });
     h.add(L, "sceKernelCreateMutex", create_mutex);
     h.add(L, "sceKernelLockMutex sceKernelLockMutexCB", +[](Env& e, u32 id, i32 n, u32 t) { return K.lock(id, n, t, false, false); });
     h.add(T, "sceKernelTryLockMutex", +[](Env& e, u32 id, i32 n) { return K.lock(id, n, 0, true, false); });

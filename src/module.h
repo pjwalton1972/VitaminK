@@ -13,7 +13,7 @@ struct Module {
     struct Seg { u32 vaddr, base, size; };
     std::vector<Seg> segs;
     u32 start = 0, stop = 0, tls_start = 0, tls_filesz = 0, tls_memsz = 0;
-    u32 process_param = 0;
+    u32 process_param = 0, unwind[4]{};            // where its tables for C++ exceptions start and end
 };
 
 class Linker {
@@ -37,5 +37,5 @@ private:
     u32 variable(const Import& i);     // where one of the system's own variables is
     std::unordered_map<u64, u32> exports_, variables_;
     std::unordered_map<u64, u32> index_;
-    std::map<const Module*, std::vector<Pending>> pending_;
+    std::map<const Module*, std::vector<Pending>> pending_, variables_wanted_; // (for a variable, "stub" is the list of places that want it)
 };

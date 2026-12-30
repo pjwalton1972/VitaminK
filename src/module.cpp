@@ -91,6 +91,7 @@ Module& Linker::load(const Elf& elf) {
     m.name = mem.cstr(info + 4, 27);
     if (u32 v = word(0x44); v && v != ~0u) m.start = b + v;
     if (u32 v = word(0x48); v && v != ~0u) m.stop = b + v;
+    for (u32 i = 0; i < 4; i++) m.unwind[i] = b + word(0x4C + i * 4);
     if (u32 v = word(0x38)) { m.tls_start = b + v; m.tls_filesz = word(0x3C); m.tls_memsz = word(0x40); }
 
     for (u32 a = b + word(0x24), end = b + word(0x28); a < end;) {
@@ -122,8 +123,7 @@ Module& Linker::load(const Elf& elf) {
         // Variables: each has a list of the places in the module that want its address. The first word is 16 times the list's size.
         u32 vnids = nv ? mem.read<u32>(fq + 8) : 0, vents = nv ? mem.read<u32>(fq + 12) : 0;
         for (u32 i = 0; i < nv; i++) {
-            imp.nid = mem.read<u32>(vnids + i * 4); u32 t = mem.read<u32>(vents + i * 4), end = t + (mem.read<u32>(t) >> 4), at = variable(imp);
-            for (t += 4; t + 8 <= end; t += 8) { u32 a2 = mem.read<u32>(t); if ((a2 & 15) != 1) throw Error("a variable wanted in a way that isn't known"); apply(m, a2 >> 8 & 255, a2 >> 16 & 15, mem.read<u32>(t + 4), at); }
+            imp.nid = mem.read<u32>(vnids + i * 4); variables_wanted_[&m].push_back({mem.read<u32>(vents + i * 4), imp});
         }
         a += size;
     }
@@ -146,6 +146,11 @@ std::vector<std::string> Linker::wants(const Module& m) const {
 }
 
 void Linker::link(Module& m) {
+    for (auto& [list, imp] : variables_wanted_[&m]) {
+        u32 t = list, end = t + (mem.read<u32>(t) >> 4), at = variable(imp);
+        for (t += 4; t + 8 <= end; t += 8) { u32 a2 = mem.read<u32>(t); if ((a2 & 15) != 1) throw Error("a variable wanted in a way that isn't known"); apply(m, a2 >> 8 & 255, a2 >> 16 & 15, mem.read<u32>(t + 4), at); }
+    }
+    variables_wanted_.erase(&m);
     for (auto& [stub, imp] : pending_[&m]) {
         u64 k = key(imp.library, imp.nid);
         auto e = exports_.find(k);
