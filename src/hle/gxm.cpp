@@ -22,7 +22,7 @@ struct Gxm {
     u32 max_pending = 1, data_size = 0, callback = 0; std::deque<Flip> flips; bool flipping = false; u32 flip_old = 0, thread = 0, uid = 0, data_slots = 0, slot = 0, code = 0;
     std::map<u32, int> busy;                    // sync objects of buffers that are still on the screen
     std::map<u32, Context> contexts; std::map<u32, gxm::VertexProgram> vps; std::map<u32, gxm::FragmentProgram> fps; std::map<u32, u32> programs; // patcher id -> program
-    struct Target { u32 width, height, samples; }; std::map<u32, Target> targets; std::map<u64, std::shared_ptr<gxp::Program>> parsed; std::map<u32, u32> user_data;
+    struct Target { u32 width, height, samples, block = 0; }; std::map<u32, Target> targets; std::map<u64, std::shared_ptr<gxp::Program>> parsed; std::map<u32, u32> user_data;
     std::unique_ptr<gxm::Renderer> renderer; bool tried = false; u32 notifications = 0;
     u32 ring = 0, ring_at = 0; static constexpr u32 RING = 0x400000;
     u32 handles = 0, next = 0; std::vector<u32> spare; // guest addresses that stand for our objects
@@ -263,7 +263,9 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmCreateContext", create);
     h.add(X, "sceGxmDestroyContext", +[](Env& e, u32 c) { if (!G.contexts.erase(c)) return u32(BAD_VALUE); G.spare.push_back(c); return 0u; });
     h.add(X, "sceGxmGetRenderTargetMemSize", +[](Env& e, u32, Ptr<u32> n) { n.write(e, 0x10000); return 0u; });
-    h.add(X, "sceGxmCreateRenderTarget", +[](Env& e, u32 p, Ptr<u32> out) { u32 t = G.handle(e); G.targets[t] = {e.mem.read<u16>(p + 4), e.mem.read<u16>(p + 6), 1u << std::min<u32>(2, e.mem.read<u16>(p + 10))}; out.write(e, t); return 0u; });
+    h.add(X, "sceGxmCreateRenderTarget", +[](Env& e, u32 p, Ptr<u32> out) { u32 t = G.handle(e); G.targets[t] = {e.mem.read<u16>(p + 4), e.mem.read<u16>(p + 6), 1u << std::min<u32>(2, e.mem.read<u16>(p + 10)), e.mem.read<u32>(p + 16)}; out.write(e, t); return 0u; });
+    h.add(X, "sceGxmRenderTargetGetDriverMemBlock", +[](Env& e, u32 t, Ptr<u32> out) -> u32 { auto it = G.targets.find(t); if (it == G.targets.end() || !out) return BAD_POINTER; out.write(e, it->second.block); return 0; });
+    h.add(X, "sceGxmProgramIsNativeColorUsed", +[](Env&, u32) { return 0u; }); // (how a program is marked as needing this isn't known)
     h.add(X, "sceGxmDestroyRenderTarget", +[](Env& e, u32 t) { if (!G.targets.erase(t)) return u32(BAD_VALUE); G.spare.push_back(t); return 0u; });
     h.add(X, "sceGxmBeginScene", begin_scene);
     h.add(X, "sceGxmEndScene", end_scene);
