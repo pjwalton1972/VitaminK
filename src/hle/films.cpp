@@ -77,6 +77,11 @@ u32 picture(Env& e, u32 id, u32 out) {
     if (!f->pictures) return 0;
     u32 at = f->pictures + each * (f->picture_n++ % PICTURES); std::memcpy(e.mem.host(at, n), p.data.data(), n); give(e, *f, out, 0, at, n, p.at_us); return 1;
 }
+// The newer way of asking says more: the frames a second, how much of each edge isn't part of the picture, how far apart the lines are, and the bits a colour.
+u32 picture_ex(Env& e, u32 id, u32 out) {
+    if (!out || !picture(e, id, out)) return 0;
+    const auto& i = find(e, id)->player->info(); std::memset(e.mem.host(out + 28, 68), 0, 68); e.mem.write<u32>(out + 52, i.width); e.mem.write<u8>(out + 56, 8); e.mem.write<u8>(out + 57, 8); return 1;
+}
 u32 sound(Env& e, u32 id, u32 out) {
     Film* f = find(e, id); if (!out || !going(e, f) || f->paused) return 0;
     film::Sound s; if (!f->player->sound(f->now(e), s)) return 0;
@@ -107,5 +112,5 @@ void register_films(Hle& h) {
     h.add(A, "sceAvPlayerCurrentTime", +[](Env& e, u32 id) -> u64 { Film* f = find(e, id); return f ? u64(f->now(e) / 1000) : 0; });
     h.add(A, "sceAvPlayerStreamCount", +[](Env& e, u32 id) -> u32 { Film* f = find(e, id); return f ? u32(f->streams.size()) : BAD; });
     h.add(A, "sceAvPlayerGetStreamInfo", +[](Env& e, u32 id, u32 n, u32 out) -> u32 { Film* f = find(e, id); if (!f || !out || n >= f->streams.size()) return BAD; e.mem.write<u32>(out, f->streams[n]); e.mem.write<u32>(out + 4, 0); describe(e, *f, f->streams[n], out + 8, 0); e.mem.write<u64>(out + 24, f->player->info().length_ms); e.mem.write<u64>(out + 32, 0); return 0; });
-    h.add(A, "sceAvPlayerGetVideoData", picture); h.add(A, "sceAvPlayerGetAudioData", sound);
+    h.add(A, "sceAvPlayerGetVideoData", picture); h.add(A, "sceAvPlayerGetVideoDataEx", picture_ex); h.add(A, "sceAvPlayerGetAudioData", sound);
 }

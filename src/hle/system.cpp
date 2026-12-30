@@ -105,6 +105,7 @@ void register_system(Hle& h) {
             return 0; }
         return 0x8002D081; });
     h.add("SceDbg", "sceDbgAssertionHandler", +[](Env& e, Str file, u32 line, u32, Str component, Str text, Args a) { e.print(fmt("%s:%u: %s: %s\n", file.get(e).c_str(), line, component.get(e).c_str(), guest_format(e, text.get(e), a).c_str())); return 0u; });
+    h.add("SceCoredump", "sceCoredumpRegisterCoredumpHandler sceCoredumpUnregisterCoredumpHandler", +[](Env&) { return 0u; }); // there are no reports of crashes to add to
     h.add("SceAppMgr", "sceAppMgrIsGameProgram", +[](Env&) { return 1u; });
     h.add("49f67fcf", "d7f0f610 f9c0f5da", +[](Env&, u32, u32, u32) { return 0u; }); // libult tells the debugger about its objects
     h.add("SceUlobjMgr", "_sceUlobjMgrRegisterLibultProtocolRevision", +[](Env&, u32) { return 0u; });

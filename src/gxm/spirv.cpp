@@ -129,6 +129,8 @@ public:
         emit(*cur_, SelectionMerge, {on, 0}); emit(*cur_, BranchConditional, {c, yes, on}); emit(*cur_, Label, {yes}); emit(*cur_, Kill, Words{}); emit(*cur_, Label, {on});
     }
 
+    void depth(u32 v) override { if (!depth_) { depth_ = variable(Output, f32_); decorate(depth_, {11, 22}); } store_var(depth_, v); }
+
     // The program's memory: a read-only list of words. The first is always zero, and stands for anywhere outside it.
     u32 memory(u32 a) override {
         if (!memory_) {
@@ -166,7 +168,7 @@ public:
         { Words a{glsl_}; text(a, "GLSL.std.450"); emit(w, ExtInstImport, a); }
         emit(w, MemoryModel, {0, 1});
         { Words a{fragment_ ? 4u : 0u, fn}; text(a, "main"); a.insert(a.end(), interface_.begin(), interface_.end()); emit(w, EntryPoint, a); }
-        if (fragment_) emit(w, ExecutionMode, {fn, 7});
+        if (fragment_) emit(w, ExecutionMode, {fn, 7}); if (depth_) emit(w, ExecutionMode, {fn, 12});
         for (auto* part : {&decorations_, &types_}) w.insert(w.end(), part->begin(), part->end());
         emit(w, Function, {void_, fn, 0, ft}); emit(w, Label, {start});
         w.insert(w.end(), prologue_.begin(), prologue_.end()); w.insert(w.end(), body_.begin(), body_.end());
@@ -176,6 +178,7 @@ public:
     u32 f32_, u32_, i32_, bool_, vec2_, vec3_, vec4_, uvec4_, void_;
     Words types_, decorations_;
 private:
+    u32 depth_ = 0;
     // Floats and raw bits are kept apart by SPIR-V, so select has to know which it was given.
     bool is_float(u32 v) {
         for (size_t i = scanned_[cur_ == &body_]; i < cur_->size();) { u32 h = (*cur_)[i], n = h >> 16, o = h & 0xFFFF; if (n >= 3 && o != Store && o != EntryPoint && o < 246) kinds_[(*cur_)[i + 2]] = (*cur_)[i + 1]; i += n; scanned_[cur_ == &body_] = i; }
@@ -280,8 +283,7 @@ std::vector<u32> fragment(const gxp::Program& p) {
         if (i.coord >= 0) {
             u32 v = varying(i.coord), x = m.component(v, 0), y = m.component(v, 1);
             u32 t = m.texture(i.unit, i.cube, i.cube ? m.op(CompositeConstruct, m.vec3_, {x, y, m.component(v, 2)}) : m.op(CompositeConstruct, m.vec2_, {x, y}));
-            if (i.texture_regs == 1) throw Error("a texture read as bytes isn't handled yet");
-            place(t, i.texture_regs, i.texture_regs == 2);
+            place(t, i.texture_regs, i.texture_regs == 2); // (in one register: a plain number, such as a depth)
         }
     }
     return m.finish();

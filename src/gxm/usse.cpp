@@ -421,7 +421,7 @@ struct Translator {
     V either(const Tested& t) { return !h(11, 10) ? t.z : !h(9, 8) ? t.a : hb(7) ? b.logic_and(t.a, t.z) : b.logic_not(b.logic_and(b.logic_not(t.a), b.logic_not(t.z))); }
     void test() {
         predicate3(h(26, 24));
-        u32 kind = f(19, 18), op = f(17, 14), ch = h(6, 4), unit = kind == FLOATS ? 2 : 1; if (ch > 1) unknown("a test of this kind");
+        u32 kind = f(19, 18), op = f(17, 14), ch = h(6, 4), unit = kind == FLOATS ? 2 : 1; if (ch > (kind == FLOATS ? 3u : 1u)) unknown("a test of this kind");
         Operand s1 = source7(f(31, 30), hb(17), f(13, 7), unit), s2 = source7(f(29, 28), hb(16), f(6, 0), unit); if (kind != FLOATS) for (Operand* o : {&s1, &s2}) if (o->bank == Bank::I) o->n *= 4;
         Tested t = tested(kind, op, s1, s2, ch); V yes = either(t);
         if (f(20, 20)) { Operand d = dest7(h(1, 0), hb(19), f(27, 21), unit); if (d.bank == Bank::I) d.n *= 4; if (ch) d.n += ch; put(d.bank, d.n, t.value); }
@@ -500,6 +500,7 @@ struct Translator {
             u32 p = h(10, 9); has_pred = p != 0; if (p) { pred = b.load_pred(p == 2); if (p != 3) pred = b.logic_not(pred); }
             V c = 0; b.kill(condition(c) ? c : 0); return;
         }
+        if (w == 0xFB300000F0000000ull) { b.depth(read({Bank::R, 0}, 0, false)); return; } // the pixel's depth, which is left in the first register
         if (h(22, 20) || (h(8, 6) != 1 && h(8, 6) != 5)) unknown("a control instruction");
         if (hb(8)) return;                                                 // nothing, or the end of a part
         predicate3(h(26, 24));

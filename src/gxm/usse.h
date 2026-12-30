@@ -51,6 +51,7 @@ struct Builder {
     virtual void loop_begin() = 0;                      // everything from here to loop_end happens again while its condition holds
     virtual bool loop_end(V again) = 0;                 // whether the caller should go back itself (the builder can't)
     virtual void kill(V cond) = 0;                      // 0 means always
+    virtual void depth(V) {}                            // this pixel's, in place of its own
 };
 
 // Carries out one list of instructions. Throws Error, naming the instruction, if it meets one it doesn't know.

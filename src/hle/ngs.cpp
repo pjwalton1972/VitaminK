@@ -356,6 +356,15 @@ void register_ngs(Hle& h) {
     h.add(L, "sceNgsVoiceGetParamsOutOfRange", +[](Env& e, u32 h, u32, u32 out) -> u32 { if (!voice(e, h)) return BAD_HANDLE; static const char S[] = "No value was out of range\n"; std::memcpy(e.mem.host(out, sizeof S), S, sizeof S); return 0; });
     h.add(L, "sceNgsVoiceGetStateData", state);
     h.add(L, "sceNgsVoiceSetModuleCallback", +[](Env& e, u32 h, u32 m, u32 cb, u32 user) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (m >= MODULES) return BAD_PARAM; v->modules[m].callback = cb; v->modules[m].user = user; return 0; });
+    // Which bytes of an ATRAC9 sound hold these samples, and how many samples around them aren't wanted. The top bit of the start asks for a frame before it.
+    h.add(L, "sceNgsAT9GetSectionDetails", +[](Env& e, u32 start, i32 count, u32 config, Ptr<u32> out) -> u32 {
+        if (!out) return BAD_PARAM;
+        for (u32 i = 0; i < 4; i++) out.write(e, 0, i);
+        static const u8 LOG[16] = {6, 6, 7, 7, 7, 8, 8, 8, 6, 6, 7, 7, 7, 8, 8, 8}; if (count < 0 || (config & 255) != 0xFE) return BAD_PARAM;
+        const u32 each = 1u << LOG[config >> 12 & 15], frames = 1u << (config >> 27 & 3), bytes = ((config >> 16 & 255) << 3 | config >> 29) + 1;
+        const u64 samples = u64(each) * frames, room = u64(bytes) * frames; u64 from = start & 0x7FFFFFFF; const u64 to = from + u32(count); if (start >> 31) from -= std::min<u64>(from, each);
+        const u64 first = from / samples, last = (to + samples - 1) / samples;
+        out.write(e, u32(first * room)); out.write(e, u32((std::max(last, first) - first) * room), 1); out.write(e, u32(from - first * samples) | u32(last > first ? last * samples - to : 0) << 16, 2); out.write(e, frames == 4, 3); return 0; });
     h.add(L, "sceNgsVoiceSetFinishedCallback", +[](Env& e, u32 h, u32 cb, u32 user) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; v->finished = cb; v->finished_user = user; return 0; });
     h.add(L, "sceNgsVoiceBypassModule", +[](Env& e, u32 h, u32 m, u32 f) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (m >= MODULES) return BAD_PARAM; v->modules[m].bypass = f; return 0; });
     h.add(L, "sceNgsVoiceGetModuleBypass", +[](Env& e, u32 h, u32 m, Ptr<u32> f) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (m >= MODULES || !f) return BAD_PARAM; f.write(e, v->modules[m].bypass); return 0; });
