@@ -484,7 +484,7 @@ struct Translator {
         }
         b.sample(l, out);
         if (format != 2 && format != 3) unknown("a texture read as bytes");
-        write(d, 15, out, format == 2);
+        write(d, hb(19) ? 1 : 15, out, format == 2); // marked when only one number's wanted: what's beside it is left alone
     }
 
     // ---- 0xF8: branches, throwing pixels away, and marks for the hardware's own use

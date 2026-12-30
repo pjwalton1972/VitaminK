@@ -61,7 +61,7 @@ VitaGXM's five samples run: a lit cube, 300 moving blocks, sprites, video and sh
 
 Pictures with more in them than 8 bits a colour (16 and 32-bit floats, 16-bit numbers, signed ones, and the packed kinds) are drawn and read as floats, so light brighter than white is kept from one step to the next. `src/gxm/wide` has the formats. `tests/graphics` draws on 24 of them. A real Vita agrees on every one, as well as on adding light and reading it back. Where a device can't blend between dots of 32-bit floats, they're read without blending.
 
-Smoothed edges: the scene is drawn with two or four samples for each pixel (four, where the device has no two), and averaged at the end. Still to do: pictures and distances that keep every sample.
+Smoothed edges: the scene is drawn with two or four samples for each pixel (four, where the device has no two), and averaged at the end. Distances kept by such a scene stay in the graphics processor, and are laid out in the Vita's memory, every sample, when something reads them there. Still to do: pictures that keep every sample.
 
 Mipmaps: each smaller copy follows the one before; faces of cubes then start every 2048 bytes. The layouts, and when each copy is used, are as `tests/graphics` found them on a real Vita (`tests/graphics/vita.txt`), but for cubes. Two differences remain: the Vita reckons sizes a little more roughly between copies, and leaves odd values in the parts of a colour that a texture doesn't have.
 
@@ -97,5 +97,5 @@ All built from source with vitasdk, and run through `vitamink`.
 | Hydra Castle Labyrinth (SDL2, Ogg music) | Plays, with sound |
 | Celeste Classic (SDL2) | Plays, with sound |
 | ElevenMPV (vita2d, FreeType) | Plays FLAC, MP3, Ogg, Opus and WAV |
-| The Legend of Heroes: Trails of Cold Steel (a game from a card, decrypted on its owner's Vita) | Its program and its own libraries start, and it opens its archive and asks for its files. Not tried with them yet |
+| The Legend of Heroes: Trails of Cold Steel (a game from a card, decrypted on its owner's Vita) | Title, menu, New Game and the opening scenes, drawn as they should be with focus blur, shadows and glow, and with music, voices and effects. Films are skipped for now. Played only as far as the first few minutes, on a computer; not yet on a phone |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |

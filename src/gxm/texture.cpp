@@ -215,6 +215,7 @@ void store_surface(const Memory& m, const Surface& s, u32 much, const void* what
 // ---- Distances: 32-bit floats, 24 bits with the stencil above them, or 16 bits
 static u32 depth_px(u32 f) { return f == 0x02444000 ? 2 : f == 0x44000 || f == 0x66000 || f == 0xCC000 || f == 0xEE000 || f == 0x01266000 ? 4 : 0; }
 bool depth_known(u32 f) { return depth_px(f) != 0; }
+u32 depth_size(const DepthSurface& s, u32, u32 h) { return (s.tiled ? (s.stride + 31) / 32 * ((h + 31) / 32) * 1024 : s.stride * h) * depth_px(s.format); }
 template <class F> static void each_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, F f) {
     u32 px = depth_px(s.format), across = (s.stride + 31) / 32; w = std::min(w, s.stride);
     u8* p = m.host(s.data, s.tiled ? across * ((h + 31) / 32) * 1024 * px : s.stride * h * px);

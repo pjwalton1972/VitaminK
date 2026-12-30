@@ -43,6 +43,7 @@ bool decode(const Memory& m, const Texture& t, u32 face, const Level& l, u32 n, 
 struct Surface { u32 data = 0, format = 0, type = 0, width = 0, height = 0, stride = 0; }; // stride in pixels
 struct DepthSurface { u32 data = 0, format = 0, stride = 0; bool tiled = false, load = false, store = false; };
 bool depth_known(u32 format);
+u32 depth_size(const DepthSurface& s, u32 w, u32 h);
 void load_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, float* out);
 void store_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, const float* in);
 bool surface_known(u32 format);
