@@ -39,7 +39,7 @@ struct Env {
     Input input; Mixer mixer;
     std::string output;                // what the program has printed
     bool echo = true;
-    std::shared_ptr<Gxm> gxm; std::shared_ptr<void> net, fonts, overlays, ngs, saves, trophies, films, fibers;
+    std::shared_ptr<Gxm> gxm; std::shared_ptr<void> gestures, net, fonts, overlays, ngs, saves, trophies, films, fibers;
     Dialog dialog; std::function<void(const Dialog&)> on_dialog;
     std::string open_page;             // a web address the program wants shown
     std::map<std::string, u64> problems; // things that couldn't be done properly, for people to read
@@ -115,5 +115,5 @@ private:
 
 std::string guest_format(Env& e, const std::string& f, Args a); // printf, reading guest arguments
 
-void register_threads(Hle&); void register_system(Hle&); void register_io(Hle&); void register_devices(Hle&); void register_rtc(Hle&); void register_http(Hle&); void register_fios(Hle&); void register_ngs(Hle&); void register_saves(Hle&); void register_np(Hle&); void register_films(Hle&); void register_fibers(Hle&);
+void register_threads(Hle&); void register_system(Hle&); void register_io(Hle&); void register_devices(Hle&); void register_rtc(Hle&); void register_http(Hle&); void register_fios(Hle&); void register_ngs(Hle&); void register_saves(Hle&); void register_np(Hle&); void register_films(Hle&); void register_gestures(Hle&); void register_fibers(Hle&);
 void register_audio(Hle&); void register_services(Hle&); void register_gxm(Hle&); void register_dialogs(Hle&); void register_net(Hle&); void register_fonts(Hle&);

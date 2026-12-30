@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Built with vitasdk, separately from the emulator.
+cmake_minimum_required(VERSION 3.16)
+if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+  set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "")
+endif()
+project(gesturetest CXX)
+include("${VITASDK}/share/vita.cmake" REQUIRED)
+add_executable(gesturetest main.cpp)
+target_compile_options(gesturetest PRIVATE -O2 -std=c++17 -Wall)
+target_include_directories(gesturetest PRIVATE ../selftest)
+target_link_libraries(gesturetest SceSystemGesture_stub SceSysmodule_stub SceGxm_stub SceDisplay_stub SceCtrl_stub m)
+target_link_options(gesturetest PRIVATE -Wl,--defsym=__sce_headroom=0x10000)
+vita_create_self(gesturetest.self gesturetest)
+vita_create_vpk(vitamink-gestures.vpk VTMK00007 gesturetest.self VERSION 01.00 NAME "VitaminK gesture test")
