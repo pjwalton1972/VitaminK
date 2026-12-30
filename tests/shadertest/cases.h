@@ -2,7 +2,7 @@
 // Small shaders, one for each thing worth knowing about. Each is a fragment program, a vertex program, or both; what's missing is filled in.
 // They're given t, which runs from 0 to 1 across (x) and down (y), and to 4 along both (z), with w from -1 to 1 across;
 // u = 0.3 0.6 -0.4 1.7; k = 3 5 7 2; a[8], where a[i] = i/8, 1 - i/8, i, 0.5; m, a matrix; tex, 16 x 16 with every smaller copy
-// in a colour of its own; and box, a cube.
+// in a colour of its own; box, a cube; and near, 16 x 16 distances from 0 to 1. Names ending in _over are drawn on top of something else.
 #pragma once
 struct Case { const char* name; const char* f; const char* v = nullptr; };
 #define F(body) "uniform float4 u, k; uniform float4 a[8]; uniform float4x4 m; uniform sampler2D tex; uniform samplerCUBE box; float4 main(float4 t : TEXCOORD0) : COLOR { float4 o = float4(0, 0, 0, 1); " body " return o; }"
@@ -104,4 +104,17 @@ static const Case CASES[] = {
     {"v_tex_level", nullptr, V("t = tex2Dlod(tex, float4(v.xy * .8 + .1, 0, 1 + v.x * 2));")},
     {"v_tex_moves", nullptr, V("float4 q = tex2Dlod(tex, float4(v.xy * .8 + .1, 0, 1)); pos.xy *= .5 + q.xy * .5; t = q;")},
     {"v_point", F("o.xy = t.xy;"), "void main(float2 p, float4 v, out float4 pos : POSITION, out float4 t : TEXCOORD0, out float size : PSIZE) { pos = float4(p * .5, 0, 1); t = v; size = 5; }"},
+    // Again, over a whole picture that the chip has just drawn: the first time, places that nothing was drawn on didn't come out as they should
+    {"discard_over", F("if (t.x > t.y) discard; o.xy = t.xy;")},
+    {"clip_over", F("clip(t.w); o.xy = t.yx;")},
+    {"discard_half_over", F("float4 q = tex2D(tex, t.xy); if (q.x < .5) discard; o.xy = t.yx;")},
+    {"perspective_over", F("o.xy = t.xy; o.z = tex2D(tex, t.xy).x;"), V("pos = float4(p * (1 + v.x), 0, 1 + v.x);")},
+    {"perspective_two_over", F("o.xy = t.xy; o.z = tex2D(tex, t.xy).x;"), V("pos = float4(p * 2, 0, 2);")},
+    {"perspective_small_over", F("o.xy = t.xy; o.z = tex2D(tex, t.xy).x;"), V("float w = 1.5 + v.x; pos = float4(p * w * .8, .2 * w, w);")},
+    {"where_far_over", G("", ", float4 w : WPOS", "o.xy = w.xy / 16; o.z = w.z; o.w = w.w;"), V("float w = 2 + v.x; pos = float4(p * w * .8, .5 * w, w);")},
+    // Shadows: distances compared inside the texture read
+    {"shadow", G("uniform sampler2D near;", "", "o = tex2D(near, float3(t.xy, .5)).xxxx;")},
+    {"shadow_slope", G("uniform sampler2D near;", "", "o = tex2D(near, float3(t.xy * .5 + .2, t.x)).xxxx;")},
+    {"shadow_projected", G("uniform sampler2D near;", "", "o = tex2Dproj(near, float4(t.xy * 1.5, .75, 1.5)).xxxx;")},
+    {"distance", G("uniform sampler2D near;", "", "o = tex2D(near, t.xy).xxxx;")},
 };
