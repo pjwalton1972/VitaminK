@@ -56,7 +56,10 @@ const Memory::Block* Memory::find(u32 addr) const {
 }
 bool Memory::valid(u32 addr, u32 len) const {
     auto b = find(addr);
-    return b && len <= b->size - (addr - b->base);
+    if (!b) return false;
+    u64 end = u64(addr) + len; // it can run on into the next block, if there's no gap
+    while (end > u64(b->base) + b->size) { auto it = blocks_.find(b->base + b->size); if (it == blocks_.end()) return false; b = &it->second; }
+    return true;
 }
 u8* Memory::host(u32 addr, u32 len) const {
     if (!valid(addr, len)) throw GuestFault(addr, fmt("bad guest pointer %08x (%u bytes)", addr, len));

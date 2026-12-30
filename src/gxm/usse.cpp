@@ -30,6 +30,7 @@ struct Translator {
     // How a repeated instruction steps through registers: for each source and the destination, either an
     // amount to add each time, or (where `listed`) four 2-bit offsets, one for each time round.
     std::array<u8, 4> steps{1, 1, 1, 1}; u32 listed = 0;
+    int once = 0;                                        // one kind of change is only for the next instruction, and then they're all 1 again
     bool reads_memory = false; const std::map<u32, u32>* samplers = nullptr;       // which texture each group of secondary registers describes
     // Forward branches don't really jump: everything between is carried out with its results thrown away for whoever
     // jumped. Each has a flag (kept with the predicates, after the real ones) that's set by jumping and cleared on landing.
@@ -169,6 +170,10 @@ struct Translator {
         predicate_group(h(26, 24));
         Operand d = dest(h(1, 0), hb(19), f(27, 22)), s1 = source(f(31, 30), hb(17), f(5, 0)), s2{Bank::I, f(29, 28)};
         u32 mask = h(10, 7); bool four = hb(20);
+        if (!hb(21) && d.bank == Bank::I) { // the sums go to one part of an internal register after another
+            for (u32 i = 0; i <= h(13, 12); i++) { Operand to = advance(Operand{Bank::PA, 0}, DEST, i, 1); u32 m = mask << to.n; Operand di = d; while (m > 15) { m >>= 4; di.n++; } vector_one(di, advance(s1, SRC1, i, 4), s2, m, four); }
+            return;
+        }
         for (u32 i = 0; i <= h(13, 12); i++) vector_one(hb(21) ? advance(d, DEST, i) : advance(d, DEST, i, 1), advance(s1, SRC1, i, 4), s2, mask, four); // a sum goes to one register, and what it's of comes from four
     }
     void vector_one(Operand d, Operand s1, Operand s2, u32 mask, bool four) {
@@ -176,7 +181,7 @@ struct Translator {
         if (hb(21)) {
             Operand s3{Bank::I, f(13, 12)};
             u32 k1 = f(10, 6), k2 = u32(hb(2)) << 4 | f(21, 18), k3 = u32(hb(22)) << 4 | f(17, 14);
-            auto table = [&](u32 k) { if (!four) return VEC3[k]; if (k > 15) unknown("a four-channel swizzle"); return VEC4[k]; };
+            auto table = [&](u32 k) { if (!four) return VEC3[k]; if (k == 17) return S("zwxy"); if (k > 15) unknown("a four-channel swizzle"); return VEC4[k]; };
             Swizzle z1 = table(k1), z2 = table(k2), z3 = table(k3);
             for (u32 c = 0; c < 4; c++) if (mask >> c & 1)
                 r[c] = b.mad(source_mod(read(s1, z1[c], false), hb(5), hb(6)), source_mod(read(s2, z2[c], false), hb(14), false), source_mod(read(s3, z3[c], false), hb(3), hb(4)));
@@ -223,11 +228,11 @@ struct Translator {
         static const Swizzle MORE[16] = {S("xyyx"), S("yxyx"), S("xxzx"), S("yxxx"), S("xy0x"), S("x10x"), S("xzyx"), S("yzxx"), S("zyxx"), S("zzyx"), S("xy1x"), S("hhhh"), S("hhhh"), S("hhhh"), S("hhhh"), S("hhhh")};
         auto swizzle = [&](u32 k) -> Swizzle {
             if (k >= 12 && k < 16) { u8 v = u8(k == 12 ? 4 : k == 13 ? 7 : k == 14 ? 5 : 6); return {v, v, v, v}; }
-            if (four) { if (k > 4) unknown("a four-channel swizzle"); return k == 4 ? S("xyzw") : Swizzle{u8(k), u8(k), u8(k), u8(k)}; }
+            if (four) { if (k == 31) return S("xyz1"); if (k > 4) unknown("a four-channel swizzle"); return k == 4 ? S("xyzw") : Swizzle{u8(k), u8(k), u8(k), u8(k)}; }
             return k < 16 ? VEC3[k] : MORE[k - 16]; };
         // Where one channel is all that's wanted, the ordinary register's number counts single ones.
         u32 user = sel < std::min(wants(first), 3u) ? first : second; auto single = [](u32 op) { return op == Rsq || op == Rcp || op >= Mad2; }; bool one = single(user);
-        Operand n = source7(f(31, 30), false, f(6, 0), one ? 1 : 2), to = dest7(h(1, 0), false, f(27, 21), 1);
+        Operand n = source7(f(31, 30), false, f(6, 0), one ? 1 : 2);
         bool absolute = sel == 0 && first >= Mov && first <= Rcp && f(14, 14) && wants(second) < 2;
         enum { N, A, B, C }; V src[4][4]; bool alone = wants(first) == 1 && wants(second) < 3; Swizzle zn = swizzle(h(19, 16) | u32(alone && !four && f(15, 15)) << 4), za = swizzle(h(9, 6)), zb = swizzle(u32(hb(20)) << 4 | h(5, 2));
         for (u32 c = 0; c < 4; c++) {
@@ -247,6 +252,7 @@ struct Translator {
         if (i < wants(second)) unknown("this pair of operations");
         compute(second, in, channels, r2);
         u32 other = to_register ? first : second; bool scalar = other == Dot || other == Squares || single(other);
+        Operand to = dest7(h(1, 0), false, f(27, 21), scalar ? 1 : 2); // the same goes for where an answer's put
         write({Bank::I, f(29, 28)}, f(9, 7) | u32(four && hb(22)) << 3, to_register ? r2 : r1, false);
         write(to, to.bank == Bank::I ? (four ? 15 : 7) : scalar ? 1 : half ? 15 : 3, to_register ? r1 : r2, half && to.bank != Bank::I);
     }
@@ -473,7 +479,7 @@ struct Translator {
             else for (u32 i = 0; i < 2 * n; i++) { Operand x = e; if (x.bank == Bank::I) x.n += i / n; else x.n += i / n * 2 * ((n + 1) / 2); l.extra[i] = read(x, i % n, false); } // each slope starts at an even register
         }
         if (corners) { // four registers of dots, then two of shares, which go with the dots in the opposite order
-            if (dims != 1 || kind || format != 3) unknown("a texture read of this kind");
+            if (dims != 1 || format != 3) unknown("a texture read of this kind");
             V shares[4]; b.corners(l, out, shares); std::reverse(shares, shares + 4); write(d, 15, out, false); return write({d.bank, d.n + 4}, 15, shares, true);
         }
         b.sample(l, out);
@@ -485,7 +491,7 @@ struct Translator {
     void control() {
         u32 hi = u32(w >> 32), kind = hi & 0xFFF00000;
         if (kind == 0xFA400000) return;                                    // the start of a part
-        if (kind == 0xFA100000) { for (size_t i = 0; i < 4; i++) steps[i] = u8(w >> (i * 8)); listed = hi & 15; return; }
+        if (kind == 0xFA100000) { once = hi & 0x40000 ? 2 : 0; for (size_t i = 0; i < 4; i++) steps[i] = u8(w >> (i * 8)); listed = hi & 15; return; }
         if (kind == 0xFB200000) return;                                    // hand over the vertex
         if ((hi & 0xFF300000) == 0xFC200000) {                             // a number that takes most of the instruction
             Operand d = dest7(h(1, 0), hb(19), f(27, 21), 1); if (d.bank == Bank::I) d.n *= 4; if (h(11, 9)) unknown("a number, sometimes"); put(d.bank, d.n, b.constant(f(20, 0) | h(8, 4) << 21 | h(17, 12) << 26)); return; }
@@ -572,7 +578,8 @@ struct Translator {
         for (u32 i = 0; i < n; i++) put(d.bank, d.n + i, got[i]);
     }
 
-    void one(u64 word) {
+    void one(u64 word) { carry_out(word); if (once && !--once) { steps = {1, 1, 1, 1}; listed = 0; } }
+    void carry_out(u64 word) {
         w = word; has_pred = false; settle();
         switch (u32 op = h(31, 27)) {
         case 0x00: return mad2();

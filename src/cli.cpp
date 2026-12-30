@@ -41,6 +41,7 @@ static int usage() {
     fprintf(stderr, "usage: vitamink [options] program.vpk|.self|.velf\n"
         "  --seconds N      stop after N seconds of Vita time (default 60)\n"
         "  --screenshot F   save the screen as a PNG when it stops\n"
+        "  --every N        with --screenshot, save numbered ones every N seconds as well\n"
         "  --import DIR     bring in system files from your own Vita, into the --data folder\n"
         "  --data DIR       folder that holds ux0/ and so on\n"
         "  --press T:BITS   hold these buttons (hex) from T seconds; repeatable\n"
@@ -56,12 +57,13 @@ static int usage() {
     return 2;
 }
 int main(int argc, char** argv) try {
-    std::string path, shot, data, wav, import; double seconds = 60; std::vector<std::string> typed; std::vector<int> answers; bool info = false, ours = false, real = false, play = false;
+    std::string path, shot, data, wav, import; double every = 0, seconds = 60; std::vector<std::string> typed; std::vector<int> answers; bool info = false, ours = false, real = false, play = false;
     std::multimap<double, std::function<void(Input&)>> script;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i]; auto val = [&]() -> std::string { if (i + 1 >= argc) throw Error(a + " needs a value"); return argv[++i]; };
         if (a == "--seconds") seconds = std::stod(val());
         else if (a == "--screenshot") shot = val();
+        else if (a == "--every") every = std::stod(val());
         else if (a == "--wav") wav = val();
         else if (a == "--data") data = val();
         else if (a == "--import") import = val();
@@ -105,13 +107,14 @@ int main(int argc, char** argv) try {
         else if (typed.empty()) answer_dialog(m.env, d.id, 0, "");
         else { std::string t = typed.front(); typed.erase(typed.begin()); answer_dialog(m.env, d.id, 1, t); }
     };
-    std::vector<i16> sound; u64 heard = 0;
+    std::vector<i16> sound; u64 heard = 0; double next_shot = every;
     m.kernel.each_round = [&] {
         if (!wav.empty()) for (u64 due = m.kernel.now() * 48 / 1000; heard + 480 <= due; heard += 480) {
             float b[960]; m.env.mixer.pull(b, 480); for (float x : b) sound.push_back(i16(x * 32767));
         }
         double t = double(m.kernel.now()) / 1e6;
         while (!script.empty() && script.begin()->first <= t) { script.begin()->second(m.env.input); script.erase(script.begin()); }
+        if (every > 0 && !shot.empty() && t >= next_shot) { std::string stem = shot.substr(0, shot.rfind('.')); try { write_png(m.env, stem + fmt("-%03d.png", int(next_shot))); } catch (const Error&) {} next_shot += every; } // (nothing to see yet is fine)
         return t < seconds;
     };
     m.run();

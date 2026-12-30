@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <set>
 #define K e.kernel
 
 enum : u32 { NOT_INITIALISED = 0x805B0000, INITIALISED = 0x805B0001, NO_ROOM = 0x805B0002, BAD_VALUE = 0x805B0003, BAD_POINTER = 0x805B0004, NOT_IN_SCENE = 0x805B0006, IN_SCENE = 0x805B0007, NO_PROGRAM = 0x805B0008, IN_USE = 0x805B000C, NOT_RESERVED = 0x805B0011, BAD_TEXTURE = 0x805B0018 };
@@ -165,6 +166,24 @@ static void default_view(gxm::State& s, u32 w, u32 h) {
     const float v[6] = {float(w) / 2, float(w) / 2, float(h) / 2, -float(h) / 2, 0.5f, 0.5f}; std::memcpy(s.viewport, v, 24);
     s.clip_mode = 0x80000000; s.clip[0] = s.clip[1] = 0; s.clip[2] = w - 1; s.clip[3] = h - 1;
 }
+// For finding out what's wrong with a picture: VITAMINK_FRAME=SECONDS:SCENES:FOLDER saves what comes out of that many scenes, and lists what's drawn in them.
+struct Probe { double from = -1; int left = 0, n = 0; std::string to; gxm::Scene scene; FILE* log = nullptr; } probe;
+static bool probing(Env& e) {
+    if (static bool asked = false; !asked) { asked = true; if (const char* s = getenv("VITAMINK_FRAME")) { char to[512]; if (sscanf(s, "%lf:%d:%511s", &probe.from, &probe.left, to) == 3) { probe.to = to; probe.log = fopen((probe.to + "/draws.txt").c_str(), "w"); } } }
+    return probe.log && probe.left > 0 && double(K.now()) / 1e6 >= probe.from;
+}
+static u32 name_of(Env& e, u32 prog) { u32 n = e.mem.read<u32>(prog + 8), sum = 2166136261u; const u8* p = e.mem.host(prog, n); for (u32 k = 0; k < n; k++) sum = (sum ^ p[k]) * 16777619u; return sum; }
+static void probe_draw(Env& e, const gxm::Draw& d) {
+    const gxm::State& s = *d.state; const auto& f = *d.fp; FILE* o = probe.log;
+    fprintf(o, "  draw %u x%u prim %x vp %08x fp %08x depth %x%s cull %x blend %d %u %u/%u %u mask %x stencil %x frag %d view %.1f %.1f %.1f %.1f %.3f %.3f clip %x %u,%u-%u,%u\n", d.count, d.instances, d.primitive >> 24, name_of(e, d.vp->header), name_of(e, f.header), s.depth_func >> 22, s.depth_write ? "w" : "", s.cull, f.blend, f.color_func, f.color_src, f.color_dst, f.alpha_func, f.mask, s.stencil[0].func >> 25, s.fragment_on, s.viewport[0], s.viewport[1], s.viewport[2], s.viewport[3], s.viewport[4], s.viewport[5], s.clip_mode >> 28, s.clip[0], s.clip[1], s.clip[2], s.clip[3]);
+    auto list = [&](const char* what, const gxp::Program& p, const gxm::Texture* t) { std::set<u32> units; for (auto& i : p.inputs) if (i.coord >= 0) units.insert(i.unit); for (auto& r : p.reads) units.insert(r.unit); for (u32 u : units) if (u < 16) fprintf(o, "    %s %u: %08x %ux%u format %08x type %u mips %u wrap %u %u\n", what, u, t[u].data(), t[u].width(), t[u].height(), t[u].format(), t[u].type(), t[u].mips(), t[u].u_mode(), t[u].v_mode()); };
+    list("texture", *f.code, d.textures); if (d.vertex_textures) list("vertex texture", *d.vp->code, d.vertex_textures);
+}
+static void probe_end(Env& e) {
+    const auto& s = probe.scene.color; fprintf(probe.log, "end %d\n", probe.n); fflush(probe.log);
+    if (probe.scene.has_color) { std::vector<u8> px(size_t(s.width) * s.height * 4); gxm::load_surface(e.mem, s, 0, px.data()); if (FILE* f = fopen(fmt("%s/%02d.ppm", probe.to.c_str(), probe.n).c_str(), "wb")) { fprintf(f, "P6 %u %u 255\n", s.width, s.height); for (size_t i = 0; i < px.size(); i += 4) fwrite(&px[i], 1, 3, f); fclose(f); } }
+    probe.n++; if (!--probe.left) { fclose(probe.log); probe.log = nullptr; }
+}
 static u32 begin_scene(Env& e, u32 c, u32, u32 target, u32, u32, u32 sync, Ptr<u32> color, Ptr<u32> depth) {
     Context& x = ctx(e, c); if (x.in_scene) return IN_SCENE;
     gxm::Scene s; s.has_color = surface(e, color, s.color);
@@ -177,6 +196,8 @@ static u32 begin_scene(Env& e, u32 c, u32, u32 target, u32, u32, u32 sync, Ptr<u
         u32 z = depth.read(e, 0); s.kept = {depth.read(e, 1), z & 0x03EEE000, depth.read(e, 4) >> 8, (z & 0x11000) == 0x11000, (z & 2) != 0, (z & 4) != 0};
         if (!s.kept.data || !s.kept.stride) s.kept.load = s.kept.store = false;
         if ((s.kept.load || s.kept.store) && !gxm::depth_known(s.kept.format)) { e.problem(fmt("Keeping distances of format %08x isn't handled yet.", s.kept.format)); s.kept.load = s.kept.store = false; } }
+    logf(Log::Trace, "scene %ux%u at %08x stride %u format %08x, samples %u; distances at %08x stride %u format %08x load %d store %d tiled %d", s.width, s.height, s.color.data, s.color.stride, s.color.format, s.samples, s.kept.data, s.kept.stride, s.kept.format, s.kept.load, s.kept.store, s.kept.tiled);
+    if (probing(e)) { probe.scene = s; fprintf(probe.log, "scene %d: %ux%u at %08x x%u; distances %08x load %d keep %d, from %.3f\n", probe.n, s.width, s.height, s.color.data, s.samples, s.kept.data, s.kept.load, s.kept.store, s.depth); }
     x.in_scene = true; default_view(x.state, s.width, s.height);
     if (auto r = renderer(e)) r->begin(s);
     // Wait for a buffer that's still being shown
@@ -186,6 +207,7 @@ static u32 begin_scene(Env& e, u32 c, u32, u32 target, u32, u32, u32 sync, Ptr<u
 static u32 end_scene(Env& e, u32 c, Ptr<u32> vn, Ptr<u32> fn) {
     Context& x = ctx(e, c); if (!x.in_scene) return NOT_IN_SCENE;
     x.in_scene = false; if (auto r = renderer(e)) r->end();
+    if (probing(e)) probe_end(e);
     for (auto n : {vn, fn}) if (n && n.read(e)) e.mem.write<u32>(n.read(e), n.read(e, 1));
     return 0;
 }
@@ -195,6 +217,7 @@ static u32 do_draw(Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count, 
     auto r = renderer(e); if (!r || !count) return 0;
     gxm::Draw d{prim, format, indices, count, instances, &v->second, &f->second, {}, x.vertex_uniforms, x.fragment_uniforms, x.vertex_blocks, x.fragment_blocks, {}, &x.state, x.vertex_textures};
     std::copy(std::begin(x.streams), std::end(x.streams), d.streams); std::copy(std::begin(x.textures), std::end(x.textures), d.textures);
+    if (probing(e)) probe_draw(e, d);
     r->draw(d); return 0;
 }
 static u32 draw(Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count) { return do_draw(e, c, prim, format, indices, count, 1); }
@@ -307,7 +330,9 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmShaderPatcherDestroy", +[](Env& e, u32 s) { if (!G.user_data.erase(s)) return u32(BAD_VALUE); G.spare.push_back(s); return 0u; });
     h.add(X, "sceGxmShaderPatcherSetUserData", +[](Env& e, u32 s, u32 v) { G.user_data[s] = v; return 0u; });
     h.add(X, "sceGxmShaderPatcherGetUserData", +[](Env& e, u32 s) { return G.user_data[s]; });
-    h.add(X, "sceGxmShaderPatcherRegisterProgram", +[](Env& e, u32, u32 prog, Ptr<u32> id) { if (!prog) return u32(BAD_POINTER); u32 i = G.handle(e); G.programs[i] = prog; id.write(e, i); return 0u; });
+    h.add(X, "sceGxmShaderPatcherRegisterProgram", +[](Env& e, u32, u32 prog, Ptr<u32> id) { if (!prog) return u32(BAD_POINTER);
+        if (static const char* dir = getenv("VITAMINK_SHADERS"); dir) { u32 n = e.mem.read<u32>(prog + 8); const u8* p = e.mem.host(prog, n); if (FILE* f = fopen(fmt("%s/%08x.gxp", dir, name_of(e, prog)).c_str(), "wb")) { fwrite(p, 1, n, f); fclose(f); } } // for working on them
+        u32 i = G.handle(e); G.programs[i] = prog; id.write(e, i); return 0u; });
     h.add(X, "sceGxmShaderPatcherUnregisterProgram sceGxmShaderPatcherForceUnregisterProgram", +[](Env& e, u32, u32 id) { if (!G.programs.erase(id)) return u32(BAD_VALUE); G.spare.push_back(id); return 0u; });
     h.add(X, "sceGxmShaderPatcherGetProgramFromId", +[](Env& e, u32 id) { auto it = G.programs.find(id); return it == G.programs.end() ? 0u : it->second; });
     h.add(X, "sceGxmShaderPatcherCreateVertexProgram", create_vp);

@@ -28,7 +28,7 @@ static void check(VkResult r, const char* what) { if (r < 0) throw Error(fmt("Vu
 class Vulkan final : public Renderer {
     struct Buffer { VkBuffer b{}; VkDeviceMemory m{}; u8* p = nullptr; VkDeviceSize size = 0, used = 0; bool coherent = true; };
     struct Image { VkImage i{}; VkDeviceMemory m{}; VkImageView v{}; };
-    struct Target { Image color, depth, smooth, before; VkFramebuffer fb{}; Buffer back, depth_back; u64 used = 0; };
+    struct Target { Image color, depth, smooth, before; VkFramebuffer fb{}; Buffer back, depth_back; u64 used = 0; bool kept = false; };
     struct Cached { Image im; bool blunt = false; u64 hash = 0, checked = 0, used = 0; u32 w = 0, h = 0; bool cube = false, bad = false; bool made = false; };
     static constexpr VkFormat FORMAT[3] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT}; static constexpr u32 PIXEL[3] = {4, 8, 16}; // by how much detail they have
     static constexpr VkDeviceSize CHUNK = 8 << 20;
@@ -49,9 +49,11 @@ public:
         tidy();
         samples_ = s.samples > 2 ? 4 : s.samples; if (samples_ == 2 && !(samples_ok_ & 2)) samples_ = 4;
         if (samples_ < 2 || !(samples_ok_ & samples_)) samples_ = 1;
-        if (samples_ > 1) scene_.kept.load = scene_.kept.store = false; // (distances would be kept for each sample)
         much_ = s.has_color ? surface_detail(s.color.format) : 0; if (much_ == 2 && samples_ > 1) much_ = 1;
-        target_ = &target(s.width, s.height, samples_, much_);
+        // With several samples to a pixel, distances that are kept for a later scene stay in the graphics processor: they aren't put in the Vita's memory.
+        const bool many = samples_ > 1; const u32 again = many && (s.kept.load || s.kept.store) ? s.kept.data : 0; target_ = &target(s.width, s.height, samples_, much_, again);
+        const u32 keep = many ? (s.kept.load && target_->kept ? 1 : 0) | (s.kept.store ? 2 : 0) : (s.kept.load ? 1 : 0) | (s.kept.store ? 2 : 0);
+        if (many) { target_->kept = s.kept.store; scene_.kept.load = scene_.kept.store = false; }
         // Start from what's in the Vita's memory, as the hardware does.
         VkDeviceSize n = VkDeviceSize(s.width) * s.height * PIXEL[much_], off; Buffer& b = take(n, 16, off);
         if (s.has_color) load_surface(mem_, s.color, much_, b.p + off); else std::memset(b.p + off, 0, n);
@@ -67,7 +69,7 @@ public:
             depth_move(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
         }
         VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO}; VkClearValue cv[2]{}; cv[1].depthStencil = {std::clamp(s.depth, 0.f, 1.f), s.stencil};
-        rp.renderPass = samples_ > 1 ? pass_for(samples_) : pass_[much_][(s.kept.load ? 1 : 0) | (s.kept.store ? 2 : 0)]; rp.framebuffer = target_->fb; rp.renderArea.extent = {s.width, s.height}; rp.clearValueCount = 2; rp.pClearValues = cv;
+        rp.renderPass = many ? pass_[much_][(samples_ == 2 ? 4 : 5) + keep * 2] : pass_[much_][keep]; rp.framebuffer = target_->fb; rp.renderArea.extent = {s.width, s.height}; rp.clearValueCount = 2; rp.pClearValues = cv;
         vkCmdBeginRenderPass(cmd_[1], &rp, VK_SUBPASS_CONTENTS_INLINE);
         VkViewport vp{0, 0, float(s.width), float(s.height), 0, 1}; vkCmdSetViewport(cmd_[1], 0, 1, &vp);
         if (samples_ > 1) draw_before();
@@ -91,7 +93,7 @@ public:
         check(vkEndCommandBuffer(cmd_[0]), "finish"); check(vkEndCommandBuffer(cmd_[1]), "finish");
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO}; si.commandBufferCount = 2; si.pCommandBuffers = cmd_;
         check(vkQueueSubmit(queue_, 1, &si, fence_), "draw");
-        check(vkWaitForFences(dev_, 1, &fence_, VK_TRUE, 5000000000ull) == VK_TIMEOUT ? VK_ERROR_DEVICE_LOST : VK_SUCCESS, "finish drawing");
+        check(vkWaitForFences(dev_, 1, &fence_, VK_TRUE, 60000000000ull) == VK_TIMEOUT ? VK_ERROR_DEVICE_LOST : VK_SUCCESS, "finish drawing");
         vkResetFences(dev_, 1, &fence_);
         auto fresh = [this](Buffer& b) { if (!b.coherent) { VkMappedMemoryRange r{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, b.m, 0, VK_WHOLE_SIZE}; vkInvalidateMappedMemoryRanges(dev_, 1, &r); } };
         if (scene_.kept.store) {
@@ -176,7 +178,10 @@ private:
             ms[0].loadOp = ms[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; ms[0].storeOp = ms[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; ms[0].initialLayout = ms[1].initialLayout = ms[2].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
             ms[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; ms[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL; ms[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             VkAttachmentReference rr{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}; VkSubpassDescription s2 = sp; s2.pResolveAttachments = &rr; VkRenderPassCreateInfo r2 = rp; r2.attachmentCount = 3; r2.pAttachments = ms; r2.pSubpasses = &s2;
-            check(vkCreateRenderPass(dev_, &r2, nullptr, &pass_[much][4 + k]), "make a render pass");
+            for (u32 j = 0; j < 4; j++) { // the same two bits as before
+                ms[1].loadOp = j & 1 ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR; ms[1].initialLayout = j & 1 ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED; ms[1].storeOp = j & 2 ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                check(vkCreateRenderPass(dev_, &r2, nullptr, &pass_[much][4 + k + j * 2]), "make a render pass");
+            }
         }
     }
     void stop() {
@@ -247,8 +252,8 @@ private:
         VkBufferImageCopy c{}; c.bufferOffset = off; c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, layers}; c.imageExtent = {w, h, 1};
         vkCmdCopyBufferToImage(cmd_[0], b, i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
     }
-    Target& target(u32 w, u32 h, u32 samples, u32 much) {
-        Target& t = targets_[{w, h, samples, much}]; t.used = scene_n_;
+    Target& target(u32 w, u32 h, u32 samples, u32 much, u32 kept) {
+        Target& t = targets_[{w, h, samples, much, kept}]; t.used = scene_n_;
         if (t.fb) return t;
         t.color = image(w, h, FORMAT[much], VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, 1);
         t.depth = image(w, h, depth_format_, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | (samples > 1 ? 0 : VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT), VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 1, 1, samples);
@@ -458,9 +463,9 @@ private:
     }
 
     Memory& mem_; std::function<void(const std::string&)> problem_; std::set<std::string> told_; std::string name_; void* lib_ = nullptr;
-    VkInstance inst_{}; VkPhysicalDevice phy_{}; VkDevice dev_{}; VkQueue queue_{}; VkCommandPool pool_{}; VkCommandBuffer cmd_[2]{}; VkFence fence_{}; VkRenderPass pass_[3][6]{}; VkDescriptorSetLayout set_layout_{}; VkPipelineLayout layout_{};
+    VkInstance inst_{}; VkPhysicalDevice phy_{}; VkDevice dev_{}; VkQueue queue_{}; VkCommandPool pool_{}; VkCommandBuffer cmd_[2]{}; VkFence fence_{}; VkRenderPass pass_[3][12]{}; VkDescriptorSetLayout set_layout_{}; VkPipelineLayout layout_{};
     VkPhysicalDeviceMemoryProperties memory_{}; VkFormat depth_format_{}; VkDeviceSize ubo_align_ = 256; u32 ubo_max_ = 16384; float max_bias_ = 2; u32 samples_ok_ = 1; bool mirror_once_ = false; VkPipeline copy_[3][2]{}; u32 much_ = 0; bool filters32_ = false, blends32_ = false; VkSampler plain_{}; bool lines_ = false;
-    std::map<std::array<u32, 4>, Target> targets_; std::map<std::array<u32, 4>, Cached> textures_; std::map<u64, VkSampler> samplers_; std::map<u64, VkShaderModule> modules_; std::map<u64, std::string> why_; std::map<std::array<u64, 5>, VkPipeline> pipelines_;
+    std::map<std::array<u32, 5>, Target> targets_; std::map<std::array<u32, 4>, Cached> textures_; std::map<u64, VkSampler> samplers_; std::map<u64, VkShaderModule> modules_; std::map<u64, std::string> why_; std::map<std::array<u64, 5>, VkPipeline> pipelines_;
     std::vector<Buffer> chunks_; size_t chunk_ = 0; std::vector<VkDescriptorPool> pools_; size_t pool_i_ = 0;
     Scene scene_; Target* target_ = nullptr; u64 scene_n_ = 0; u32 samples_ = 1; bool open_ = false; VkPipeline bound_pipeline_{}; VkDescriptorSet set_{}; std::vector<u64> set_key_;
 };
