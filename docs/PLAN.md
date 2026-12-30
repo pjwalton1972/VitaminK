@@ -61,7 +61,9 @@ VitaGXM's five samples run: a lit cube, 300 moving blocks, sprites, video and sh
 
 Pictures with more in them than 8 bits a colour (16 and 32-bit floats, 16-bit numbers, signed ones, and the packed kinds) are drawn and read as floats, so light brighter than white is kept from one step to the next. `src/gxm/wide` has the formats. `tests/graphics` draws on 24 of them. A real Vita agrees on every one, as well as on adding light and reading it back. Where a device can't blend between dots of 32-bit floats, they're read without blending.
 
-Smoothed edges: the scene is drawn with two or four samples for each pixel (four, where the device has no two), and averaged at the end. Distances kept by such a scene stay in the graphics processor, and are laid out in the Vita's memory, every sample, when something reads them there. Still to do: pictures that keep every sample.
+What's drawn stays in the graphics processor. A frame's scenes are sent off together, and nothing waits for them; later scenes and the screen use the pictures where they are. The Vita's memory where they belong is guarded meanwhile (no reading or writing), so that if the program looks there, or anything else does, the picture's put there first. Three frames can be on their way at once. `log.txt` says every 5 seconds how much was drawn, brought in and sent back.
+
+Smoothed edges: the scene is drawn with two or four samples for each pixel (four, where the device has no two), and averaged at the end.  Still to do: pictures that keep every sample.
 
 Mipmaps: each smaller copy follows the one before; faces of cubes then start every 2048 bytes. The layouts, and when each copy is used, are as `tests/graphics` found them on a real Vita (`tests/graphics/vita.txt`), but for cubes. Two differences remain: the Vita reckons sizes a little more roughly between copies, and leaves odd values in the parts of a colour that a texture doesn't have.
 

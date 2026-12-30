@@ -38,6 +38,7 @@ private:
     static void fault(int, siginfo_t*, void*);
     bool meets_guard(u32 addr, u32 len) const { if (guards_.empty()) return false; auto it = guards_.lower_bound(addr + 1); if (it != guards_.end() && it->first < u64(addr) + len) return true; return it != guards_.begin() && (--it, it->second > addr); }
     std::map<u32, u64> guards_; std::map<u32, u32> guard_of_; Bytes signal_stack_;  // where each starts and ends; and which address asked for it
+    mutable const Block* last_ = nullptr; // where the last look ended, as the next often does
     u8* base_;
     std::map<u32, Block> blocks_;
 };

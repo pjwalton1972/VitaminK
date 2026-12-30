@@ -78,14 +78,15 @@ bool Memory::release(u32 base) {
     if (on_release) on_release(base, it->second.size);
     // Replacing the mapping both frees the pages and makes them fault again.
     mmap(base_ + base, host_round(it->second.size), PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
-    blocks_.erase(it);
+    last_ = nullptr; blocks_.erase(it);
     return true;
 }
 const Memory::Block* Memory::find(u32 addr) const {
+    if (last_ && addr - last_->base < last_->size) return last_;
     auto it = blocks_.upper_bound(addr);
     if (it == blocks_.begin()) return nullptr;
     --it;
-    return addr - it->first < it->second.size ? &it->second : nullptr;
+    return addr - it->first < it->second.size ? last_ = &it->second : nullptr;
 }
 bool Memory::valid(u32 addr, u32 len) const {
     auto b = find(addr);
