@@ -87,6 +87,11 @@ adb push 0fonts /sdcard/0fonts; adb shell am force-stop $P; adb shell am start -
 key DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT; sleep 1; shot 25-home; key BUTTON_A; sleep 2; shot 26-vita-files
 key BUTTON_A; sleep 1; shot 27-choose; key DPAD_DOWN BUTTON_A; sleep 1; key BUTTON_A; sleep 4; shot 28-brought-in; adb shell ls /sdcard/VitaminK/sa0/data/font/pvf/ltn0.pvf
 text 29-text-own; grep -q "pvf fonts 1" shots/29-text-own.txt
+# adding a game, from an archive of our own that's laid out like one
+rm -rf addme; mkdir -p addme/VTMK00006; (cd addme/VTMK00006 && unzip -q ../../programs/vitamink-film.vpk && cd .. && zip -qr VTMK00006.zip VTMK00006)
+adb shell mkdir -p /sdcard/Download; adb push addme/VTMK00006.zip /sdcard/Download/VTMK00006.zip; adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity; sleep 5
+key DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_DOWN DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_LEFT DPAD_LEFT; sleep 1; shot 30-home; key BUTTON_A; sleep 2; shot 31-add; key DPAD_DOWN DPAD_DOWN; key BUTTON_A; sleep 5; shot 32-added
+adb shell ls -l /sdcard/VitaminK/app/VTMK00006 | tee shots/added.txt; grep -q eboot.bin shots/added.txt || echo "(it wasn't added)"
 if [ -f RetroBeeb.vpk ]; then
   adb shell am force-stop $P; adb push RetroBeeb.vpk /sdcard/VitaminK/games/RetroBeeb.vpk
   adb shell am start -W -a android.intent.action.VIEW -d file:///sdcard/VitaminK/games/RetroBeeb.vpk -t application/octet-stream -n $P/.MainActivity; sleep 30

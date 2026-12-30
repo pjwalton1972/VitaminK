@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A front end with no window, for development and automatic tests.
 #include "import.h"
+#include "adding.h"
 #include "session.h"
 #include <cstdlib>
 #include <zlib.h>
@@ -43,6 +44,8 @@ static int usage() {
         "  --screenshot F   save the screen as a PNG when it stops\n"
         "  --every N        with --screenshot, save numbered ones every N seconds as well\n"
         "  --import DIR     bring in system files from your own Vita, into the --data folder\n"
+        "  --add FROM       add a game from a folder, a .zip or a .7z, into the --data folder\n"
+        "  --game ID        which one it is, if that can't be told\n"
         "  --data DIR       folder that holds ux0/ and so on\n"
         "  --press T:BITS   hold these buttons (hex) from T seconds; repeatable\n"
         "  --touch T:X,Y    hold a finger on the front panel from T seconds; repeatable\n"
@@ -57,7 +60,7 @@ static int usage() {
     return 2;
 }
 int main(int argc, char** argv) try {
-    std::string path, shot, data, wav, import; double every = 0, seconds = 60; std::vector<std::string> typed; std::vector<int> answers; bool info = false, ours = false, real = false, play = false;
+    std::string path, shot, data, wav, import, adding, game; double every = 0, seconds = 60; std::vector<std::string> typed; std::vector<int> answers; bool info = false, ours = false, real = false, play = false;
     std::multimap<double, std::function<void(Input&)>> script;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i]; auto val = [&]() -> std::string { if (i + 1 >= argc) throw Error(a + " needs a value"); return argv[++i]; };
@@ -67,6 +70,8 @@ int main(int argc, char** argv) try {
         else if (a == "--wav") wav = val();
         else if (a == "--data") data = val();
         else if (a == "--import") import = val();
+        else if (a == "--add") adding = val();
+        else if (a == "--game") game = val();
         else if (a == "--press") { std::string v = val(); u32 b = u32(std::stoul(v.substr(v.find(':') + 1), nullptr, 16)); script.emplace(std::stod(v), [b](Input& i) { i.buttons = b; }); }
         else if (a == "--touch") { double t; int x, y; if (sscanf(val().c_str(), "%lf:%d,%d", &t, &x, &y) != 3) return usage(); script.emplace(t, [x, y](Input& i) { i.touch[0] = {{0, i16(x), i16(y)}}; }); }
         else if (a == "--type") typed.push_back(val());
@@ -80,6 +85,7 @@ int main(int argc, char** argv) try {
         else if (a[0] == '-') return usage();
         else path = a;
     }
+    if (!adding.empty()) { if (data.empty()) throw Error("--add needs --data too"); Adding p; Added r = add_game(adding, data, game, p); printf("%s: %s\n%s\n", r.id.empty() ? "?" : r.id.c_str(), r.ready ? "ready" : "not ready", r.text.c_str()); return r.ready ? 0 : 1; }
     if (!import.empty()) { if (data.empty()) throw Error("--import needs --data too"); printf("%s\n", import_folder(import, data).c_str()); if (path.empty()) return 0; }
     if (path.empty()) return usage();
     if (play) {

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Pete Walton
 // The Android app's side of the emulator: a window, sound, and calls from Kotlin.
 #include "import.h"
+#include "adding.h"
 #include "session.h"
 #include <aaudio/AAudio.h>
 #include <android/log.h>
@@ -123,6 +124,15 @@ FN(jstring, start)(JNIEnv* e, jobject, jstring path, jstring data) {
 }
 FN(jstring, imported)(JNIEnv* e, jobject, jstring data) { try { return java(e, imported(str(e, data))); } catch (const std::exception& x) { return java(e, x.what()); } }
 FN(jstring, importFrom)(JNIEnv* e, jobject, jstring from, jstring data) { try { return java(e, import_folder(str(e, from), str(e, data))); } catch (const std::exception& x) { return java(e, std::string("That didn't work: ") + x.what()); } }
+// Adding a game. The answer is its number (nothing: that didn't work; ?: say which game it is), whether it's ready to play, where it is, and what to say, with nothing (0) between.
+static Adding adding;
+FN(jstring, addGame)(JNIEnv* e, jobject, jstring from, jstring data, jstring id) {
+    adding.done = adding.all = 0; adding.stop = false; std::string f = str(e, from); logf(Log::Info, "adding %s", f.c_str());
+    Added r; try { r = add_game(f, str(e, data), str(e, id), adding); } catch (const std::exception& x) { r.text = x.what(); }
+    std::string s = r.which ? "?" : r.id; for (const std::string& x : {std::string(r.ready ? "1" : ""), r.path, r.text}) { s += '\0'; s += x; } return java(e, s);
+}
+FN(jfloat, addProgress)(JNIEnv*, jobject) { u64 a = adding.all; return a ? jfloat(double(adding.done) / double(a)) : 0; }
+FN(void, addStop)(JNIEnv*, jobject) { adding.stop = true; }
 FN(void, stop)(JNIEnv*, jobject) { replace(nullptr); close_audio(); }
 FN(void, pause)(JNIEnv*, jobject, jboolean on) {
     if (auto s = now()) s->pause(on);

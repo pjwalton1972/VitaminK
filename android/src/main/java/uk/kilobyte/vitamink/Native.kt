@@ -37,6 +37,11 @@ object Native {
     /** The user's own files from their Vita: what's here, and bringing in a folder of them. Both answer in plain words. */
     external fun imported(data: String): String
     external fun importFrom(folder: String, data: String): String
+
+    /** Adds a game from a folder or an archive. Answers its number (nothing: that didn't work; ?: call again with one, and nothing in from), 1 if it's ready, where it is, and what to say, with zeros between. */
+    external fun addGame(from: String, data: String, id: String): String
+    external fun addProgress(): Float
+    external fun addStop()
 }
 
 /** The Vita's buttons. */

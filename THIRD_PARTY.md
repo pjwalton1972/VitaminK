@@ -13,6 +13,9 @@ Reads fonts. Fetched when building. One file of its older version 2.4.8, which d
 ## LibAtrac9
 Decodes ATRAC9 sound. By Alex Barney, MIT licence, included unchanged in `third_party/libatrac9` with the licence. https://github.com/Thealexbarney/LibAtrac9
 
+## LZMA SDK
+Unpacks .7z archives. By Igor Pavlov, public domain. Part of version 26.07, included unchanged in `third_party/lzma`. https://github.com/ip7z/7zip
+
 ## vgmstream
 `src/generated/hevag.inc`, the numbers for HE-VAG sound, come from it. Copyright (c) 2008-2025 Adam Gashlin, Fastelbja, Ronny Elfert, bnnm, Christopher Snowhill, NicknineTheEagle, bxaimc, Thealexbarney, CyberBotX, EdnessP, et al.
 

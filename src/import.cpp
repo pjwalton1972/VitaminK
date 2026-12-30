@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "import.h"
+#include "adding.h"
 #include "formats.h"
 #include "pgf.h"
 #include <algorithm>
@@ -16,13 +17,6 @@ struct FontCheck { // really opens it: a file can start like a font and be damag
     FontCheck(const FontCheck&) = delete; FontCheck& operator=(const FontCheck&) = delete;
     bool operator()(const fs::path& p) { FT_Face f; if (!ft || FT_New_Face(ft, p.c_str(), 0, &f)) return false; bool ok = FT_IS_SCALABLE(f) && f->num_glyphs > 0 && f->charmap; FT_Done_Face(f); return ok; }
 };
-static bool locked(const Bytes& b) { // a SELF with any encrypted part
-    auto r32 = [&](u64 a) { u32 v = 0; if (a <= b.size() && b.size() - a >= 4) std::memcpy(&v, &b[size_t(a)], 4); return v; }; auto r64 = [&](u64 a) { return r32(a) | u64(r32(a + 4)) << 32; };
-    if (r32(0) != 0x00454353) return false;
-    u64 elf = r64(0x40), info = r64(0x58); if (r32(elf) != 0x464C457F) return true;
-    for (u32 i = 0, n = r32(elf + 44) & 0xFFFF; i < n && i < 64; i++) if (r64(info + i * 32 + 24) == 1 && r64(info + i * 32 + 8)) return true; // (decrypting can leave an empty part marked)
-    return false;
-}
 
 static std::string sony_name(const std::string& stem) { return stem == "libsceft2" ? "libSceFt2" : stem; } // (as the Vita spells it)
 
@@ -51,7 +45,7 @@ SystemFiles look_through(const std::string& folder) {
             if (pvf) { auto is = [&](const char* s) { return n.rfind(s, 0) == 0; }; r.latin |= is("ltn"); r.japanese |= is("jpn"); r.korean |= is("kr"); r.chinese |= is("cn"); }
         } else if (stem == "libpvf" || stem == "libpgf" || stem == "libsceft2") {
             if (have.count(stem)) continue;
-            Bytes b = start_of(p, size_t(size)); if (locked(b)) { shut.insert(stem); continue; }
+            Bytes b = start_of(p, size_t(size)); if (locked_program(b)) { shut.insert(stem); continue; }
             try { parse_executable(b); } catch (const std::exception&) { r.unreadable.push_back(name); continue; }
             have.insert(stem); r.modules.push_back({p.string(), "vs0/sys/external/" + sony_name(stem) + ".suprx"});
         }

@@ -234,7 +234,8 @@ class MainActivity : Activity() {
                 if (turn != refresh) return@post
                 val tiles = own.map { p -> HomeView.Tile(p.title, p.file.name, p.icon) { start(p) } } +
                     ours.map { p -> HomeView.Tile(p.title, "Comes with VitaminK", p.icon) { start(p) } } +
-                    if (may) listOf(HomeView.Tile("Open file", "Anywhere on the device", null, "+") { browse(prefs.getString("browsed", null)?.let { File(it) }?.takeIf { it.isDirectory } ?: storage) },
+                    if (may) listOf(HomeView.Tile("Add a game", "From a folder, .zip or .7z", null, "+") { addFrom(prefs.getString("added", null)?.let { File(it) }?.takeIf { it.isDirectory } ?: File(storage, "Download").takeIf { it.isDirectory } ?: storage) },
+                        HomeView.Tile("Open file", "Anywhere on the device", null, "…") { browse(prefs.getString("browsed", null)?.let { File(it) }?.takeIf { it.isDirectory } ?: storage) },
                         HomeView.Tile("Vita fonts", "From your own Vita", null, "Aa") { vitaFiles() })
                     else listOf(HomeView.Tile("Add programs", "Needs access to files", null, "+") { askForStorage() })
                 home.show(tiles, if (may) "Programs in ${dir.path}" else "Homebrew for the PlayStation Vita")
@@ -257,6 +258,41 @@ class MainActivity : Activity() {
             files.filter { it.isDirectory }.sortedBy { it.name.lowercase() }.map { d -> if (File(d, "eboot.bin").isFile) Row(d.name, "A program") { val p = Program.of(d); if (p != null) start(p) else say("Can't open that", "${d.name} is damaged.") } else Row(d.name + "/") { browse(d) } } +
             files.filter { it.extension.equals("vpk", true) }.sortedBy { it.name.lowercase() }.map { f ->
                 Row(f.name, "%.1f MB".format(f.length() / 1048576f)) { val p = Program.of(f); if (p != null) start(p) else say("Can't open that", "${f.name} isn't a program for the Vita, or it's damaged.") } })
+    }
+
+    // ---- Adding a game that they've taken off their Vita
+    private fun packed(f: File): Boolean { val n = f.name.lowercase().removeSuffix(".001"); return listOf(".zip", ".7z", "_zip", "_7z").any { n.endsWith(it) } && (f.name.lowercase().endsWith(".001") || !n.endsWith("_7z") && !n.endsWith("_zip")) }
+    private fun addFrom(dir: File) {
+        val all = (dir.listFiles() ?: emptyArray()).filter { !it.name.startsWith(".") }.sortedBy { it.name.lowercase() }
+        val up = dir.parentFile?.takeIf { dir != storage && it.canRead() }
+        prefs.edit().putString("added", dir.path).apply()
+        panel("Add a game", "Choose the folder or archive that holds the game you took off your Vita, decrypted. If it's in parts, choose the first (.001). It's copied, so you can delete yours afterwards.\n\n${dir.path}", listOfNotNull(
+            if (dir != storage) Row("Use this folder", "And everything in it") { add(dir.path, dir.name, "") } else null, up?.let { Row("..", "Up to ${it.name}") { addFrom(it) } }) +
+            all.filter { it.isFile && packed(it) }.map { f -> Row(f.name, "%.1f MB%s".format(f.length() / 1048576f, if (f.extension == "001") ", the first part" else "")) { add(f.path, f.name, "") } } +
+            all.filter { it.isDirectory }.map { d -> Row(d.name + "/") { addFrom(d) } })
+    }
+    private fun add(from: String, name: String, id: String) {
+        val dir = folder; var over = false
+        val show = object : Runnable { override fun run() {
+            if (over || playing != null) return
+            val n = (Native.addProgress() * 100).toInt(); panel("Adding $name", if (n in 1..99) "$n% done" else if (n >= 100) "Checking it" else "Looking through it", listOf(Row("Stop", "Nothing will be added") { Native.addStop() })); handler.postDelayed(this, 500) } }
+        show.run()
+        worker.execute {
+            dir.mkdirs(); val said = Native.addGame(from, dir.path, id).split('\u0000')
+            handler.post {
+                over = true; loadHome(); if (playing != null) return@post
+                val (number, ready, path, text) = said
+                if (number == "?") return@post which(name)
+                panel(if (number.isEmpty()) "That didn't work" else if (ready.isNotEmpty()) "$number is ready to play" else "$number isn't ready yet", text, listOfNotNull(
+                    if (ready.isNotEmpty()) Row("Play it") { Program.of(File(path))?.let { start(it) } } else null,
+                    if (ready.isEmpty()) Row("Add something else", "What's here already is kept") { addFrom(prefs.getString("added", null)?.let { File(it) } ?: storage) } else null, Row("OK") { back() }))
+            }
+        }
+    }
+    private fun which(name: String) {
+        val here = listOf("app", "patch").flatMap { File(folder, it).list()?.toList() ?: emptyList() }.filter { Regex("[A-Z]{4}\\d{5}").matches(it) }.distinct().sorted()
+        panel("Which game is it?", if (here.isEmpty()) "Nothing in $name says which game it is. Put its files in a folder named after the game's number, such as PCSB00866, and add that. (The number is on the card and the box, and it's what the game's folder is called on the Vita.)" else "Nothing in $name says which game it's for.",
+            here.map { Row(it, "Add it to this one") { add("", name, it) } } + Row("Cancel") { back() })
     }
 
     // ---- The user's own files, from their Vita. They're copied into our folder, and go nowhere else.

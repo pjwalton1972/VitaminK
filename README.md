@@ -12,6 +12,12 @@ Get VitaminK.apk from the [latest build](https://github.com/pjwalton1972/Vitamin
 
 Put `.vpk` files in a folder called `VitaminK` in the device's storage, or open them from anywhere with Open file. What programs save goes in `VitaminK/ux0`. `VitaminK/log.txt` says what happened in the last program you ran.
 
+### Games
+
+VitaminK runs games that you've taken off your own Vita, already decrypted. It doesn't decrypt anything itself, and has no use for licence files.
+
+Choose Add a game, then the folder or archive (.zip or .7z, whole or in parts) that they're in. It sorts out what's what, puts it in place, and says if anything's still encrypted, cut short or missing. You can add a game's program, data and update in one go or separately. By hand, the game goes in `VitaminK/app/ID` and its update in `VitaminK/patch/ID`, as on the Vita.
+
 Programs that write with the Vita's own fonts use your device's until you bring in the real ones: copy the folder `sa0:data/font` from your Vita to the device, then choose Vita fonts in the app. They stay on your device.
 
 - Buttons go by position, so the bottom button is Cross. On-screen controls disappear while you use real ones.

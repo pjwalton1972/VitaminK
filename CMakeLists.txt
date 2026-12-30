@@ -44,13 +44,19 @@ file(GLOB ATRAC9_FILES third_party/libatrac9/*.c)
 add_library(atrac9 STATIC ${ATRAC9_FILES})
 target_include_directories(atrac9 PUBLIC third_party/libatrac9)
 target_compile_options(atrac9 PRIVATE -w)
+# 7z archives, with the LZMA SDK (public domain).
+file(GLOB LZMA_FILES third_party/lzma/*.c)
+add_library(lzma7 STATIC ${LZMA_FILES})
+target_include_directories(lzma7 PUBLIC third_party/lzma)
+target_compile_definitions(lzma7 PUBLIC Z7_ST)
+target_compile_options(lzma7 PRIVATE -w)
 find_package(ZLIB REQUIRED)
 
 add_library(vita STATIC src/common.cpp src/memory.cpp src/formats.cpp src/module.cpp src/cpu.cpp src/kernel.cpp src/vfs.cpp src/audio.cpp
-  src/machine.cpp src/import.cpp src/pgf.cpp src/session.cpp src/film.cpp src/hle/hle.cpp src/hle/threads.cpp src/hle/system.cpp src/hle/io.cpp src/hle/devices.cpp src/hle/rtc.cpp src/hle/audio.cpp src/hle/services.cpp src/hle/gxm.cpp src/hle/dialogs.cpp src/hle/net.cpp src/hle/http.cpp src/hle/fios.cpp src/hle/ngs.cpp src/hle/saves.cpp src/hle/np.cpp src/hle/films.cpp src/hle/fibers.cpp src/hle/fonts.cpp
+  src/machine.cpp src/import.cpp src/adding.cpp src/unpack.cpp src/pgf.cpp src/session.cpp src/film.cpp src/hle/hle.cpp src/hle/threads.cpp src/hle/system.cpp src/hle/io.cpp src/hle/devices.cpp src/hle/rtc.cpp src/hle/audio.cpp src/hle/services.cpp src/hle/gxm.cpp src/hle/dialogs.cpp src/hle/net.cpp src/hle/http.cpp src/hle/fios.cpp src/hle/ngs.cpp src/hle/saves.cpp src/hle/np.cpp src/hle/films.cpp src/hle/fibers.cpp src/hle/fonts.cpp
   src/gxm/gxp.cpp src/gxm/usse.cpp src/gxm/spirv.cpp src/gxm/texture.cpp src/gxm/wide.cpp src/gxm/renderer.cpp)
 target_include_directories(vita PUBLIC src)
-target_link_libraries(vita PUBLIC ZLIB::ZLIB PRIVATE dynarmic freetype oldgrays atrac9 ${CMAKE_DL_LIBS})
+target_link_libraries(vita PUBLIC ZLIB::ZLIB PRIVATE dynarmic freetype oldgrays atrac9 lzma7 ${CMAKE_DL_LIBS})
 if(ANDROID)
   target_link_libraries(vita PRIVATE mediandk) # for films
 endif()
