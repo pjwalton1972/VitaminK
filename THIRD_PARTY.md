@@ -10,6 +10,16 @@ By Jean-loup Gailly and Mark Adler, zlib licence.
 ## FreeType
 Reads fonts. Fetched when building. One file of its older version 2.4.8, which draws the letters, is included unchanged in `third_party/freetype-2.4.8`, with the licence. Used under the FreeType Licence: portions of this software are copyright © 1996-2026 The FreeType Project (https://freetype.org). All rights reserved.
 
+## LibAtrac9
+Decodes ATRAC9 sound. By Alex Barney, MIT licence, included unchanged in `third_party/libatrac9` with the licence. https://github.com/Thealexbarney/LibAtrac9
+
+## vgmstream
+`src/generated/hevag.inc`, the numbers for HE-VAG sound, come from it. Copyright (c) 2008-2025 Adam Gashlin, Fastelbja, Ronny Elfert, bnnm, Christopher Snowhill, NicknineTheEagle, bxaimc, Thealexbarney, CyberBotX, EdnessP, et al.
+
+    Permission to use, copy, modify, and distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+
+    THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
 ## powervr_sgx
 Nothing of it is included, but its notes on the SGX545's instructions (https://github.com/The1TrueJoe/powervr_sgx, MIT and GPL-2.0) filled in what the Vita Development Wiki leaves out.
 

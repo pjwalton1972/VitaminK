@@ -160,6 +160,7 @@ void Linker::link(Module& m) {
             continue;
         }
         auto [it, fresh] = index_.try_emplace(k, u32(imports.size()));
+        logf(Log::Trace, "stub %08x %08x %08x", stub, imp.library, imp.nid);
         if (fresh) imports.push_back(imp);
         mem.write<u32>(stub, 0xEF000000 | it->second); // svc #index
         mem.write<u32>(stub + 4, 0xE12FFF1E);          // bx lr

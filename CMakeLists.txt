@@ -39,13 +39,18 @@ get_target_property(FREETYPE_HEADERS freetype SOURCE_DIR)
 add_library(oldgrays STATIC src/oldgrays.c)
 target_include_directories(oldgrays PRIVATE ${FREETYPE_HEADERS}/include ${FREETYPE_HEADERS}/include/freetype)
 target_compile_options(oldgrays PRIVATE -w -Werror=implicit-function-declaration)
+# ATRAC9, the Vita's own kind of compressed sound (MIT licence).
+file(GLOB ATRAC9_FILES third_party/libatrac9/*.c)
+add_library(atrac9 STATIC ${ATRAC9_FILES})
+target_include_directories(atrac9 PUBLIC third_party/libatrac9)
+target_compile_options(atrac9 PRIVATE -w)
 find_package(ZLIB REQUIRED)
 
 add_library(vita STATIC src/common.cpp src/memory.cpp src/formats.cpp src/module.cpp src/cpu.cpp src/kernel.cpp src/vfs.cpp src/audio.cpp
-  src/machine.cpp src/import.cpp src/pgf.cpp src/session.cpp src/hle/hle.cpp src/hle/threads.cpp src/hle/system.cpp src/hle/io.cpp src/hle/devices.cpp src/hle/rtc.cpp src/hle/audio.cpp src/hle/services.cpp src/hle/gxm.cpp src/hle/dialogs.cpp src/hle/net.cpp src/hle/http.cpp src/hle/fios.cpp src/hle/fonts.cpp
+  src/machine.cpp src/import.cpp src/pgf.cpp src/session.cpp src/hle/hle.cpp src/hle/threads.cpp src/hle/system.cpp src/hle/io.cpp src/hle/devices.cpp src/hle/rtc.cpp src/hle/audio.cpp src/hle/services.cpp src/hle/gxm.cpp src/hle/dialogs.cpp src/hle/net.cpp src/hle/http.cpp src/hle/fios.cpp src/hle/ngs.cpp src/hle/fonts.cpp
   src/gxm/gxp.cpp src/gxm/usse.cpp src/gxm/spirv.cpp src/gxm/texture.cpp src/gxm/wide.cpp src/gxm/renderer.cpp)
 target_include_directories(vita PUBLIC src)
-target_link_libraries(vita PUBLIC ZLIB::ZLIB PRIVATE dynarmic freetype oldgrays ${CMAKE_DL_LIBS})
+target_link_libraries(vita PUBLIC ZLIB::ZLIB PRIVATE dynarmic freetype oldgrays atrac9 ${CMAKE_DL_LIBS})
 # Vulkan: only its headers. The library is looked for when a program first draws.
 if(NOT ANDROID)
   find_path(VULKAN_HEADERS vulkan/vulkan.h REQUIRED)

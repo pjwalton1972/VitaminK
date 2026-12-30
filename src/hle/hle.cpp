@@ -13,7 +13,7 @@ static const NidRow* row(u32 lib, u32 nid) {
 }
 
 Hle::Hle(Env& e, Linker& l) : env_(e), linker_(l) {
-    register_threads(*this); register_system(*this); register_io(*this); register_devices(*this); register_rtc(*this); register_audio(*this); register_services(*this); register_gxm(*this); register_dialogs(*this); register_net(*this); register_http(*this); register_fonts(*this); register_fios(*this);
+    register_threads(*this); register_system(*this); register_io(*this); register_devices(*this); register_rtc(*this); register_audio(*this); register_services(*this); register_gxm(*this); register_dialogs(*this); register_net(*this); register_http(*this); register_fonts(*this); register_fios(*this); register_ngs(*this);
 }
 void Hle::bind(const char* lib, const char* names, Fn fn) {
     static const auto idx = [] { std::unordered_map<std::string, const NidRow*> m; for (auto& r : NIDS) m[std::string(r.lib_name) + ":" + r.name] = &r; return m; }();
