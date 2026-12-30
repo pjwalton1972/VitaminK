@@ -29,7 +29,8 @@ static i32 to_snorm(float f, i32 most) { return std::isnan(f) ? 0 : i32(std::lro
 u32 detail(u32 b) {
     switch (b) {
     case S8: case S88: case S8888: case F16: case F1616: case F16X4: case U2101010: case SE5M9: case F111110: case U2F10: return 1;
-    case U16: case S16: case U1616: case S1616: case U16X4: case S16X4: case F32: case F32M: case F3232: case X8U24: return 2;
+    case S16: case U1616: case S1616: case U16X4: case S16X4: case F3232: return 2;
+    case U16: case F32: case F32M: case X8U24: return 3; // one float, as distances are
     default: return 0;
     }
 }
@@ -77,6 +78,7 @@ static const char* order(u32 n, u32 sw) {
         *const two[8] = {"ab01", "ab00", "aaab", "bbba", "abab", "ba00", "ba00", "ba00"}, *const one[8] = {"a001", "a000", "a111", "aaaa", "aaa0", "aaa1", "000a", "111a"};
     return n == 4 ? four[sw & 7] : n == 3 ? three[sw & 1] : n == 2 ? two[sw & 7] : one[sw & 7];
 }
+const char* one_order(u32 sw) { return order(1, sw); }
 static void give(const float (&v)[4], u32 much, u8* out) { if (much == 2) std::memcpy(out, v, 16); else for (u32 i = 0; i < 4; i++) { u16 h = to_half(v[i]); std::memcpy(out + i * 2, &h, 2); } }
 void wide_texel(u32 b, u32 sw, const u8* p, u32 much, u8* out) {
     if (b == F16X4 && !sw && much == 1) { std::memcpy(out, p, 8); return; }
@@ -96,7 +98,7 @@ static Place place(u32 f) {
     }
 }
 u32 wide_surface_bytes(u32 f) { auto p = place(f); return p.n ? bits_per_pixel(p.base) / 8 : 0; }
-u32 surface_detail(u32 f) { auto p = place(f); return !p.n ? 0 : p.base == U88 ? 1 : detail(p.base); }
+u32 surface_detail(u32 f) { auto p = place(f); return !p.n ? 0 : p.base == U88 ? 1 : std::min(detail(p.base), 2u); }
 static const char* surface_order(Place p, u32 sw) { // which colour goes in each part
     static const char *const four[4] = {"0123", "2103", "3210", "3012"}, *const two[4] = {"01", "10", "30", "03"};
     return p.n == 4 ? four[sw] : p.n == 3 ? (sw & 1 ? "210" : "012") : p.n == 2 ? two[sw] : sw & 1 ? (p.base == S8 ? "3" : "1") : "0";

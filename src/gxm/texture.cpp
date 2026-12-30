@@ -134,6 +134,18 @@ bool decode(const Memory& m, const Texture& t, u32 face, const Level& l, u32 n, 
     if (b == P8 || b == P4) { u32 k = b == P8 ? 256 : 16; const u8* p = m.host(t.palette(), k * 4); for (u32 i = 0; i < k; i++) pal[i] = texel(U8888, sw, p + i * 4); }
     u32 px = bits / 8, row = type == Texture::LinearStrided ? t.stride() : across * bits / 8;
     auto get = [&](u32 off_px, const u8* base) { return b == P8 ? pal[base[off_px]] : b == P4 ? pal[base[off_px / 2] >> (off_px & 1) * 4 & 15] : texel(b, sw, base + off_px * px); };
+    if (much == 3) { // one float each: whole rows at a time where they're kept so
+        auto run = [&](size_t i, size_t from, u32 k) {
+            const u8* p = src + from; u32* o = out + i;
+            if (b == F32) std::memcpy(o, p, k * 4); else if (b == F32M) { std::memcpy(o, p, k * 4); for (u32 j = 0; j < k; j++) o[j] &= 0x7FFFFFFF; } // (the top bit is a mask)
+            else if (b == U16) for (u32 j = 0; j < k; j++) { u16 v; std::memcpy(&v, p + j * 2, 2); float f = float(double(v) / 65535); std::memcpy(o + j, &f, 4); }
+            else for (u32 j = 0; j < k; j++) { u32 v; std::memcpy(&v, p + j * 4, 4); float f = float(double(v & 0xFFFFFF) / 0xFFFFFF); std::memcpy(o + j, &f, 4); }
+        };
+        if (type == Texture::Linear || type == Texture::LinearStrided) { if (row < w * px) return false; for (u32 y = 0; y < h; y++) run(size_t(y) * w, size_t(y) * row, w); }
+        else if (type == Texture::Tiled) { for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x += 32) run(size_t(y) * w + x, size_t((y / 32 * (across / 32) + x / 32) * 1024 + (y & 31) * 32) * px, std::min(32u, w - x)); }
+        else { auto [xs, ys] = morton(across, column_pixels(t, h, n)); for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) run(size_t(y) * w + x, size_t(xs[x] | ys[y]) * px, 1); }
+        return true;
+    }
     if (much) { // the same places, but each pixel's bigger
         auto put = [&](size_t i, const u8* p) { wide_texel(b, sw, p, much, wide + i * each_wide); };
         if (type == Texture::Linear || type == Texture::LinearStrided) {
@@ -229,6 +241,15 @@ void load_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, float* out
         if (!(o >= 0 && o <= 1)) o = o > 1 ? 1.f : 0.f; });
 }
 void store_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, const float* in) {
+    if (s.format != 0x01266000) { // a run at a time
+        const u32 px = depth_px(s.format);
+        const u32 across = (s.stride + 31) / 32, wide = std::min(w, s.stride), step = s.tiled ? 32 : std::max(1u, wide); u8* p = m.host(s.data, depth_size(s, w, h));
+        for (u32 y = 0; y < h; y++) for (u32 x = 0; x < wide; x += step) {
+            u8* to = p + size_t(s.tiled ? (y / 32 * across + x / 32) * 1024 + (y & 31) * 32 : y * s.stride) * px; const float* from = in + size_t(y) * w + x; const u32 n = std::min(step, wide - x);
+            if (px == 4) std::memcpy(to, from, n * 4); else for (u32 i = 0; i < n; i++) { u16 v = u16(i32(from[i] * 65535.f + .5f)); std::memcpy(to + i * 2, &v, 2); }
+        }
+        return;
+    }
     each_depth(m, s, w, h, [&](u8* p, u32 y, u32 x) {
         float d = in[size_t(y) * w + x]; u32 v;
         if (s.format == 0x02444000) v = u32(d * 65535.f + .5f); else if (s.format == 0x01266000) { std::memcpy(&v, p, 4); v = (v & 0xFF000000) | u32(double(d) * 16777215. + .5); } else std::memcpy(&v, &d, 4);
