@@ -41,7 +41,7 @@ void Session::pace(u64 vblank) {
     Kernel& k = machine_->kernel; u64 t = us(), span = t - paced_at_, idle = k.idle_us - idle_then_, n = vblank - last_vblank_;
     paced_at_ = t; idle_then_ = k.idle_us;
     if (!n || n > 6 || span > 200000) return; // just started, or been paused
-    u64 work = (span > idle ? span - idle : 0) / n;
+    u64 work = (span > idle ? span - idle : 0) / n; work_all_ += work * n;
     if (on_work) on_work(work);
     worst_ = std::max(worst_, work);
     if (work > 9000) k.awake_us = std::min<u64>(k.awake_us + 500, 12000);
@@ -68,7 +68,7 @@ bool Session::round() {
     pace(vblank); last_vblank_ = vblank;
     m.env.input = input_;
     dialog_ = m.env.dialog; if (!m.env.open_page.empty()) std::swap(page_, m.env.open_page), m.env.open_page.clear();
-    if (m.env.fb.base && m.env.elsewhere) { u32 w, h; if (m.env.shown(frame_.pixels, w, h)) { frame_.width = w; frame_.height = h; fresh_ = true; drawn_.notify_one(); } }
+    if (m.env.fb.base && m.env.showing && m.env.showing()) { u32 w, h; if (m.env.shown(frame_.pixels, w, h)) { frame_.width = w; frame_.height = h; fresh_ = true; drawn_.notify_one(); } }
     else if (const FrameBuffer& f = m.env.fb; f.base) {
         frame_.width = f.width; frame_.height = f.height; frame_.pixels.resize(size_t(f.width) * f.height);
         for (u32 y = 0; y < f.height && m.mem.valid(f.base + y * f.pitch * 4, f.width * 4); y++) {
@@ -80,12 +80,12 @@ bool Session::round() {
     }
     if (u64 t = m.kernel.now(); t - second_ >= 1000000) {
         fps_ = float(double(m.env.flips - flips_) * 1e6 / double(t - second_)); flips_ = m.env.flips; second_ = t;
-        if (++seconds_ % 5 == 0 && m.env.report && m.env.flips != stuck_flips_ && reports_++ < 400) logf(Log::Info, "%.0f frames a second, %.0f%% busy; in 5 seconds: %s", double(fps_), double(load_) * 100, m.env.report().c_str());
+        if (++seconds_ % 5 == 0 && m.env.report && m.env.flips != stuck_flips_ && reports_++ < 400) { logf(Log::Info, "%.0f frames a second, %.0f%% busy; in 5 seconds: the program took %.0f ms, %s", double(fps_), double(load_) * 100, double(work_all_ - work_then_) / 1000, m.env.report().c_str()); work_then_ = work_all_; }
         // Nothing new to see for a while? Say what everything's waiting for, a few times over.
         stuck_ = m.env.flips == stuck_flips_ ? stuck_ + 1 : 0; stuck_flips_ = m.env.flips;
         if ((stuck_ == 5 || stuck_ == 15 || stuck_ == 40) && told_stuck_++ < 12) { logf(Log::Info, "no new picture for %u seconds (%llu so far); its threads:", stuck_, (unsigned long long)m.env.flips); std::string all = m.kernel.describe_threads(); for (size_t i = 0; i < all.size();) { size_t j = std::min(all.find('\n', i), all.size()); logf(Log::Info, "%s", all.substr(i, j - i).c_str()); i = j + 1; } }
         missing_.clear(); for (auto& [n, c] : m.hle.missing) missing_.push_back(n);
-        problems_.clear(); for (auto& [n, c] : m.env.problems) problems_.push_back(n);
+        std::lock_guard pg(m.env.problem_lock); problems_.clear(); for (auto& [n, c] : m.env.problems) problems_.push_back(n);
         auto& o = m.env.output; if (o.size() > 16384) o.erase(0, o.size() - 8192);
         printed_ = o.size() > 4096 ? o.substr(o.size() - 4096) : o;
     }

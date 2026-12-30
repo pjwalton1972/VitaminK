@@ -2,6 +2,7 @@
 // Our own versions of the Vita's system functions, written as ordinary C++
 // functions. Arguments and results are moved to and from ARM registers here.
 #pragma once
+#include <mutex>
 #pragma GCC diagnostic ignored "-Wformat-security"
 #include "../audio.h"
 #include "../kernel.h"
@@ -34,7 +35,7 @@ struct Gxm;                                // the graphics library, in gxm.cpp
 
 struct Env {
     Memory& mem; Cpu& cpu; Kernel& kernel; Vfs& vfs;
-    FrameBuffer fb; u64 flips = 0, shown_at = 0; std::function<bool(u32 base, u32 w, u32 h, u32 pitch)> on_show; std::function<bool(std::vector<u32>&, u32& w, u32& h)> shown; std::function<std::string()> report; bool elsewhere = false; // (what's on the screen isn't in memory, but given by `shown` when there's a new one)
+    FrameBuffer fb; u64 flips = 0, shown_at = 0; std::function<void(u32 base, u32 w, u32 h, u32 pitch)> on_show; std::function<bool()> showing; std::function<bool(std::vector<u32>&, u32& w, u32& h)> shown; std::function<std::string()> report; // (if `showing`, what's on the screen isn't in memory, but given by `shown` when there's a new one)
     Input input; Mixer mixer;
     std::string output;                // what the program has printed
     bool echo = true;
@@ -42,7 +43,8 @@ struct Env {
     Dialog dialog; std::function<void(const Dialog&)> on_dialog;
     std::string open_page;             // a web address the program wants shown
     std::map<std::string, u64> problems; // things that couldn't be done properly, for people to read
-    void problem(const std::string& s) { if (!problems[s]++) logf(Log::Warn, "%s", s.c_str()); }
+    std::mutex problem_lock;             // (drawing has a thread of its own)
+    void problem(const std::string& s) { std::lock_guard g(problem_lock); if (!problems[s]++) logf(Log::Warn, "%s", s.c_str()); }
     u64 unix_start = 1767225600000000; // 1 Jan 2026, unless running in real time
     void print(const std::string& s) { output += s; if (echo) { fwrite(s.data(), 1, s.size(), stdout); fflush(stdout); } }
     u64 unix_us() const { return unix_start + kernel.now(); }

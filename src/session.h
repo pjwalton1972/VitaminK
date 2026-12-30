@@ -39,7 +39,7 @@ private:
     std::mutex lock_; std::condition_variable changed_, drawn_;
     Input input_; bool paused_ = false, quit_ = false, fresh_ = false;
     Frame frame_; std::string ending_, printed_; std::vector<std::string> missing_, problems_; Dialog dialog_; struct Answer { u64 id; int button; std::string text; }; std::vector<Answer> answers_; std::string page_;
-    u32 seconds_ = 0, reports_ = 0, stuck_ = 0, told_stuck_ = 0; u64 stuck_flips_ = 0;
+    u64 work_all_ = 0, work_then_ = 0; u32 seconds_ = 0, reports_ = 0, stuck_ = 0, told_stuck_ = 0; u64 stuck_flips_ = 0;
     std::atomic<State> state_{State::Running}; std::atomic<float> fps_{0}, load_{0};
     void pace(u64 vblank);
     u64 paced_at_ = 0, idle_then_ = 0, worst_ = 0; u32 frames_ = 0;

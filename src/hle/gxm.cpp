@@ -18,7 +18,7 @@ struct Context {
     gxm::State state; u32 vp = 0, fp = 0, streams[16]{}, vertex_uniforms = 0, fragment_uniforms = 0, vertex_blocks[BLOCKS]{}, fragment_blocks[BLOCKS]{}; gxm::Texture textures[16], vertex_textures[16]; bool in_scene = false;
     u32 draw_vp = 0; // for precomputed draws
 };
-struct Flip { u32 old_sync, data; };
+struct Flip { u32 old_sync, data; u64 drawn; }; // drawn: once the renderer's got this far
 struct Gxm {
     u32 max_pending = 1, data_size = 0, callback = 0; std::deque<Flip> flips; bool flipping = false; u32 flip_old = 0, thread = 0, uid = 0, data_slots = 0, slot = 0, code = 0;
     std::map<u32, int> busy;                    // sync objects of buffers that are still on the screen
@@ -58,13 +58,14 @@ static u32 initialise(Env& e, Ptr<u32> p) {
 static void next_flip(Env& e) {
     Gxm& g = G;
     if (g.flipping) { g.flipping = false; if (int& n = g.busy[g.flip_old]; n > 0) n--; K.wake(g.uid); } // the last one is on the screen now
-    auto take = [&g](u32& r) { if (g.flips.empty()) return false; Flip f = g.flips.front(); g.flips.pop_front(); g.flipping = true; g.flip_old = f.old_sync; r = f.data; return true; };
+    gxm::Renderer* d = g.renderer.get();
+    auto take = [&g, d](u32& r) { if (g.flips.empty() || (d && d->finished() < g.flips.front().drawn)) return false; Flip f = g.flips.front(); g.flips.pop_front(); g.flipping = true; g.flip_old = f.old_sync; r = f.data; return true; };
     u32 r = 0; if (take(r)) { e.cpu.regs()[0] = r; return; }
-    K.wait(g.uid, take);
+    if (d && d->asked()) K.poll_every(250, take); else K.wait(g.uid, take); // (the drawing thread can't wake us)
 }
 static u32 add_flip(Env& e, u32 old_sync, u32 new_sync, u32 data) {
     (void)new_sync; Gxm& g = G; if (g.data_size > 0x400) return BAD_VALUE;
-    auto add = [&g, old_sync](u32 slot) { g.busy[old_sync]++; g.flips.push_back({old_sync, slot}); };
+    auto add = [&g, old_sync](u32 slot) { g.busy[old_sync]++; g.flips.push_back({old_sync, slot, g.renderer ? g.renderer->asked() : 0}); };
     u32 slots = std::min(32u, g.max_pending + 2), slot = g.data_slots + g.slot * 0x400; g.slot = (g.slot + 1) % slots;
     std::memcpy(e.mem.host(slot, g.data_size + 1), e.mem.host(data, g.data_size), g.data_size);
     auto room = [&g] { return g.flips.size() + g.flipping < g.max_pending; };
@@ -80,9 +81,10 @@ static u32 finish_flips(Env& e) {
 }
 static u32 terminate(Env& e) {
     if (!e.gxm) return NOT_INITIALISED;
+    if (G.renderer) G.renderer->settle();
     if (Thread* t = K.thread(G.thread); t && G.thread) { t->state = TState::Dormant; K.delete_thread(G.thread); }
     for (u32 b : {G.ring, G.notifications, G.code}) e.mem.release(b);
-    e.on_show = {}; e.shown = {}; e.report = {}; e.elsewhere = false; e.gxm.reset(); return 0;
+    e.on_show = {}; e.showing = {}; e.shown = {}; e.report = {}; e.gxm.reset(); return 0;
 }
 
 // ---- Shader programs. Their parameters are read straight out of the program's own copy.
@@ -140,7 +142,8 @@ static u32 create_fp(Env& e, u32, u32 id, u32, u32 /*smoothing: the scene decide
         if ((f.color_func >= 4 && !f.color_src && !f.color_dst) || (f.alpha_func >= 4 && !f.alpha_src && !f.alpha_dst)) return BAD_VALUE; } // (the smaller or larger, of nothing and nothing)
     u32 handle = G.handle(e); G.fps[handle] = f; out.write(e, handle); return 0;
 }
-template <class M> static u32 release(Env& e, M& m, u32 h) { auto it = m.find(h); if (it == m.end()) return BAD_VALUE; if (!--it->second.refs) { m.erase(it); G.spare.push_back(h); } return 0; }
+template <class M> static u32 release(Env& e, M& m, u32 h) { auto it = m.find(h); if (it == m.end()) return BAD_VALUE; if (!--it->second.refs) { if (G.renderer) G.renderer->settle(); // (it may still be wanted)
+        m.erase(it); G.spare.push_back(h); } return 0; }
 
 // ---- Surfaces. Ours are: 0 gamma, 1 format, 2 type, 3 width | height << 16, 4 stride, 5 address, 6 clip's start, 7 clip's end, then a texture of the same memory
 static u32 color_init(Env& e, Ptr<u32> s, u32 format, u32 type, u32 scale, u32 out_size, u32 w, u32 h, u32 stride, u32 data) {
@@ -157,7 +160,11 @@ static bool surface(Env& e, Ptr<u32> s, gxm::Surface& o) {
 static gxm::Renderer* renderer(Env& e) {
     if (!G.tried) {
         G.tried = true;
-        try { G.renderer = gxm::make_renderer(e.mem, [&e](const std::string& s) { e.problem("Something couldn't be drawn: " + s + "."); }); logf(Log::Info, "drawing with %s", G.renderer->device().c_str()); e.on_show = [r = G.renderer.get()](u32 b, u32 w, u32 h, u32 p) { return r->show(b, w, h, p); }; e.report = [r = G.renderer.get()] { return r->report(); }; e.shown = [r = G.renderer.get()](std::vector<u32>& px, u32& w, u32& h) { return r->shown(px, w, h); }; }
+        try {
+            std::string keep; if (!e.vfs.data.empty() && !e.vfs.title_id.empty()) { std::error_code ec; auto dir = e.vfs.data / "cache"; std::filesystem::create_directories(dir, ec); keep = (dir / (e.vfs.title_id + ".pipelines")).string(); }
+            G.renderer = gxm::make_renderer(e.mem, [&e](const std::string& s) { e.problem("Something couldn't be drawn: " + s + "."); }, keep, K.real_time || getenv("VITAMINK_APART")); logf(Log::Info, "drawing with %s", G.renderer->device().c_str());
+            gxm::Renderer* r = G.renderer.get(); e.on_show = [r](u32 b, u32 w, u32 h, u32 p) { r->show(b, w, h, p); }; e.showing = [r] { return r->showing(); }; e.report = [r] { return r->report(); }; e.shown = [r](std::vector<u32>& px, u32& w, u32& h) { return r->shown(px, w, h); };
+        }
         catch (const std::exception& x) { e.problem(std::string("Nothing can be drawn: ") + x.what() + "."); }
     }
     return G.renderer.get();
@@ -207,8 +214,8 @@ static u32 begin_scene(Env& e, u32 c, u32, u32 target, u32, u32, u32 sync, Ptr<u
 static u32 end_scene(Env& e, u32 c, Ptr<u32> vn, Ptr<u32> fn) {
     Context& x = ctx(e, c); if (!x.in_scene) return NOT_IN_SCENE;
     x.in_scene = false; if (auto r = renderer(e)) r->end();
-    if (probing(e)) probe_end(e);
-    for (auto n : {vn, fn}) if (n && n.read(e)) e.mem.write<u32>(n.read(e), n.read(e, 1));
+    if (probing(e)) { if (G.renderer) G.renderer->settle(); probe_end(e); }
+    for (auto n : {vn, fn}) if (n && n.read(e)) { if (G.renderer) G.renderer->tell(n.read(e), n.read(e, 1)); else e.mem.write<u32>(n.read(e), n.read(e, 1)); }
     return 0;
 }
 static u32 do_draw(Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count, u32 instances) {
@@ -278,9 +285,12 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmMapMemory", +[](Env& e, u32 p, u32 n, u32) { return e.mem.valid(p, n) ? 0u : u32(BAD_POINTER); });
     h.add(X, "sceGxmUnmapMemory sceGxmUnmapVertexUsseMemory sceGxmUnmapFragmentUsseMemory", +[](Env&, u32) { return 0u; });
     h.add(X, "sceGxmMapVertexUsseMemory sceGxmMapFragmentUsseMemory", +[](Env& e, u32 p, u32 n, Ptr<u32> off) { if (!e.mem.valid(p, n)) return u32(BAD_POINTER); if (off) off.write(e, 0x1000); return 0u; });
-    // Every scene is finished by the time it's ended.
-    h.add(X, "sceGxmFinish", +[](Env&, u32) {});
-    h.add(X, "sceGxmNotificationWait sceGxmPadHeartbeat sceGxmPadTriggerGpuPaTrace sceGxmPushUserMarker sceGxmPopUserMarker sceGxmSetUserMarker sceGxmTransferFinish sceGxmSetYuvProfile sceGxmMidSceneFlush", +[](Env&) { return 0u; });
+    h.add(X, "sceGxmFinish", +[](Env& e, u32) { gxm::Renderer* d = e.gxm ? G.renderer.get() : nullptr; if (!d) return; const u64 to = d->asked(); if (d->finished() < to) K.poll_every(200, [d, to](u32&) { return d->finished() >= to; }); });
+    h.add(X, "sceGxmNotificationWait", +[](Env& e, Ptr<u32> n) -> u32 {
+        const u32 at = n.read(e), want = n.read(e, 1); gxm::Renderer* d = e.gxm ? G.renderer.get() : nullptr; if (!d || !e.mem.valid(at, 4) || e.mem.read<u32>(at) == want) return 0;
+        const u64 to = d->asked(); if (d->finished() >= to) return 0; // (nothing's coming that would change it)
+        K.poll_every(200, [&e, d, at, want, to](u32& r) { r = 0; return e.mem.read<u32>(at) == want || d->finished() >= to; }); return 0; });
+    h.add(X, "sceGxmPadHeartbeat sceGxmPadTriggerGpuPaTrace sceGxmPushUserMarker sceGxmPopUserMarker sceGxmSetUserMarker sceGxmTransferFinish sceGxmSetYuvProfile sceGxmMidSceneFlush", +[](Env&) { return 0u; });
 
     auto create = +[](Env& e, u32, Ptr<u32> out) { u32 c = G.handle(e); G.contexts[c] = {}; out.write(e, c); return 0u; };
     h.add(X, "sceGxmCreateContext", create);

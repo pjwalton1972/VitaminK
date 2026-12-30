@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "renderer.h"
 #include "spirv.h"
+#include "apart.h"
 #include "formats.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <mutex>
 #include <set>
 #include <dlfcn.h>
 #define VK_NO_PROTOTYPES
@@ -18,7 +21,7 @@ namespace gxm {
 #define DEVICE_FUNCTIONS(X) X(DestroyDevice) X(DeviceWaitIdle) X(QueueWaitIdle) X(GetFenceStatus) X(CmdCopyImage) X(GetDeviceQueue) X(CreateCommandPool) X(DestroyCommandPool) X(ResetCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) X(QueueSubmit) \
     X(CreateFence) X(DestroyFence) X(WaitForFences) X(ResetFences) X(CreateBuffer) X(DestroyBuffer) X(GetBufferMemoryRequirements) X(BindBufferMemory) X(CreateImage) X(DestroyImage) X(GetImageMemoryRequirements) X(BindImageMemory) \
     X(AllocateMemory) X(FreeMemory) X(MapMemory) X(InvalidateMappedMemoryRanges) X(CreateImageView) X(DestroyImageView) X(CreateSampler) X(DestroySampler) X(CreateRenderPass) X(DestroyRenderPass) X(CreateFramebuffer) X(DestroyFramebuffer) \
-    X(CreateShaderModule) X(DestroyShaderModule) X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) X(CreatePipelineLayout) X(DestroyPipelineLayout) X(CreateGraphicsPipelines) X(DestroyPipeline) X(CreateDescriptorPool) \
+    X(CreateShaderModule) X(DestroyShaderModule) X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) X(CreatePipelineLayout) X(DestroyPipelineLayout) X(CreateGraphicsPipelines) X(CreatePipelineCache) X(DestroyPipelineCache) X(GetPipelineCacheData) X(DestroyPipeline) X(CreateDescriptorPool) \
     X(DestroyDescriptorPool) X(ResetDescriptorPool) X(AllocateDescriptorSets) X(UpdateDescriptorSets) X(CmdPipelineBarrier) X(CmdCopyBufferToImage) X(CmdCopyImageToBuffer) X(CmdBeginRenderPass) X(CmdEndRenderPass) \
     X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdBindVertexBuffers) X(CmdBindIndexBuffer) X(CmdDrawIndexed) X(CmdDraw) X(CmdPushConstants) X(CmdSetViewport) X(CmdSetScissor) X(CmdSetDepthBias) X(CmdSetStencilReference) \
     X(CmdSetStencilCompareMask) X(CmdSetStencilWriteMask)
@@ -44,13 +47,13 @@ class Vulkan final : public Renderer {
     static constexpr VkFormat FORMAT[4] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32_SFLOAT}; static constexpr u32 PIXEL[4] = {4, 8, 16, 4}; // by how much detail they have. The last is for textures of one float
     static constexpr VkDeviceSize CHUNK = 8 << 20;
 public:
-    Vulkan(Memory& m, std::function<void(const std::string&)> problem) : mem_(m), problem_(std::move(problem)) { try { start(); } catch (...) { stop(); throw; } }
+    Vulkan(Memory& m, std::function<void(const std::string&)> problem, const std::string& keep) : mem_(m), problem_(std::move(problem)), keep_file_(keep) { try { start(); } catch (...) { stop(); throw; } }
     ~Vulkan() override { stop(); }
     std::string device() const override { return name_; }
 
     void begin(const Scene& s) override {
         if (batch().scenes >= 48) flush();
-        scene_ = s; scene_n_++; open_ = true; batch().scenes++; bound_pipeline_ = {}; set_key_.clear(); for_vertices_ = false;
+        scene_ = s; scene_n_++; scenes_++; open_ = true; batch().scenes++; bound_pipeline_ = {}; set_key_.clear(); for_vertices_ = false;
         tidy(); cmd_[0] = command(); cmd_[1] = command();
         samples_ = s.samples > 2 ? 4 : s.samples; if (samples_ == 2 && !(samples_ok_ & 2)) samples_ = 4;
         if (samples_ < 2 || !(samples_ok_ & samples_)) samples_ = 1;
@@ -108,26 +111,37 @@ public:
         if (flush_soon_) flush();
     }
     std::string report() override { // since the last time
-        std::string s = fmt("%llu scenes, %llu draws, %llu textures brought in, %llu pictures sent back; waited %.1f ms for the graphics processor", (unsigned long long)(scene_n_ - then_[0]), (unsigned long long)(draws_ - then_[1]), (unsigned long long)(uploads_ - then_[2]), (unsigned long long)(settled_ - then_[3]), double(waited_ - then_[4]) / 1000);
-        then_[0] = scene_n_; then_[1] = draws_; then_[2] = uploads_; then_[3] = settled_; then_[4] = waited_; return s;
+        const u64 now[6] = {scenes_, draws_, uploads_, settled_, waited_, making_}; auto since = [&](int i) { return (unsigned long long)(now[i] - then_[i]); };
+        std::string s = fmt("%llu scenes, %llu draws, %llu textures brought in, %llu pictures sent back; waited %.1f ms for the graphics processor, and %.1f ms making programs for it", since(0), since(1), since(2), since(3), double(since(4)) / 1000, double(since(5)) / 1000);
+        std::copy(now, now + 6, then_); return s;
     }
-    bool show(u32 base, u32 w, u32 h, u32 pitch) override {
+    void tell(u32 addr, u32 value) override { if (mem_.valid(addr, 4)) { std::atomic_thread_fence(std::memory_order_release); std::memcpy(mem_.host(addr, 4), &value, 4); } }
+    bool showing() const override { return showing_; }
+    void show(u32 base, u32 w, u32 h, u32 pitch) override {
         auto it = canvases_.find(base); bool ok = it != canvases_.end() && it->second.newer && (it->second.s.format & 0xF1B00000) == 0 && !it->second.s.type && it->second.s.stride == pitch && it->second.s.width >= w && it->second.s.height >= h;
         if (ok) {
-            Shown& p = pictures_[picture_ = (picture_ + 1) % 3]; if (p.busy) finish(p.fence); // (three behind already)
+            std::lock_guard g(picture_lock_); Shown& p = pictures_[picture_ = (picture_ + 1) % PICTURES]; if (p.busy) { finish(p.fence); p.busy = false; keep_shown(p); } // (that many behind already: what's in it may not have been asked for yet)
             p.busy = true; p.w = w; p.h = h; p.n = ++picture_n_; const VkDeviceSize n = VkDeviceSize(w) * h * 4; if (p.to.size < n) { free(p.to); p.to = buffer(n, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_HOST_CACHED_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT); }
             start(p.cmd); copy_out(p.cmd, it->second.im.i, p.to.b, w, h); check(vkEndCommandBuffer(p.cmd), "finish"); ready_.push_back(p.cmd); submit(p.fence);
         }
-        if (open_) flush_soon_ = true; else flush();
-        return ok;
+        showing_ = ok; if (open_) flush_soon_ = true; else flush();
     }
     bool shown(std::vector<u32>& px, u32& w, u32& h) override {
-        Shown* best = nullptr; for (Shown& p : pictures_) if (p.busy && vkGetFenceStatus(dev_, p.fence) == VK_SUCCESS) { p.busy = false; vkResetFences(dev_, 1, &p.fence); if (!best || p.n > best->n) best = &p; }
-        if (!best || best->n < given_) return false;
-        given_ = best->n; fresh(best->to); w = best->w; h = best->h; px.resize(size_t(w) * h); std::memcpy(px.data(), best->to.p, px.size() * 4); return true;
+        std::unique_lock g(picture_lock_, std::try_to_lock); if (!g) return false; // (it's busy with them)
+        for (Shown& p : pictures_) if (p.busy && vkGetFenceStatus(dev_, p.fence) == VK_SUCCESS) { p.busy = false; vkResetFences(dev_, 1, &p.fence); if (p.n > last_n_) best_ = &p, last_n_ = p.n; }
+        if (best_) { Shown& p = *best_; best_ = nullptr; keep_shown(p, true); }
+        if (last_n_ <= given_ || last_.empty()) return false;
+        given_ = last_n_; std::swap(px, last_); last_.clear(); w = last_w_; h = last_h_; return true;
     }
 private:
+    void keep_shown(Shown& p, bool anyway = false) { if (p.n < last_n_ || (p.n == last_n_ && !anyway)) return; last_n_ = p.n; fresh(p.to); last_w_ = p.w; last_h_ = p.h; last_.resize(size_t(p.w) * p.h); std::memcpy(last_.data(), p.to.p, last_.size() * 4); }
     void fresh(Buffer& b) { if (!b.coherent) { VkMappedMemoryRange r{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, b.m, 0, VK_WHOLE_SIZE}; vkInvalidateMappedMemoryRanges(dev_, 1, &r); } }
+
+    void keep() {
+        kept_pipelines_ = pipelines_.size(); size_t n = 0; if (keep_file_.empty() || !cache_ || vkGetPipelineCacheData(dev_, cache_, &n, nullptr) < 0 || !n) return;
+        Bytes b(n); if (vkGetPipelineCacheData(dev_, cache_, &n, b.data()) < 0) return;
+        std::string part = keep_file_ + ".part"; if (FILE* f = fopen(part.c_str(), "wb")) { bool ok = fwrite(b.data(), 1, n, f) == n; ok = !fclose(f) && ok; if (!ok || rename(part.c_str(), keep_file_.c_str())) remove(part.c_str()); }
+    }
 
     // ---- Setting up
     void start() {
@@ -180,6 +194,10 @@ private:
         VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = spirv::BINDINGS; li.pBindings = lb; check(vkCreateDescriptorSetLayout(dev_, &li, nullptr, &set_layout_), "make a layout");
         VkPushConstantRange pr{VK_SHADER_STAGE_VERTEX_BIT, 0, 32}; VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; pl.setLayoutCount = 1; pl.pSetLayouts = &set_layout_; pl.pushConstantRangeCount = 1; pl.pPushConstantRanges = &pr;
         check(vkCreatePipelineLayout(dev_, &pl, nullptr, &layout_), "make a layout");
+        { // what the driver made last time. It looks at whether it's for this device and this driver, and starts again if not.
+            Bytes b; if (!keep_file_.empty()) if (FILE* f = fopen(keep_file_.c_str(), "rb")) { fseek(f, 0, SEEK_END); long n = ftell(f); if (n > 0 && n < 64 << 20) { b.resize(size_t(n)); rewind(f); if (fread(b.data(), 1, b.size(), f) != b.size()) b.clear(); } fclose(f); }
+            VkPipelineCacheCreateInfo pc{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO}; pc.initialDataSize = b.size(); pc.pInitialData = b.data(); if (vkCreatePipelineCache(dev_, &pc, nullptr, &cache_) < 0) { pc.initialDataSize = 0; if (vkCreatePipelineCache(dev_, &pc, nullptr, &cache_) < 0) cache_ = {}; }
+        }
         mem_.watch(); mem_.on_guarded = [this](u32 at, u32 n) { try { look(at, n); } catch (const std::exception& e) { if (told_.insert(e.what()).second) problem_(e.what()); } }; mem_.on_release = [this](u32 at, u32 n) { forget(at, n); };
     }
     void make_passes(u32 much) {
@@ -226,6 +244,8 @@ private:
             for (auto p : far_) if (p) vkDestroyPipeline(dev_, p, nullptr);
             if (far_pass_) vkDestroyRenderPass(dev_, far_pass_, nullptr);
             if (plain_) vkDestroySampler(dev_, plain_, nullptr);
+            if (kept_pipelines_ != pipelines_.size()) keep();
+            if (cache_) vkDestroyPipelineCache(dev_, cache_, nullptr);
             for (auto& [k, p] : pipelines_) vkDestroyPipeline(dev_, p, nullptr);
             for (auto& [k, m] : modules_) if (m) vkDestroyShaderModule(dev_, m, nullptr);
             for (auto& [k, s] : samplers_) vkDestroySampler(dev_, s, nullptr);
@@ -307,7 +327,7 @@ private:
         VkPipelineColorBlendAttachmentState ba{}; ba.colorWriteMask = 15; VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO}; cb.attachmentCount = 1; cb.pAttachments = &ba;
         static const VkDynamicState dy[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR}; VkPipelineDynamicStateCreateInfo dc{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO}; dc.dynamicStateCount = 2; dc.pDynamicStates = dy;
         VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO}; gi.stageCount = 2; gi.pStages = st; gi.pVertexInputState = &vi; gi.pInputAssemblyState = &ia; gi.pViewportState = &vs; gi.pRasterizationState = &rs; gi.pMultisampleState = &ms; gi.pDepthStencilState = &ds; gi.pColorBlendState = &cb; gi.pDynamicState = &dc; gi.layout = layout_; gi.renderPass = pass;
-        VkPipeline p{}; VkResult r = vkCreateGraphicsPipelines(dev_, VK_NULL_HANDLE, 1, &gi, nullptr, &p); for (auto x : m) vkDestroyShaderModule(dev_, x, nullptr); check(r, "make a pipeline"); return p;
+        VkPipeline p{}; VkResult r = vkCreateGraphicsPipelines(dev_, cache_, 1, &gi, nullptr, &p); for (auto x : m) vkDestroyShaderModule(dev_, x, nullptr); check(r, "make a pipeline"); return p;
     }
     void fill(VkCommandBuffer c, VkPipeline p, VkImageView v, VkImageLayout layout, u32 w0, u32 h0) {
         if (!plain_) { VkSamplerCreateInfo i{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO}; i.addressModeU = i.addressModeV = i.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; check(vkCreateSampler(dev_, &i, nullptr, &plain_), "make a sampler"); }
@@ -327,9 +347,10 @@ private:
         if (ready_.empty() && !f) return;
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO}; si.commandBufferCount = u32(ready_.size()); si.pCommandBuffers = ready_.data(); check(vkQueueSubmit(queue_, 1, &si, f), "draw"); ready_.clear();
     }
-    void finish(VkFence f) { const auto from = std::chrono::steady_clock::now(); struct T { u64& t; std::chrono::steady_clock::time_point f; ~T() { t += u64(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - f).count()); } } t{waited_, from}; check(vkWaitForFences(dev_, 1, &f, VK_TRUE, 60000000000ull) == VK_TIMEOUT ? VK_ERROR_DEVICE_LOST : VK_SUCCESS, "finish drawing"); vkResetFences(dev_, 1, &f); }
+    void finish(VkFence f) { const auto from = std::chrono::steady_clock::now(); struct T { std::atomic<u64>& t; std::chrono::steady_clock::time_point f; ~T() { t += u64(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - f).count()); } } t{waited_, from}; check(vkWaitForFences(dev_, 1, &f, VK_TRUE, 60000000000ull) == VK_TIMEOUT ? VK_ERROR_DEVICE_LOST : VK_SUCCESS, "finish drawing"); vkResetFences(dev_, 1, &f); }
     void flush() {
         flush_soon_ = false; Batch& b = batch(); if (!b.used) return;
+        if (kept_pipelines_ != pipelines_.size() && scene_n_ > last_made_ + 600) keep(); // when it's been quiet for a while
         submit(b.fence); b.busy = true; now_ = (now_ + 1) % BATCHES; Batch& n = batch(); if (n.busy) finish(n.fence);
         n.busy = false; clean(n);
     }
@@ -525,6 +546,7 @@ private:
             u64(f.blend) | u64(f.mask) << 1 | u64(f.color_func) << 8 | u64(f.alpha_func) << 12 | u64(f.color_src) << 16 | u64(f.color_dst) << 20 | u64(f.alpha_src) << 24 | u64(f.alpha_dst) << 28, samples_ | u64(much_) << 8};
         auto it = pipelines_.find(key); if (it != pipelines_.end()) return it->second;
 
+        last_made_ = scene_n_; struct T { std::atomic<u64>& t; std::chrono::steady_clock::time_point f = std::chrono::steady_clock::now(); ~T() { t += u64(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - f).count()); } } timed{making_};
         std::vector<spirv::Attribute> at; std::vector<VkVertexInputAttributeDescription> va; std::vector<VkVertexInputBindingDescription> vb; std::set<u32> streams;
         for (auto& x : d.vp->attributes) {
             bool is_half = false; for (auto& p : d.vp->code->parameters) if (p.category == gxp::Parameter::Attribute && p.resource == x.reg) is_half = p.type == 1;
@@ -558,7 +580,7 @@ private:
         static const VkDynamicState dy[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK};
         VkPipelineDynamicStateCreateInfo dc{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO}; dc.dynamicStateCount = 6; dc.pDynamicStates = dy;
         VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO}; gi.stageCount = 2; gi.pStages = st; gi.pVertexInputState = &vi; gi.pInputAssemblyState = &ia; gi.pViewportState = &vs; gi.pRasterizationState = &rs; gi.pMultisampleState = &ms; gi.pDepthStencilState = &ds; gi.pColorBlendState = &cb; gi.pDynamicState = &dc; gi.layout = layout_; gi.renderPass = pass_for(samples_);
-        VkPipeline p{}; check(vkCreateGraphicsPipelines(dev_, VK_NULL_HANDLE, 1, &gi, nullptr, &p), "make a pipeline"); pipelines_[key] = p; return p;
+        VkPipeline p{}; check(vkCreateGraphicsPipelines(dev_, cache_, 1, &gi, nullptr, &p), "make a pipeline"); pipelines_[key] = p; return p;
     }
 
     // ---- One draw
@@ -572,10 +594,10 @@ private:
             VkDescriptorSet s; if (vkAllocateDescriptorSets(dev_, &a, &s) == VK_SUCCESS) return s;
         }
     }
-    std::pair<VkBuffer, u32> uniforms(u32 addr, u32 regs) {
+    std::pair<VkBuffer, u32> uniforms(u32 addr, u32 regs, const u8* copied) {
         VkDeviceSize n = std::max(16u, (regs * 4 + 15) & ~15u), off; if (n > ubo_max_) throw Error("a program with more uniforms than this device allows");
         Buffer& b = take(n, ubo_align_, off); std::memset(b.p + off, 0, n);
-        if (addr && regs) std::memcpy(b.p + off, mem_.host(addr, regs * 4), regs * 4);
+        if (copied) std::memcpy(b.p + off, copied, regs * 4); else if (addr && regs) std::memcpy(b.p + off, mem_.host(addr, regs * 4), regs * 4);
         return {b.b, u32(off)};
     }
     // The buffers that a program reads for itself, one after another as gxp::Program::blocks says.
@@ -604,7 +626,7 @@ private:
             VkDeviceSize off; Buffer& b = take(bytes + 8, 16, off); // (some formats read a little past the end)
             std::memcpy(b.p + off, mem_.host(d.streams[i] + first * stride, u32(bytes)), bytes); vbs.push_back({i, {b.b, off}});
         }
-        auto vu = uniforms(d.vertex_uniforms, d.vp->code->default_uniforms), fu = uniforms(d.fragment_uniforms, d.fp->code->default_uniforms);
+        auto vu = uniforms(d.vertex_uniforms, d.vp->code->default_uniforms, d.vertex_data), fu = uniforms(d.fragment_uniforms, d.fp->code->default_uniforms, d.fragment_data);
         auto vm = blocks(*d.vp->code, d.vertex_blocks, d.vertex_uniforms), fm = blocks(*d.fp->code, d.fragment_blocks, d.fragment_uniforms);
         // Textures: those the program names
         std::vector<u64> key{u64(vu.first), u64(fu.first), u64(vm.first), u64(fm.first), d.vp->code->default_uniforms, d.fp->code->default_uniforms, d.vp->code->blocks_size, d.fp->code->blocks_size}; std::vector<VkDescriptorImageInfo> ii; std::vector<u32> units; ii.reserve(32);
@@ -642,8 +664,8 @@ private:
     VkInstance inst_{}; VkPhysicalDevice phy_{}; VkDevice dev_{}; VkQueue queue_{}; VkCommandPool pool_{}; VkCommandBuffer cmd_[2]{}; VkRenderPass pass_[3][12]{}; VkDescriptorSetLayout set_layout_{}; VkPipelineLayout layout_{};
     VkPhysicalDeviceMemoryProperties memory_{}; VkFormat depth_format_{}; VkDeviceSize ubo_align_ = 256; u32 ubo_max_ = 16384; float max_bias_ = 2; u32 samples_ok_ = 1; bool mirror_once_ = false; VkPipeline copy_[3][2]{}; u32 much_ = 0; bool filters32_ = false, filters1_ = false, blends32_ = false; VkSampler plain_{}; bool lines_ = false; VkPipeline far_[3]{}; VkRenderPass far_pass_{}; u32 far_ok_ = 0;
     std::map<u32, Canvas> canvases_; std::map<std::array<u32, 4>, Deep> deeps_; std::map<std::array<u32, 4>, Rough> roughs_; std::map<std::array<u64, 2>, VkFramebuffer> frames_; std::map<std::array<u32, 4>, Cached> textures_; std::map<u64, VkSampler> samplers_; std::map<u64, VkShaderModule> modules_; std::map<u64, std::string> why_; std::map<std::array<u64, 5>, VkPipeline> pipelines_;
-    Batch batches_[BATCHES]; u32 now_ = 0; std::vector<VkCommandBuffer> ready_; Shown pictures_[3]; u32 picture_ = 0; u64 picture_n_ = 0, given_ = 0, settled_ = 0, draws_ = 0, uploads_ = 0, waited_ = 0, then_[5]{}; Buffer back_; bool flush_soon_ = false, for_vertices_ = false, keep_ = false;
+    Batch batches_[BATCHES]; u32 now_ = 0; std::vector<VkCommandBuffer> ready_; static constexpr u32 PICTURES = BATCHES + 1; Shown pictures_[PICTURES], *best_ = nullptr; std::vector<u32> last_; u32 last_w_ = 0, last_h_ = 0; u64 last_n_ = 0; u32 picture_ = 0; u64 picture_n_ = 0, given_ = 0, then_[6]{}; std::atomic<u64> settled_{0}, draws_{0}, uploads_{0}, waited_{0}, making_{0}, scenes_{0}; std::mutex picture_lock_; std::atomic<bool> showing_{false}; VkPipelineCache cache_{}; std::string keep_file_; size_t kept_pipelines_ = 0; u64 last_made_ = 0; Buffer back_; bool flush_soon_ = false, for_vertices_ = false, keep_ = false;
     Scene scene_; Canvas* canvas_ = nullptr; Deep* deep_ = nullptr; u64 scene_n_ = 0; u32 samples_ = 1; bool open_ = false; VkPipeline bound_pipeline_{}; VkDescriptorSet set_{}; std::vector<u64> set_key_;
 };
-std::unique_ptr<Renderer> make_renderer(Memory& m, std::function<void(const std::string&)> p) { return std::make_unique<Vulkan>(m, std::move(p)); }
+std::unique_ptr<Renderer> make_renderer(Memory& m, std::function<void(const std::string&)> p, const std::string& keep, bool apart) { std::unique_ptr<Renderer> r = std::make_unique<Vulkan>(m, std::move(p), keep); return apart ? put_apart(m, std::move(r)) : std::move(r); }
 }
