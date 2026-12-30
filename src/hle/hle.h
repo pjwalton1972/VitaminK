@@ -34,7 +34,8 @@ struct Gxm;                                // the graphics library, in gxm.cpp
 
 struct Env {
     Memory& mem; Cpu& cpu; Kernel& kernel; Vfs& vfs;
-    FrameBuffer fb; u64 flips = 0; Input input; Mixer mixer;
+    FrameBuffer fb; u64 flips = 0; std::function<bool(u32 base, u32 w, u32 h, u32 pitch)> on_show; std::function<bool(std::vector<u32>&, u32& w, u32& h)> shown; std::function<std::string()> report; bool elsewhere = false; // (what's on the screen isn't in memory, but given by `shown` when there's a new one)
+    Input input; Mixer mixer;
     std::string output;                // what the program has printed
     bool echo = true;
     std::shared_ptr<Gxm> gxm; std::shared_ptr<void> net, fonts, overlays, ngs, saves, trophies, films, fibers;

@@ -89,13 +89,15 @@ int main(int argc, char** argv) try {
     if (!import.empty()) { if (data.empty()) throw Error("--import needs --data too"); printf("%s\n", import_folder(import, data).c_str()); if (path.empty()) return 0; }
     if (path.empty()) return usage();
     if (play) {
-        Session s(path, data); Session::Frame f; u32 seen = 0;
+        Session s(path, data); Session::Frame f, last; u32 seen = 0; Input held;
         for (auto from = std::chrono::steady_clock::now(), next = from + std::chrono::seconds(1); s.state() == Session::State::Running;) {
-            seen += s.next_frame(f, 20); auto t = std::chrono::steady_clock::now();
+            if (s.next_frame(f, 20)) { seen++; std::swap(f, last); }
+            auto t = std::chrono::steady_clock::now(); while (!script.empty() && script.begin()->first <= std::chrono::duration<double>(t - from).count()) { script.begin()->second(held); script.erase(script.begin()); s.buttons(held.buttons, held.lx, held.ly, held.rx, held.ry); }
             if (t < next) continue;
             next += std::chrono::seconds(1); printf("%.0f made, %u shown, work at most %.0f%% of a frame\n", s.fps(), seen, s.load() * 100); fflush(stdout); seen = 0;
             if (t - from > std::chrono::duration<double>(seconds)) break;
         }
+        if (!shot.empty()) if (FILE* o = fopen(shot.c_str(), "wb")) { fprintf(o, "P6 %u %u 255\n", last.width, last.height); for (u32 p : last.pixels) { const u8 c[3] = {u8(p), u8(p >> 8), u8(p >> 16)}; fwrite(c, 1, 3, o); } fclose(o); } // (a .ppm)
         return 0;
     }
     Machine m(data);

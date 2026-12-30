@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Draws what a program asks SceGxm for, with Vulkan. Each scene is drawn when it
-// ends, and the picture put back in the Vita's own memory, so everything else
-// (the screen, programs reading pixels, one scene using another's picture) just works.
+// Draws what a program asks SceGxm for, with Vulkan. A frame's scenes are sent to the graphics processor together, and
+// their pictures stay there: later scenes and the screen use them where they are. The Vita's own memory, where they
+// ought to be, is guarded meanwhile, and they're put there if anything else reads it.
 #pragma once
 #include "gxp.h"
 #include "texture.h"
@@ -35,6 +35,11 @@ public:
     virtual void draw(const Draw&) = 0;          // problems are reported, not thrown
     virtual void end() = 0;
     virtual std::string device() const = 0;
+    virtual std::string report() = 0;            // what it's done since the last one, for the log
+    // The program shows this memory on the screen. True if the picture's in the graphics processor: then ask for it with `shown`,
+    // which gives the newest that's ready, once each.
+    virtual bool show(u32 base, u32 width, u32 height, u32 pitch) = 0;
+    virtual bool shown(std::vector<u32>& pixels, u32& width, u32& height) = 0;
 };
 // Throws Error if this machine has no usable Vulkan. `problem` hears about each thing that couldn't be drawn, once.
 std::unique_ptr<Renderer> make_renderer(Memory& m, std::function<void(const std::string&)> problem);

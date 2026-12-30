@@ -47,6 +47,7 @@ u32 depth_size(const DepthSurface& s, u32 w, u32 h);
 void load_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, float* out);
 void store_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, const float* in);
 bool surface_known(u32 format);
+u32 surface_bytes(const Surface& s);
 void load_surface(const Memory& m, const Surface& s, u32 much, void* pixels);
 void store_surface(const Memory& m, const Surface& s, u32 much, const void* pixels);
 u64 hash(const u8* p, size_t n);

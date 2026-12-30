@@ -10,7 +10,7 @@ static u32 wait_vblanks(Env& e, u32 n) {
     K.sleep_until(u64(double(vcount(e) + n) * 1e6 / FPS) + 1); return 0;
 }
 static u32 set_fb(Env& e, Ptr<u32> p, u32) {
-    if (!p) { e.fb = {}; return 0; }
+    if (!p) { e.fb = {}; e.elsewhere = false; return 0; }
     if (p.read(e) != 0x18 && p.read(e) != 0x1C) return 0x80290001;
     FrameBuffer f{p.read(e, 1), p.read(e, 2), p.read(e, 3), p.read(e, 4), p.read(e, 5)};
     if (f.base) {
@@ -19,7 +19,7 @@ static u32 set_fb(Env& e, Ptr<u32> p, u32) {
         if (f.format != 0 && f.format != 0x60800000) return 0x80290003;
         if ((f.base & 0xFF) || !e.mem.valid(f.base, f.pitch * f.height * 4)) return 0x80290002;
     }
-    e.fb = f; e.flips++; return 0;
+    e.fb = f; e.flips++; const bool plain = f.base && f.format == 0 && e.on_show && e.on_show(f.base, f.width, f.height, f.pitch); e.elsewhere = plain && e.shown; return 0;
 }
 static u32 get_fb(Env& e, Ptr<u32> p, u32) {
     if (p.read(e) != 0x18 && p.read(e) != 0x1C) return 0x80290001;

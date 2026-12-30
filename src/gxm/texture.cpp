@@ -186,7 +186,7 @@ template <class F> static void each_pixel(const Surface& s, F f) {
     else if (type == 1) { u32 t = (s.stride + 31) / 32; for (u32 y = 0; y < s.height; y++) for (u32 x = 0; x < s.width; x++) f(y * s.width + x, ((y / 32 * t + x / 32) * 1024 + (y & 31) * 32 + (x & 31)) * px); }
     else for (u32 y = 0; y < s.height; y++) for (u32 x = 0; x < s.width; x++) f(y * s.width + x, (y * s.stride + x) * px);
 }
-static u32 surface_size(const Surface& s) {
+u32 surface_bytes(const Surface& s) {
     u32 px = surface_px(s.format), type = s.type >> 26;
     if (type == 2) return pow2(s.width) * pow2(s.height) * px;
     if (type == 1) return (s.stride + 31) / 32 * ((s.height + 31) / 32) * 1024 * px;
@@ -194,16 +194,16 @@ static u32 surface_size(const Surface& s) {
 }
 void load_surface(const Memory& m, const Surface& s, u32 much, void* to) {
     u32* out = static_cast<u32*>(to);
-    if (much) { const u8* from = m.host(s.data, surface_size(s)); u8* w = static_cast<u8*>(to); return each_pixel(s, [&](u32 i, u32 o) { wide_load(s.format & 0xF1B00000, from + o, much, w + size_t(i) * (much == 2 ? 16 : 8)); }); }
-    const u8* src = m.host(s.data, surface_size(s)); u32 sw = s.format >> 20 & 3, b = surface_base(s.format);
+    if (much) { const u8* from = m.host(s.data, surface_bytes(s)); u8* w = static_cast<u8*>(to); return each_pixel(s, [&](u32 i, u32 o) { wide_load(s.format & 0xF1B00000, from + o, much, w + size_t(i) * (much == 2 ? 16 : 8)); }); }
+    const u8* src = m.host(s.data, surface_bytes(s)); u32 sw = s.format >> 20 & 3, b = surface_base(s.format);
     if (!b && !sw && !s.type) { for (u32 y = 0; y < s.height; y++) std::memcpy(out + size_t(y) * s.width, src + size_t(y) * s.stride * 4, s.width * 4); return; }
     u32 t = b == 0 ? u32(U8888) : b == 0x30000000 ? u32(U565) : b == 0x40000000 ? u32(U1555) : b == 0x50000000 ? u32(U4444) : u32(U8);
     each_pixel(s, [&](u32 i, u32 o) { out[i] = texel(t, sw, src + o); });
 }
 void store_surface(const Memory& m, const Surface& s, u32 much, const void* what) {
     const u32* in = static_cast<const u32*>(what);
-    if (much) { u8* into = m.host(s.data, surface_size(s)); const u8* w = static_cast<const u8*>(what); return each_pixel(s, [&](u32 i, u32 o) { wide_store(s.format & 0xF1B00000, w + size_t(i) * (much == 2 ? 16 : 8), much, into + o); }); }
-    u8* dst = m.host(s.data, surface_size(s)); u32 sw = s.format >> 20 & 3, b = surface_base(s.format);
+    if (much) { u8* into = m.host(s.data, surface_bytes(s)); const u8* w = static_cast<const u8*>(what); return each_pixel(s, [&](u32 i, u32 o) { wide_store(s.format & 0xF1B00000, w + size_t(i) * (much == 2 ? 16 : 8), much, into + o); }); }
+    u8* dst = m.host(s.data, surface_bytes(s)); u32 sw = s.format >> 20 & 3, b = surface_base(s.format);
     if (!b && !s.type && sw < 2) {
         for (u32 y = 0; y < s.height; y++) {
             u32* d = reinterpret_cast<u32*>(dst + size_t(y) * s.stride * 4); const u32* i = in + size_t(y) * s.width;

@@ -68,7 +68,8 @@ bool Session::round() {
     pace(vblank); last_vblank_ = vblank;
     m.env.input = input_;
     dialog_ = m.env.dialog; if (!m.env.open_page.empty()) std::swap(page_, m.env.open_page), m.env.open_page.clear();
-    if (const FrameBuffer& f = m.env.fb; f.base) {
+    if (m.env.fb.base && m.env.elsewhere) { u32 w, h; if (m.env.shown(frame_.pixels, w, h)) { frame_.width = w; frame_.height = h; fresh_ = true; drawn_.notify_one(); } }
+    else if (const FrameBuffer& f = m.env.fb; f.base) {
         frame_.width = f.width; frame_.height = f.height; frame_.pixels.resize(size_t(f.width) * f.height);
         for (u32 y = 0; y < f.height && m.mem.valid(f.base + y * f.pitch * 4, f.width * 4); y++) {
             const u8* s = m.mem.base() + f.base + y * f.pitch * 4; u32* d = &frame_.pixels[size_t(y) * f.width];
@@ -79,6 +80,7 @@ bool Session::round() {
     }
     if (u64 t = m.kernel.now(); t - second_ >= 1000000) {
         fps_ = float(double(m.env.flips - flips_) * 1e6 / double(t - second_)); flips_ = m.env.flips; second_ = t;
+        if (++seconds_ % 5 == 0 && m.env.report && m.env.flips != stuck_flips_ && reports_++ < 400) logf(Log::Info, "%.0f frames a second, %.0f%% busy; in 5 seconds: %s", double(fps_), double(load_) * 100, m.env.report().c_str());
         // Nothing new to see for a while? Say what everything's waiting for, a few times over.
         stuck_ = m.env.flips == stuck_flips_ ? stuck_ + 1 : 0; stuck_flips_ = m.env.flips;
         if ((stuck_ == 5 || stuck_ == 15 || stuck_ == 40) && told_stuck_++ < 12) { logf(Log::Info, "no new picture for %u seconds (%llu so far); its threads:", stuck_, (unsigned long long)m.env.flips); std::string all = m.kernel.describe_threads(); for (size_t i = 0; i < all.size();) { size_t j = std::min(all.find('\n', i), all.size()); logf(Log::Info, "%s", all.substr(i, j - i).c_str()); i = j + 1; } }

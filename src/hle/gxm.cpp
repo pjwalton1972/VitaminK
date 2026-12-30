@@ -82,7 +82,7 @@ static u32 terminate(Env& e) {
     if (!e.gxm) return NOT_INITIALISED;
     if (Thread* t = K.thread(G.thread); t && G.thread) { t->state = TState::Dormant; K.delete_thread(G.thread); }
     for (u32 b : {G.ring, G.notifications, G.code}) e.mem.release(b);
-    e.gxm.reset(); return 0;
+    e.on_show = {}; e.shown = {}; e.report = {}; e.elsewhere = false; e.gxm.reset(); return 0;
 }
 
 // ---- Shader programs. Their parameters are read straight out of the program's own copy.
@@ -157,7 +157,7 @@ static bool surface(Env& e, Ptr<u32> s, gxm::Surface& o) {
 static gxm::Renderer* renderer(Env& e) {
     if (!G.tried) {
         G.tried = true;
-        try { G.renderer = gxm::make_renderer(e.mem, [&e](const std::string& s) { e.problem("Something couldn't be drawn: " + s + "."); }); logf(Log::Info, "drawing with %s", G.renderer->device().c_str()); }
+        try { G.renderer = gxm::make_renderer(e.mem, [&e](const std::string& s) { e.problem("Something couldn't be drawn: " + s + "."); }); logf(Log::Info, "drawing with %s", G.renderer->device().c_str()); e.on_show = [r = G.renderer.get()](u32 b, u32 w, u32 h, u32 p) { return r->show(b, w, h, p); }; e.report = [r = G.renderer.get()] { return r->report(); }; e.shown = [r = G.renderer.get()](std::vector<u32>& px, u32& w, u32& h) { return r->shown(px, w, h); }; }
         catch (const std::exception& x) { e.problem(std::string("Nothing can be drawn: ") + x.what() + "."); }
     }
     return G.renderer.get();
