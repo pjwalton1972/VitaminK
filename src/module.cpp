@@ -64,11 +64,16 @@ void Linker::relocate(Module& m, const Bytes& r) {
 Module& Linker::load(const Elf& elf) {
     if (elf.type != Elf::EXEC && elf.type != Elf::RELEXEC) throw Error(fmt("executable type %04x isn't supported", elf.type));
     auto owned = std::make_unique<Module>(); Module& m = *owned;
+    // A fixed program's parts can follow each other more closely than our blocks can, so they share one.
+    if (elf.type == Elf::EXEC) {
+        u32 lo = ~0u, hi = 0; for (auto& s : elf.segments) if (s.type == Elf::LOAD && s.memsz) { if (s.vaddr + s.memsz < s.vaddr) throw Error("a part of the program is out of bounds"); lo = std::min(lo, s.vaddr); hi = std::max(hi, s.vaddr + s.memsz); }
+        if (lo < hi) { if (hi - lo > 256 << 20) throw Error("the program's parts are too far apart"); lo &= ~0xFFFFu; mem.map(lo, hi - lo, "module"); }
+    }
     for (auto& s : elf.segments) {
         if (s.type != Elf::LOAD) continue;
         Module::Seg g{s.vaddr, 0, s.memsz};
         if (s.memsz) {
-            if (elf.type == Elf::EXEC) { mem.map(s.vaddr, s.memsz, "module"); g.base = s.vaddr; }
+            if (elf.type == Elf::EXEC) g.base = s.vaddr;
             else g.base = mem.allocate(s.memsz, "module");
             if (!g.base) throw Error("no room for the module");
             if (!s.data.empty()) std::memcpy(mem.host(g.base, u32(s.data.size())), s.data.data(), s.data.size());
@@ -115,7 +120,7 @@ Module& Linker::load(const Elf& elf) {
             pend.push_back({mem.read<u32>(ents + i * 4), imp});
         }
         // Variables: each has a list of the places in the module that want its address. The first word is 16 times the list's size.
-        u32 vnids = nv ? mem.read<u32>(fq + (size == 0x34 ? 16 : 8)) : 0, vents = nv ? mem.read<u32>(fq + (size == 0x34 ? 20 : 12)) : 0; // (between them, in the longer kind, something unknown)
+        u32 vnids = nv ? mem.read<u32>(fq + 8) : 0, vents = nv ? mem.read<u32>(fq + 12) : 0;
         for (u32 i = 0; i < nv; i++) {
             imp.nid = mem.read<u32>(vnids + i * 4); u32 t = mem.read<u32>(vents + i * 4), end = t + (mem.read<u32>(t) >> 4), at = variable(imp);
             for (t += 4; t + 8 <= end; t += 8) { u32 a2 = mem.read<u32>(t); if ((a2 & 15) != 1) throw Error("a variable wanted in a way that isn't known"); apply(m, a2 >> 8 & 255, a2 >> 16 & 15, mem.read<u32>(t + 4), at); }
