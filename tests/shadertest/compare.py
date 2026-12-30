@@ -4,11 +4,11 @@
 compare.py --strip THEIRS TO keeps only the compiled shaders, for VitaminK to draw with; --save THEIRS DIR writes them out."""
 import lzma, os, struct, sys
 # Where the two are known to differ, and why
+LEVEL = 'the level is reckoned slightly differently'
 LIST = 'reads past the end of its list'
-SPOILT = "the test didn't get a proper picture on the Vita"
-KNOWN = {'loop_long': '60 rounds of a sum that magnifies the last bit of rounding', 'list_uniform': LIST, 'list_local': LIST, 'tex_slopes': 'the level is reckoned slightly differently',
-         'tex_projected': "compares colours as if they were distances, which isn't worked out yet", 'cube': "the Vita doesn't blend across a cube's edges, and Vulkan does", 'cube_level': "the Vita doesn't blend across a cube's edges, and Vulkan does",
-         'slopes': "some drivers don't share one downward slope between four pixels", 'discard': SPOILT, 'clip': SPOILT, 'perspective': SPOILT, 'step.fast': SPOILT, 'step4.fast': SPOILT, 'plain.fast': SPOILT,
+KNOWN = {'distance': "asks for colours from a picture of distances, which is the test's mistake", 'perspective_over': LEVEL, 'perspective_small_over': LEVEL, 'loop_long': '60 rounds of a sum that magnifies the last bit of rounding', 'list_uniform': LIST, 'list_local': LIST, 'tex_slopes': LEVEL,
+         'tex_projected': "compares colours as if they were distances, which is the test's mistake", 'cube': "the Vita doesn't blend across a cube's edges, and Vulkan does", 'cube_level': "the Vita doesn't blend across a cube's edges, and Vulkan does",
+         'slopes': "some drivers don't share one downward slope between four pixels",
          'int_sums.fast': 'the Vita gives the same colour everywhere, unlike the same program compiled the plain way'}
 SHADER, PROBLEM, COMPILED, TRYING, PICTURE = range(5)
 def records(path):

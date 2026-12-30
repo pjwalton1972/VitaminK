@@ -108,7 +108,7 @@ public:
         asks_ = true; u32 at = op(CompositeConstruct, vec2_, {l.at[0], l.at[1]}), t = picture(l.unit, false), all = op(Gather, vec4_, {t, at, const_u(0)}), size = op(QuerySize, uvec2(), {op(ImageOf, image_ids_[0], {t}), const_u(0)});
         static const u32 WHERE[4] = {3, 2, 0, 1}; for (u32 i = 0; i < 4; i++) dots[i] = component(all, WHERE[i]);
         u32 part[2], rest[2]; for (u32 i = 0; i < 2; i++) {
-            u32 n = op(ConvertUToF, f32_, {op(CompositeExtract, u32_, {size, i})}); part[i] = std(Fract, f32_, {op(FAdd, f32_, {op(FMul, f32_, {l.at[i], n}), const_f(-.5f)})}); rest[i] = op(FAdd, f32_, {const_f(1.f), op(FNegate, f32_, {part[i]})}); }
+            u32 n = op(ConvertUToF, f32_, {op(CompositeExtract, u32_, {size, i})}); part[i] = op(FMul, f32_, {std(Floor, f32_, {op(FMul, f32_, {std(Fract, f32_, {op(FAdd, f32_, {op(FMul, f32_, {l.at[i], n}), const_f(-.5f)})}), const_f(32.f)})}), const_f(1.f / 32)}); /* the Vita only goes in steps, of a 16th to a 64th */ rest[i] = op(FAdd, f32_, {const_f(1.f), op(FNegate, f32_, {part[i]})}); }
         for (u32 i = 0; i < 4; i++) shares[i] = op(FMul, f32_, {i & 1 ? part[0] : rest[0], i & 2 ? part[1] : rest[1]});
     }
     u32 uvec2() { if (!uvec2_) { uvec2_ = id(); emit(types_, TypeVector, {uvec2_, u32_, 2}); } return uvec2_; }
