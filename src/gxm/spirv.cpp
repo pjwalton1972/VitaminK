@@ -262,7 +262,7 @@ std::vector<u32> fragment(const gxp::Program& p, bool picture, Finish finish) {
     Module m(true);
     carry_out(m, p);
     u32 out = m.location(Output, finish == Raw ? m.uvec4_ : m.vec4_, 0), c[4], zero = m.const_f(0.f), one = m.const_f(1.f);
-    const Bank from = p.reads_colour ? Bank::O : Bank::PA; // those that blend for themselves leave it where they found what was there
+    const Bank from = p.reads_colour || m.regs().count({Bank::O, p.result.reg}) ? Bank::O : Bank::PA; // those that blend for themselves leave it where they found what was there, and those that make it just as the picture keeps it leave it there too
     for (u32 i = 0; i < 4; i++) {
         c[i] = i == 3 ? one : zero;
         if (i >= p.result.components) continue;
@@ -289,6 +289,9 @@ std::vector<u32> fragment(const gxp::Program& p, bool picture, Finish finish) {
     if (p.reads_colour && picture) { // laid out as the program gives its own
         const u32 was = m.behind(); auto put = [&](u32 n, u32 v) { if (used.count({Bank::O, n})) m.store(Bank::O, n, v); };
         for (u32 i = 0; i < 4; i++) if (p.result.type == 0) put(i, m.as_bits(m.component(was, i))); else if (i < 2 && p.result.type == 1) put(i, m.halves(m.component(was, i * 2), m.component(was, i * 2 + 1)));
+        if (p.result.type == 7) { using U2 = usse::Builder::U2; u32 all = m.const_u(0);
+            for (u32 i = 0; i < 4; i++) all = m.u2(U2::Or, all, m.u2(U2::Shl, m.to_int(m.f2(usse::Builder::F2::Add, m.op(FMul, m.f32_, {m.component(was, i), m.const_f(255.f)}), m.const_f(0.5f)), false), m.const_u(i * 8)));
+            put(0, all); }
     }
     u32 where = 0;
     auto varying = [&](int v) {

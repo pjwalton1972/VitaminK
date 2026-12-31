@@ -15,7 +15,7 @@ constexpr u32 SVC_NEXT_FLIP = Hle::INTERNAL + 1;
 
 static constexpr u32 BLOCKS = 14;
 struct Context {
-    gxm::State state; u32 vp = 0, fp = 0, streams[16]{}, vertex_uniforms = 0, fragment_uniforms = 0, vertex_blocks[BLOCKS]{}, fragment_blocks[BLOCKS]{}; gxm::Texture textures[16], vertex_textures[16]; bool in_scene = false; u32 wider = 1, taller = 1; // how many samples there are each way, where a picture keeps them all
+    gxm::State state; u32 vp = 0, fp = 0, streams[16]{}, vertex_uniforms = 0, fragment_uniforms = 0, vertex_blocks[BLOCKS]{}, fragment_blocks[BLOCKS]{}; gxm::Texture textures[16], vertex_textures[16]; bool in_scene = false; u32 wider = 1, taller = 1; bool halved = false; // how many samples there are each way, where a picture keeps them all
     u32 draw_vp = 0; // for precomputed draws
     struct { u32 buffer = 0, stride = 0, index = 0; bool on = false, only_set = false; std::map<u32, bool> asked; } seen; // whether each thing drawn could be seen, or how much of it
 };
@@ -209,7 +209,9 @@ static u32 begin_scene(Env& e, u32 c, u32, u32 target, u32, u32, u32 sync, Ptr<u
         if ((s.kept.load || s.kept.store) && !gxm::depth_known(s.kept.format)) { e.problem(fmt("Keeping distances of format %08x isn't handled yet.", s.kept.format)); s.kept.load = s.kept.store = false; } }
     logf(Log::Trace, "scene %ux%u at %08x stride %u format %08x, samples %u; distances at %08x stride %u format %08x load %d store %d tiled %d", s.width, s.height, s.color.data, s.color.stride, s.color.format, s.samples, s.kept.data, s.kept.stride, s.kept.format, s.kept.load, s.kept.store, s.kept.tiled);
     if (probing(e)) { probe.scene = s; if (color) fprintf(probe.log, "gamma %x\n", color.read(e)); fprintf(probe.log, "scene %d: %ux%u at %08x x%u; distances %08x load %d keep %d, from %.3f\n", probe.n, s.width, s.height, s.color.data, s.samples, s.kept.data, s.kept.load, s.kept.store, s.depth); }
-    x.in_scene = true; default_view(x.state, s.width / x.wider, s.height / x.taller);
+    // A picture that's halved as it's stored is drawn, and measured, at twice its size each way; four samples of each dot come to the same.
+    x.halved = s.has_color && s.samples == 1 && x.taller == 1 && color.read(e, 0) & 1; if (x.halved) { s.samples = 4; s.each = true; }
+    x.in_scene = true; default_view(x.state, s.width / x.wider * (x.halved ? 2 : 1), s.height / x.taller * (x.halved ? 2 : 1));
     if (auto r = renderer(e)) r->begin(s);
     // Wait for a buffer that's still being shown
     if (Gxm& g = G; sync && g.busy.count(sync) && g.busy[sync] > 0) K.wait(g.uid, [&g, sync](u32& r) { r = 0; return g.busy[sync] <= 0; });
@@ -234,6 +236,7 @@ static u32 do_draw(Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count, 
     gxm::State big; if (x.taller > 1) { // measured in pixels of the smaller size
         big = x.state; if (big.viewport_on) { big.viewport[0] *= float(x.wider); big.viewport[1] *= float(x.wider); big.viewport[2] *= float(x.taller); big.viewport[3] *= float(x.taller); }
         big.clip[0] *= x.wider; big.clip[1] *= x.taller; big.clip[2] = big.clip[2] * x.wider + x.wider - 1; big.clip[3] = big.clip[3] * x.taller + x.taller - 1; d.state = &big; }
+    if (x.halved) { big = x.state; for (int i = 0; i < 4; i++) { if (big.viewport_on) big.viewport[i] *= .5f; big.clip[i] /= 2; } d.state = &big; }
     std::copy(std::begin(x.streams), std::end(x.streams), d.streams); std::copy(std::begin(x.textures), std::end(x.textures), d.textures);
     if (probing(e)) probe_draw(e, d);
     r->draw(d); if (x.seen.on && x.seen.buffer) x.seen.asked[x.seen.index] = x.seen.only_set; return 0;

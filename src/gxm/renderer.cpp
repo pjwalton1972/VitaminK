@@ -182,7 +182,7 @@ private:
         vkGetPhysicalDeviceQueueFamilyProperties(phy_, &n, nullptr); std::vector<VkQueueFamilyProperties> q(n); vkGetPhysicalDeviceQueueFamilyProperties(phy_, &n, q.data());
         u32 family = 0; while (family < n && !(q[family].queueFlags & VK_QUEUE_GRAPHICS_BIT)) family++;
         if (family == n) throw Error("Vulkan can't draw here");
-        VkPhysicalDeviceFeatures have{}, want{}; vkGetPhysicalDeviceFeatures(phy_, &have); want.fillModeNonSolid = lines_ = have.fillModeNonSolid; want.largePoints = have.largePoints; want.samplerAnisotropy = 0;
+        VkPhysicalDeviceFeatures have{}, want{}; vkGetPhysicalDeviceFeatures(phy_, &have); want.fillModeNonSolid = lines_ = have.fillModeNonSolid; want.largePoints = have.largePoints; want.sampleRateShading = each_ok_ = have.sampleRateShading; want.samplerAnisotropy = 0;
         float prio = 1; VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}; qi.queueFamilyIndex = family; qi.queueCount = 1; qi.pQueuePriorities = &prio;
         VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.pEnabledFeatures = &want;
         static const char* const once = "VK_KHR_sampler_mirror_clamp_to_edge"; u32 en = 0; vkEnumerateDeviceExtensionProperties(phy_, nullptr, &en, nullptr); std::vector<VkExtensionProperties> ex(en); vkEnumerateDeviceExtensionProperties(phy_, nullptr, &en, ex.data());
@@ -617,7 +617,7 @@ private:
     Key key_of(const Draw& d, u32 samples, u32 much, bool fed, spirv::Finish finish) const { // everything about a pipeline that isn't in its two programs
         const State& s = *d.state; const FragmentProgram& f = *d.fp; const Stencil& a = s.stencil[0]; const Stencil& b = s.stencil[s.two_sided ? 1 : 0]; const bool lines = lines_ && s.polygon == 0x28000;
         return {d.vp->id, f.id, u64(d.primitive >> 26) | u64(s.cull) << 4 | u64(s.depth_func >> 22 & 7) << 8 | u64(s.depth_write) << 12 | u64(s.fragment_on) << 13 | u64(lines) << 14 | u64(s.bias_factor || s.bias_units) << 15 | u64(a.func >> 25 & 7) << 16 | u64(a.fail & 7) << 20 | u64(a.depth_fail & 7) << 24 | u64(a.pass & 7) << 28 | u64(b.func >> 25 & 7) << 32 | u64(b.fail & 7) << 36 | u64(b.depth_fail & 7) << 40 | u64(b.pass & 7) << 44,
-            u64(f.blend) | u64(f.mask & 15) << 1 | u64(f.color_func & 15) << 8 | u64(f.alpha_func & 15) << 12 | u64(f.color_src & 15) << 16 | u64(f.color_dst & 15) << 20 | u64(f.alpha_src & 15) << 24 | u64(f.alpha_dst & 15) << 28, samples | u64(much) << 8 | u64(fed) << 16 | u64(finish) << 17};
+            u64(f.blend) | u64(f.mask & 15) << 1 | u64(f.color_func & 15) << 8 | u64(f.alpha_func & 15) << 12 | u64(f.color_src & 15) << 16 | u64(f.color_dst & 15) << 20 | u64(f.alpha_src & 15) << 24 | u64(f.alpha_dst & 15) << 28, samples | u64(much) << 8 | u64(fed) << 16 | u64(finish) << 17 | u64(samples > 1 && scene_.each) << 20};
     }
     static spirv::Finish finish(const Scene& s, u32 much) { const u32 k = s.color.format & 0xF1800000; return !s.has_color ? spirv::Plain : much == RAW ? spirv::Raw : s.color.curved && !much ? spirv::Curved : k == 0x21000000 || k == 0x31000000 || k == 0x41000000 ? spirv::Positive : spirv::Plain; }
     // Scenes whose programs read the picture they're drawing on have to be started in another way, so it's noted which those are.
@@ -734,7 +734,7 @@ private:
         VkPipelineViewportStateCreateInfo vs{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO}; vs.viewportCount = vs.scissorCount = 1;
         VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO}; rs.polygonMode = bits(s, 14, 1) ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL; rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE; rs.lineWidth = 1; rs.depthBiasEnable = bits(s, 15, 1);
         rs.cullMode = bits(s, 4, 2) == 1 ? VK_CULL_MODE_BACK_BIT : bits(s, 4, 2) == 2 ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_NONE;
-        VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO}; ms.rasterizationSamples = VkSampleCountFlagBits(samples);
+        VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO}; ms.rasterizationSamples = VkSampleCountFlagBits(samples); ms.sampleShadingEnable = each_ok_ && key[4] >> 20 & 1; ms.minSampleShading = 1;
         // Comparisons come in the same order as Vulkan's; stencil operations nearly do.
         static const VkStencilOp ops[8] = {VK_STENCIL_OP_KEEP, VK_STENCIL_OP_ZERO, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_INCREMENT_AND_CLAMP, VK_STENCIL_OP_DECREMENT_AND_CLAMP, VK_STENCIL_OP_INVERT, VK_STENCIL_OP_INCREMENT_AND_WRAP, VK_STENCIL_OP_DECREMENT_AND_WRAP};
         auto face = [&](u32 at) { return VkStencilOpState{ops[bits(s, at + 4, 3)], ops[bits(s, at + 12, 3)], ops[bits(s, at + 8, 3)], VkCompareOp(bits(s, at, 3)), 0, 0, 0}; };
@@ -835,7 +835,7 @@ private:
 
     Memory& mem_; std::function<void(const std::string&)> problem_; std::set<std::string> told_; std::string name_; void* lib_ = nullptr;
     VkInstance inst_{}; VkPhysicalDevice phy_{}; VkDevice dev_{}; VkQueue queue_{}; VkCommandPool pool_{}; VkCommandBuffer cmd_[2]{}; static constexpr u32 FED = 12; VkRenderPass pass_[5][16]{}; VkDescriptorSetLayout set_layout_{}; VkPipelineLayout layout_{};
-    VkPhysicalDeviceMemoryProperties memory_{}; VkFormat depth_format_{}; VkDeviceSize ubo_align_ = 256; u32 ubo_max_ = 16384; float max_bias_ = 2; u32 samples_ok_ = 1; bool mirror_once_ = false, more_features_ = false; VkPipeline copy_[3][2]{}; u32 much_ = 0; bool filters32_ = false, filters1_ = false, blends32_ = false; VkSampler plain_{}; bool lines_ = false; VkPipeline far_[3]{}; VkRenderPass unused_{}; u32 far_ok_ = 0;
+    VkPhysicalDeviceMemoryProperties memory_{}; VkFormat depth_format_{}; VkDeviceSize ubo_align_ = 256; u32 ubo_max_ = 16384; float max_bias_ = 2; u32 samples_ok_ = 1; bool each_ok_ = false; bool mirror_once_ = false, more_features_ = false; VkPipeline copy_[3][2]{}; u32 much_ = 0; bool filters32_ = false, filters1_ = false, blends32_ = false; VkSampler plain_{}; bool lines_ = false; VkPipeline far_[3]{}; VkRenderPass unused_{}; u32 far_ok_ = 0;
     std::deque<Canvas> idle_; Buffer relay_; u32 passed_on_ = 0; std::map<VkFormat, VkRenderPass> fill_passes_; VkPipeline split_[6]{};
     std::map<u32, Canvas> canvases_; std::map<std::array<u32, 4>, Deep> deeps_; std::map<std::array<u32, 4>, Rough> roughs_; std::map<std::array<u64, 3>, VkFramebuffer> frames_; std::map<std::array<u32, 4>, Cached> textures_; std::map<u64, VkSampler> samplers_; struct KeyHash { size_t operator()(const std::array<u64, 5>& k) const { u64 h = 0; for (u64 x : k) h = (h ^ x) * 0x9E3779B97F4A7C15ull, h ^= h >> 29; return size_t(h); } };
     std::unordered_map<Key, VkPipeline, KeyHash> pipelines_; std::unordered_set<Key, KeyHash> expected_; // the drawing thread's, and the program's thread's
