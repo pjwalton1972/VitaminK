@@ -156,7 +156,7 @@ static u32 color_init(Env& e, Ptr<u32> s, u32 format, u32 type, u32 scale, u32 o
 }
 static bool surface(Env& e, Ptr<u32> s, gxm::Surface& o) {
     if (!s || !(s.read(e, 2) & 1)) return false;
-    u32 wh = s.read(e, 3); o = {s.read(e, 5), s.read(e, 1), s.read(e, 2) & ~1u, wh & 0xFFFF, wh >> 16, s.read(e, 4)}; return true;
+    u32 wh = s.read(e, 3); o = {s.read(e, 5), s.read(e, 1), s.read(e, 2) & ~1u, wh & 0xFFFF, wh >> 16, s.read(e, 4), (s.read(e) & 0x3000) != 0}; return true;
 }
 static gxm::Renderer* renderer(Env& e) {
     if (!G.tried) {
@@ -184,7 +184,8 @@ static u32 name_of(Env& e, u32 prog) { u32 n = e.mem.read<u32>(prog + 8), sum = 
 static void probe_draw(Env& e, const gxm::Draw& d) {
     const gxm::State& s = *d.state; const auto& f = *d.fp; FILE* o = probe.log;
     fprintf(o, "  draw %u x%u prim %x vp %08x fp %08x depth %x%s cull %x blend %d %u %u/%u %u mask %x stencil %x frag %d view %.1f %.1f %.1f %.1f %.3f %.3f clip %x %u,%u-%u,%u\n", d.count, d.instances, d.primitive >> 24, name_of(e, d.vp->header), name_of(e, f.header), s.depth_func >> 22, s.depth_write ? "w" : "", s.cull, f.blend, f.color_func, f.color_src, f.color_dst, f.alpha_func, f.mask, s.stencil[0].func >> 25, s.fragment_on, s.viewport[0], s.viewport[1], s.viewport[2], s.viewport[3], s.viewport[4], s.viewport[5], s.clip_mode >> 28, s.clip[0], s.clip[1], s.clip[2], s.clip[3]);
-    auto list = [&](const char* what, const gxp::Program& p, const gxm::Texture* t) { std::set<u32> units; for (auto& i : p.inputs) if (i.coord >= 0) units.insert(i.unit); for (auto& r : p.reads) units.insert(r.unit); for (u32 u : units) if (u < 16) fprintf(o, "    %s %u: %08x %ux%u format %08x type %u mips %u wrap %u %u\n", what, u, t[u].data(), t[u].width(), t[u].height(), t[u].format(), t[u].type(), t[u].mips(), t[u].u_mode(), t[u].v_mode()); };
+    auto list = [&](const char* what, const gxp::Program& p, const gxm::Texture* t) { std::set<u32> units; for (auto& i : p.inputs) if (i.coord >= 0) units.insert(i.unit); for (auto& r : p.reads) units.insert(r.unit); for (u32 u : units) if (u < 16) fprintf(o, "    %s %u: %08x %ux%u format %08x type %u mips %u wrap %u %u gamma %u\n", what, u, t[u].data(), t[u].width(), t[u].height(), t[u].format(), t[u].type(), t[u].mips(), t[u].u_mode(), t[u].v_mode(), t[u].w[0] >> 27 & 3); };
+    if (u32 n = std::min(f.code->default_uniforms, 24u); n && d.fragment_uniforms) { fprintf(o, "    numbers"); for (u32 i = 0; i < n; i++) fprintf(o, " %g", double(e.mem.read<float>(d.fragment_uniforms + i * 4))); fprintf(o, "\n"); }
     list("texture", *f.code, d.textures); if (d.vertex_textures) list("vertex texture", *d.vp->code, d.vertex_textures);
 }
 static void probe_end(Env& e) {
@@ -207,7 +208,7 @@ static u32 begin_scene(Env& e, u32 c, u32, u32 target, u32, u32, u32 sync, Ptr<u
         if (!s.kept.data || !s.kept.stride) s.kept.load = s.kept.store = false;
         if ((s.kept.load || s.kept.store) && !gxm::depth_known(s.kept.format)) { e.problem(fmt("Keeping distances of format %08x isn't handled yet.", s.kept.format)); s.kept.load = s.kept.store = false; } }
     logf(Log::Trace, "scene %ux%u at %08x stride %u format %08x, samples %u; distances at %08x stride %u format %08x load %d store %d tiled %d", s.width, s.height, s.color.data, s.color.stride, s.color.format, s.samples, s.kept.data, s.kept.stride, s.kept.format, s.kept.load, s.kept.store, s.kept.tiled);
-    if (probing(e)) { probe.scene = s; fprintf(probe.log, "scene %d: %ux%u at %08x x%u; distances %08x load %d keep %d, from %.3f\n", probe.n, s.width, s.height, s.color.data, s.samples, s.kept.data, s.kept.load, s.kept.store, s.depth); }
+    if (probing(e)) { probe.scene = s; if (color) fprintf(probe.log, "gamma %x\n", color.read(e)); fprintf(probe.log, "scene %d: %ux%u at %08x x%u; distances %08x load %d keep %d, from %.3f\n", probe.n, s.width, s.height, s.color.data, s.samples, s.kept.data, s.kept.load, s.kept.store, s.depth); }
     x.in_scene = true; default_view(x.state, s.width / x.wider, s.height / x.taller);
     if (auto r = renderer(e)) r->begin(s);
     // Wait for a buffer that's still being shown
@@ -468,7 +469,9 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmColorSurfaceGetType", +[](Env& e, Ptr<u32> s) { return s.read(e, 2) & ~1u; });
     h.add(X, "sceGxmColorSurfaceGetStrideInPixels", +[](Env& e, Ptr<u32> s) { return s.read(e, 4); });
     h.add(X, "sceGxmColorSurfaceSetClip", +[](Env& e, Ptr<u32> s, u32 x0, u32 y0, u32 x1, u32 y1) { s.write(e, x0 | y0 << 16, 6); s.write(e, x1 | y1 << 16, 7); });
-    h.add(X, "sceGxmColorSurfaceSetGammaMode sceGxmColorSurfaceSetDitherMode", +[](Env&, u32, u32) { return 0u; });
+    h.add(X, "sceGxmColorSurfaceSetGammaMode", +[](Env& e, Ptr<u32> s, u32 v) { s.write(e, v); return 0u; });
+    h.add(X, "sceGxmColorSurfaceGetGammaMode", +[](Env& e, Ptr<u32> s) { return s.read(e); });
+    h.add(X, "sceGxmColorSurfaceSetDitherMode", +[](Env&, u32, u32) { return 0u; });
     h.add(X, "sceGxmDepthStencilSurfaceInit", +[](Env& e, Ptr<u32> s, u32 format, u32 type, u32 stride, u32 d, u32 st) { s.write(e, format | type | 1); s.write(e, d, 1); s.write(e, st, 2); s.write(e, 0x3F800000, 3); s.write(e, stride << 8, 4); return 0u; });
     h.add(X, "sceGxmDepthStencilSurfaceInitDisabled", +[](Env& e, Ptr<u32> s) { for (u32 i = 0; i < 5; i++) s.write(e, 0, i); s.write(e, 0x3F800000, 3); return 0u; });
     h.add(X, "sceGxmDepthStencilSurfaceSetBackgroundDepth", +[](Env& e, Ptr<float> s, float v) { s.write(e, v, 3); });

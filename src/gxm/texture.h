@@ -28,7 +28,7 @@ struct Texture {
     bool mip_blend() const { return type() != LinearStrided && (w[0] >> 9 & 1); }
     // The Vita reckons how much smaller a texture's drawn from the power of two below its size.
     float bias() const { if (type() == LinearStrided) return 0; u32 n = std::max(width(), height()), p = 1; while (p * 2 <= n) p *= 2; return float(i32(w[0] >> 21 & 63) - 31) / 8 + std::log2(float(p) / float(n)); }
-    bool cube() const { return type() == Cube || type() == CubeArbitrary; }
+    bool cube() const { return type() == Cube || type() == CubeArbitrary; } bool curved() const { return w[0] >> 27 & 3; } // colours are kept as sRGB
 };
 struct Level { u32 width, height, at, bytes; }; // one size of a texture
 u32 bits_per_pixel(u32 base);                    // 0: we don't know this one
@@ -40,7 +40,7 @@ u32 surface_detail(u32 format);
 // Gives one level of one face, in that much detail. False if the format isn't handled.
 bool decode(const Memory& m, const Texture& t, u32 face, const Level& l, u32 n, u32 much, void* out); // n: which level
 
-struct Surface { u32 data = 0, format = 0, type = 0, width = 0, height = 0, stride = 0; }; // stride in pixels
+struct Surface { u32 data = 0, format = 0, type = 0, width = 0, height = 0, stride = 0; bool curved = false; }; // stride in pixels; curved: colours are written as sRGB
 struct DepthSurface { u32 data = 0, format = 0, stride = 0; bool tiled = false, load = false, store = false; };
 bool depth_known(u32 format);
 u32 depth_size(const DepthSurface& s, u32 w, u32 h);

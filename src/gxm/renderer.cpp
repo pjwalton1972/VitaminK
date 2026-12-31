@@ -476,7 +476,7 @@ private:
     }
     // If a texture is just what's been drawn, it can be used where it is.
     bool drawn(const Texture& t, Seen& out) {
-        if (t.cube() || t.mips() > 1) return false;
+        if (t.cube() || t.mips() > 1 || t.curved()) return false;
         const u32 type = t.type(); const bool rows = type == Texture::Linear || type == Texture::LinearStrided, tiled = type == Texture::Tiled; if (!rows && !tiled) return false;
         if (auto i = canvases_.find(t.data()); i != canvases_.end() && i->second.newer) {
             Canvas& c = i->second; const Surface& s = c.s; const u32 px = (s.format & 0xF1800000) ? 8 : 4, st = s.type >> 26; if (t.base() != (px == 8 ? u32(F16X4) : u32(U8888)) || t.width() != s.width || t.height() != s.height) return false;
@@ -510,7 +510,7 @@ private:
 
     // ---- Textures
     Seen texture(const Texture& t) {
-        std::array<u32, 4> key{t.w[1], t.w[2] & ~3u, t.w[3] & ~(3u << 26), (t.w[0] & 0x80000000) | (t.type() == Texture::LinearStrided ? t.stride() : t.mips())};
+        std::array<u32, 4> key{t.w[1], t.w[2] & ~3u, t.w[3] & ~(3u << 26), (t.w[0] & 0x98000000) | (t.type() == Texture::LinearStrided ? t.stride() : t.mips())};
         if (Seen s; drawn(t, s)) return s;
         Cached& c = textures_[key]; bool first = c.used != scene_n_; c.used = scene_n_;
         if (c.bad && !first) throw Error("a texture that can't be used");
@@ -525,7 +525,7 @@ private:
         // Not every device can blend between dots of 32-bit floats. Distances are worth keeping exact even so; the rest aren't.
         u32 much = detail(t.base()); if (much == 2 && !filters32_ && t.base() != F3232) much = 1;
         c.blunt = (much == 2 && !filters32_) || (much == 3 && !filters1_);
-        uploads_++; bool made = c.im.i != VkImage{}; if (!made) c.im = image(all[0].width, all[0].height, FORMAT[much], VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, faces, u32(all.size()), 1, much == 3 ? one_order(t.swizzle()) : nullptr);
+        uploads_++; bool made = c.im.i != VkImage{}; if (!made) c.im = image(all[0].width, all[0].height, t.curved() && !much ? VK_FORMAT_R8G8B8A8_SRGB : FORMAT[much], VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, faces, u32(all.size()), 1, much == 3 ? one_order(t.swizzle()) : nullptr);
         turn(cmd_[0], c.im.i, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, faces);
         for (u32 n = 0; n < all.size(); n++) {
             const Level& l = all[n]; VkDeviceSize off, one = VkDeviceSize(l.width) * l.height; Buffer& b = take(one * PIXEL[much] * faces, 16, off);
@@ -570,11 +570,12 @@ private:
         u32 much = s.has_color ? surface_detail(s.color.format) : 0; if (much == 2 && n > 1) much = 1;
         return {n, much};
     }
-    Key key_of(const Draw& d, u32 samples, u32 much, bool fed) const { // everything about a pipeline that isn't in its two programs
+    Key key_of(const Draw& d, u32 samples, u32 much, bool fed, bool curved) const { // everything about a pipeline that isn't in its two programs
         const State& s = *d.state; const FragmentProgram& f = *d.fp; const Stencil& a = s.stencil[0]; const Stencil& b = s.stencil[s.two_sided ? 1 : 0]; const bool lines = lines_ && s.polygon == 0x28000;
         return {d.vp->id, f.id, u64(d.primitive >> 26) | u64(s.cull) << 4 | u64(s.depth_func >> 22 & 7) << 8 | u64(s.depth_write) << 12 | u64(s.fragment_on) << 13 | u64(lines) << 14 | u64(s.bias_factor || s.bias_units) << 15 | u64(a.func >> 25 & 7) << 16 | u64(a.fail & 7) << 20 | u64(a.depth_fail & 7) << 24 | u64(a.pass & 7) << 28 | u64(b.func >> 25 & 7) << 32 | u64(b.fail & 7) << 36 | u64(b.depth_fail & 7) << 40 | u64(b.pass & 7) << 44,
-            u64(f.blend) | u64(f.mask & 15) << 1 | u64(f.color_func & 15) << 8 | u64(f.alpha_func & 15) << 12 | u64(f.color_src & 15) << 16 | u64(f.color_dst & 15) << 20 | u64(f.alpha_src & 15) << 24 | u64(f.alpha_dst & 15) << 28, samples | u64(much) << 8 | u64(fed) << 16};
+            u64(f.blend) | u64(f.mask & 15) << 1 | u64(f.color_func & 15) << 8 | u64(f.alpha_func & 15) << 12 | u64(f.color_src & 15) << 16 | u64(f.color_dst & 15) << 20 | u64(f.alpha_src & 15) << 24 | u64(f.alpha_dst & 15) << 28, samples | u64(much) << 8 | u64(fed) << 16 | u64(curved) << 17};
     }
+    static bool curved(const Scene& s, u32 much) { return s.has_color && s.color.curved && !much; }
     // Scenes whose programs read the picture they're drawing on have to be started in another way, so it's noted which those are.
     static u64 place_of(const Scene& s) { return u64(s.color.data) << 32 ^ s.color.format ^ u64(s.width) << 12 ^ s.height; }
     bool read_while_drawn(const Scene& s) const { if (!s.has_color || detail_of(s).first > 1) return false; std::lock_guard g(read_lock_); return read_.count(place_of(s)) != 0; }
@@ -598,7 +599,7 @@ private:
         g.lock(); w.p = p; w.why = why; w.stage = p ? Made : Bad; if (p) made_++; work_done_.notify_all();
     }
     VkPipeline pipeline(const Draw& d) {
-        const Key key = key_of(d, samples_, much_, fed_); auto it = pipelines_.find(key); if (it != pipelines_.end()) return it->second;
+        const Key key = key_of(d, samples_, much_, fed_, curved(scene_, much_)); auto it = pipelines_.find(key); if (it != pipelines_.end()) return it->second;
         last_made_ = scene_n_; struct T { std::atomic<u64>& t; std::chrono::steady_clock::time_point f = std::chrono::steady_clock::now(); ~T() { t += u64(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - f).count()); } } timed{making_};
         std::unique_lock g(work_lock_); auto [at, first] = works_.try_emplace(key); Work& w = at->second; if (first) { w.key = key; w.r = recipe_of(d); }
         if (w.stage == Waiting) work(w, g);
@@ -611,7 +612,7 @@ private:
     }
     void soon(const Scene& s, const Draw& d) override { // (called by the program's thread, ahead of the drawing)
         if (d.fp->code->reads_colour) wants_to_read(s);
-        auto [samples, much] = detail_of(s); const Key key = key_of(d, samples, much, read_while_drawn(s)); if (!expected_.insert(key).second) return;
+        auto [samples, much] = detail_of(s); const Key key = key_of(d, samples, much, read_while_drawn(s), curved(s, much)); if (!expected_.insert(key).second) return;
         { std::lock_guard g(work_lock_); auto [at, first] = works_.try_emplace(key); if (!first) return; at->second.key = key; at->second.r = recipe_of(d); now_queue_.push_back(&at->second); }
         work_more_.notify_one();
     }
@@ -640,7 +641,7 @@ private:
                 if (h[1] == 1) { programs[sum] = std::make_shared<gxp::Program>(gxp::parse(p, h[0])); }
                 else if (h[1] == 2 && h[0] >= 64) {
                     Key k; u64 v, f; u32 n[2]; std::memcpy(&k, p, 40); std::memcpy(&v, p + 40, 8); std::memcpy(&f, p + 48, 8); std::memcpy(n, p + 56, 8); if (n[0] > 16 || n[1] > 16 || h[0] != 64 + n[0] * 8 + n[1] * 4) continue;
-                    auto x = programs.find(v), y = programs.find(f); if (x == programs.end() || y == programs.end() || (k[4] >> 8 & 255) > 2 || k[4] >> 17 || !detail_ok(u32(k[4] & 255))) continue;
+                    auto x = programs.find(v), y = programs.find(f); if (x == programs.end() || y == programs.end() || (k[4] >> 8 & 255) > 2 || k[4] >> 18 || !detail_ok(u32(k[4] & 255))) continue;
                     Recipe r; r.attributes.resize(n[0]); r.streams.resize(n[1]); if (n[0]) std::memcpy(r.attributes.data(), p + 64, n[0] * 8); if (n[1]) std::memcpy(r.streams.data(), p + 64 + n[0] * 8, n[1] * 4); r.vertex = x->second; r.fragment = y->second; all.emplace_back(k, std::move(r));
                 }
             } catch (const std::exception&) {}
@@ -671,7 +672,7 @@ private:
     }
     // One from its key and its programs. Any thread may do it.
     VkPipeline make_pipeline(const Key& key, const Recipe& r) {
-        const u64 s = key[2], f = key[3]; const u32 samples = u32(key[4] & 255), much = u32(key[4] >> 8 & 255); const bool fed = key[4] >> 16 & 1; auto bits = [](u64 v, u32 at, u32 n) { return u32(v >> at & ((1u << n) - 1)); };
+        const u64 s = key[2], f = key[3]; const u32 samples = u32(key[4] & 255), much = u32(key[4] >> 8 & 255); const bool fed = key[4] >> 16 & 1, curved = key[4] >> 17 & 1; auto bits = [](u64 v, u32 at, u32 n) { return u32(v >> at & ((1u << n) - 1)); };
         std::vector<spirv::Attribute> at; std::vector<VkVertexInputAttributeDescription> va; std::vector<VkVertexInputBindingDescription> vb; std::set<u32> streams;
         for (auto& x : r.attributes) {
             bool is_half = false; for (auto& p : r.vertex->parameters) if (p.category == gxp::Parameter::Attribute && p.resource == x.reg) is_half = p.type == 1;
@@ -681,7 +682,7 @@ private:
         for (u32 i : streams) vb.push_back({i, r.streams[i].stride, r.streams[i].source >= 2 ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX});
         VkPipelineShaderStageCreateInfo st[2]{};
         st[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, module(key[0], [&] { return spirv::vertex(*r.vertex, at); }), "main", nullptr};
-        st[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, module(r.fragment->reads_colour && fed ? key[1] ^ 0xFED : key[1], [&] { return spirv::fragment(*r.fragment, fed); }), "main", nullptr};
+        st[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, module(key[1] ^ (r.fragment->reads_colour && fed ? 0xFED : 0) ^ (curved ? 0xC0BE000 : 0), [&] { return spirv::fragment(*r.fragment, fed, curved); }), "main", nullptr};
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO}; vi.vertexAttributeDescriptionCount = u32(va.size()); vi.pVertexAttributeDescriptions = va.data(); vi.vertexBindingDescriptionCount = u32(vb.size()); vi.pVertexBindingDescriptions = vb.data();
         static const VkPrimitiveTopology topo[] = {VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN};
         if (bits(s, 0, 4) > 4) throw Error("triangles with marked edges aren't handled yet");

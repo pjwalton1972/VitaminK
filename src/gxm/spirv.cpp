@@ -14,7 +14,7 @@ enum Op : u16 {
     IEqual = 170, INotEqual = 171, ULess = 176, SGreater = 173, SGreaterEqual = 175, SLess = 177, SLessEqual = 179, FEqual = 180, FUnordNotEqual = 183, FLess = 184, FGreater = 186, FLessEqual = 188, FGreaterEqual = 190,
     ShiftRight = 194, ShiftRightSigned = 195, ShiftLeft = 196, BitOr = 197, BitXor = 198, BitAnd = 199, DPdxCoarse = 213, DPdyCoarse = 214, LoopMerge = 246, SelectionMerge = 247, Label = 248, Branch = 249, BranchConditional = 250, Kill = 252, Return = 253,
 };
-enum Std : u32 { RoundEven = 2, FAbs = 4, Floor = 8, Fract = 10, Exp2 = 29, Log2 = 30, InverseSqrt = 32, FMin = 37, FMax = 40, Fma = 50, PackHalf = 58, UnpackHalf = 62 };
+enum Std : u32 { RoundEven = 2, FAbs = 4, Floor = 8, Fract = 10, Pow = 26, Exp2 = 29, Log2 = 30, InverseSqrt = 32, FMin = 37, FMax = 40, Fma = 50, PackHalf = 58, UnpackHalf = 62 };
 enum Storage : u32 { UniformConstant = 0, Input = 1, Uniform = 2, Output = 3, Private = 6, PushConstant = 9 };
 
 class Module final : public usse::Builder {
@@ -256,7 +256,7 @@ std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& att
     return m.finish();
 }
 
-std::vector<u32> fragment(const gxp::Program& p, bool picture) {
+std::vector<u32> fragment(const gxp::Program& p, bool picture, bool curved) {
     if (!p.fragment) throw Error("a vertex program where a fragment program should be");
     Module m(true);
     carry_out(m, p);
@@ -271,6 +271,10 @@ std::vector<u32> fragment(const gxp::Program& p, bool picture) {
         case 3: case 4: c[i] = m.as_float(m.load(Bank::PA, p.result.reg + i)); break; // bits for the surface to keep just as they are
         default: throw Error(fmt("a shader that gives its colour as type %u isn't handled yet", p.result.type));
         }
+    }
+    if (curved && p.result.type != 3 && p.result.type != 4) for (u32 i = 0; i < 3; i++) {
+        using F2 = usse::Builder::F2; u32 v = m.f2(F2::Min, m.f2(F2::Max, c[i], zero), one), high = m.f2(F2::Add, m.f2(F2::Mul, m.std(Pow, m.f32_, {v, m.const_f(1 / 2.4f)}), m.const_f(1.055f)), m.const_f(-0.055f));
+        c[i] = m.op(Select, m.f32_, {m.compare(usse::Builder::Cmp::Lt, v, m.const_f(0.0031308f)), m.f2(F2::Mul, v, m.const_f(12.92f)), high});
     }
     m.store_var(out, m.make4(c[0], c[1], c[2], c[3]));
 

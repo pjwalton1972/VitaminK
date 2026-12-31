@@ -17,5 +17,5 @@ constexpr u32 VERTEX_MEMORY = 2 + TEXTURES, FRAGMENT_MEMORY = 3 + TEXTURES, VERT
 struct Attribute { u32 reg, components; bool half; bool integer, is_signed; }; // what arrives: floats, or whole numbers to convert
 
 std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& attributes);
-std::vector<u32> fragment(const gxp::Program& p, bool picture = false); // picture: whether it can be read
+std::vector<u32> fragment(const gxp::Program& p, bool picture = false, bool curved = false); // picture: whether it can be read; curved: whether colours are to be given as sRGB
 }
