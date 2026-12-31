@@ -41,7 +41,7 @@ class Vulkan final : public Renderer {
     struct Buffer { VkBuffer b{}; VkDeviceMemory m{}; u8* p = nullptr; VkDeviceSize size = 0, used = 0; bool coherent = true; };
     struct Image { VkImage i{}; VkDeviceMemory m{}; VkImageView v{}; };
     struct Cut { Image im; VkFramebuffer fb{}; u64 made = ~0ull; std::map<u32, VkImageView> views; }; // part of a picture, or all of it in another form
-    struct Canvas { Surface s; u32 much = 0; Image im; bool newer = false; u64 sum = 0, used = 0, changed = 0; std::map<u32, VkImageView> views; std::map<std::array<u32, 4>, Cut> cuts; }; // newer: than the Vita's memory. sum: of that memory, when they were last the same
+    struct Canvas { Surface s; u32 much = 0; Image im; bool newer = false; u64 sum = 0, used = 0, changed = 0; std::map<u32, VkImageView> views; std::map<std::array<u32, 4>, Cut> cuts; bool again = false; }; // newer: than the Vita's memory. sum: of that memory, when they were last the same
     struct Far { Image im; VkFramebuffer fb{}; u64 made = 0; std::map<u32, VkImageView> views; };
     struct Deep {
         DepthSurface s; u32 w = 0, h = 0, samples = 1; Image im; VkImageView only{}; bool newer = false, kept = false; u64 sum = 0, used = 0, changed = 0; std::map<u64, Far> fars;
@@ -68,12 +68,16 @@ public:
         // Where the colours go, and what was there before, which the hardware starts from
         canvas_ = nullptr; Image* onto;
         if (s.has_color) {
-            claim(s.color.data, surface_bytes(s.color), &s.color, nullptr); Canvas& v = canvas(s.color, much_); canvas_ = &v; onto = &v.im;
+            passed_on_ = 0; claim(s.color.data, surface_bytes(s.color), &s.color, nullptr); Canvas& v = canvas(s.color, much_); canvas_ = &v; onto = &v.im;
             VkImageLayout now = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            if (!v.newer && !(v.sum && v.sum == sum_of(s.color.data, surface_bytes(s.color)))) {
+            if (passed_on_) {
+                turn(c, v.im.i, v.again ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL); now = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                VkBufferImageCopy r{}; r.bufferRowLength = s.color.stride; r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; r.imageExtent = {s.width, passed_on_, 1}; vkCmdCopyBufferToImage(c, relay_.b, v.im.i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+            } else if (!v.newer && !(v.sum && v.sum == sum_of(s.color.data, surface_bytes(s.color)))) {
                 VkDeviceSize off; Buffer& b = take(VkDeviceSize(s.width) * s.height * PIXEL[much_], 16, off); load_surface(mem_, s.color, much_, b.p + off);
-                turn(c, v.im.i, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL); copy_in(b.b, off, v.im.i, s.width, s.height, 1); now = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                turn(c, v.im.i, v.again ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL); copy_in(b.b, off, v.im.i, s.width, s.height, 1); now = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
             }
+            v.again = false;
             if (many) {
                 Rough& r = rough(s.width, s.height); turn(c, v.im.i, now, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); turn(c, r.before.i, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL); copy(c, v.im.i, r.before.i, s.width, s.height);
                 turn(c, r.before.i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL); now = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -261,6 +265,7 @@ private:
             if (mem_.on_guarded) { open_ = false; try { for (auto& [k, c] : canvases_) settle(c); for (auto& [k, d] : deeps_) settle(d); } catch (const std::exception&) {} mem_.on_guarded = {}; mem_.on_release = {}; }
             vkDeviceWaitIdle(dev_);
             for (auto& [k, c] : canvases_) drop(c);
+            for (Canvas& c : idle_) drop(c);
             for (auto& [k, d] : deeps_) drop(d);
             for (auto& [k, x] : roughs_) { discard(x.smooth); discard(x.before); }
             for (auto& [k, t] : textures_) discard(t.im);
@@ -271,6 +276,7 @@ private:
             for (auto& a : copy_) for (auto p : a) if (p) vkDestroyPipeline(dev_, p, nullptr);
             for (auto p : far_) if (p) vkDestroyPipeline(dev_, p, nullptr);
             for (auto& [k, p] : fill_passes_) vkDestroyRenderPass(dev_, p, nullptr);
+            if (relay_.b) free(relay_);
             for (auto p : split_) if (p) vkDestroyPipeline(dev_, p, nullptr);
             if (plain_) vkDestroySampler(dev_, plain_, nullptr);
             store(); if (kept_ != made_) keep();
@@ -407,6 +413,7 @@ private:
     static bool same(const DepthSurface& a, const DepthSurface& b) { return a.data == b.data && a.format == b.format && a.stride == b.stride && a.tiled == b.tiled; }
     Canvas& canvas(const Surface& s, u32 much) {
         Canvas& c = canvases_[s.data]; c.used = scene_n_;
+        if (!c.im.i) for (auto i = idle_.begin(); i != idle_.end(); ++i) if (i->much == much && i->s.width == s.width && i->s.height == s.height) { c = std::move(*i); idle_.erase(i); c.s = s; c.used = scene_n_; c.newer = false; c.sum = 0; c.again = true; return c; }
         if (!c.im.i) { c.s = s; c.much = much; c.im = image(s.width, s.height, FORMAT[much], VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, 1); }
         return c;
     }
@@ -444,9 +451,22 @@ private:
     void drop(Deep& d) { if (d.newer) mem_.unguard(d.s.data); if (d.only) batch().rubbish.push_back([this, x = d.only] { vkDestroyImageView(dev_, x, nullptr); }); for (auto& [k, f] : d.fars) { discard(f.views); batch().rubbish.push_back([this, x = f.fb] { vkDestroyFramebuffer(dev_, x, nullptr); }); discard(f.im); } d.only = {}; d.fars.clear(); discard(d.im); }
     // Whatever's within this memory goes to where it belongs
     void look(u32 at, u32 n) { for (auto& [k, c] : canvases_) if (c.newer && meet(at, n, c.s.data, surface_bytes(c.s))) settle(c); for (auto& [k, d] : deeps_) if (d.newer && meet(at, n, d.s.data, d.bytes())) settle(d); }
+    // Pictures in rows, whose dots are kept just as the Vita has them. If one's drawn where another was, what was there needn't go by way of the
+    // Vita's memory. (Whatever the new one doesn't cover is given up.)
+    static bool plain_bytes(const Surface& s, u32 much) { return !(s.type >> 26) && !(s.format & 0xF1B00000 & ~(much == RAW ? 0x11000000u : 0u)) && (!much || much == RAW); }
+    void pass_on(Canvas& c, const Surface& s) {
+        const u32 n = surface_bytes(c.s), px = surface_pixel(s.format), most = n / (s.stride * px); if (relay_.size < n) { if (relay_.b) batch().rubbish.push_back([this, x = relay_]() mutable { free(x); }); relay_ = buffer(n, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0); }
+        VkBufferImageCopy r{}; r.bufferRowLength = c.s.stride; r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; r.imageExtent = {c.s.width, c.s.height, 1}; VkCommandBuffer b = cmd_[0];
+        VkMemoryBarrier m{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT}; vkCmdPipelineBarrier(b, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &m, 0, nullptr, 0, nullptr);
+        turn(b, c.im.i, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); vkCmdCopyImageToBuffer(b, c.im.i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, relay_.b, 1, &r); turn(b, c.im.i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        m.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; m.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT; vkCmdPipelineBarrier(b, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &m, 0, nullptr, 0, nullptr);
+        passed_on_ = most ? std::min(most, s.height) : 0;
+    }
     // This memory's about to be drawn on: other pictures there are finished with. (Whichever is the same one stays.)
     void claim(u32 at, u32 n, const Surface* s, const DepthSurface* z) {
-        for (auto i = canvases_.begin(); i != canvases_.end();) { Canvas& c = i->second; if (!meet(at, n, c.s.data, surface_bytes(c.s)) || (s && same(*s, c.s) && c.much == much_)) { ++i; continue; } settle(c); drop(c); i = canvases_.erase(i); }
+        for (auto i = canvases_.begin(); i != canvases_.end();) { Canvas& c = i->second; if (!meet(at, n, c.s.data, surface_bytes(c.s)) || (s && same(*s, c.s) && c.much == much_)) { ++i; continue; }
+            if (s && c.newer && s->data == c.s.data && plain_bytes(c.s, c.much) && plain_bytes(*s, much_)) { pass_on(c, *s); c.newer = false; mem_.unguard(c.s.data); idle_.push_back(std::move(c)); if (idle_.size() > 6) { drop(idle_.front()); idle_.pop_front(); } i = canvases_.erase(i); continue; }
+            settle(c); drop(c); i = canvases_.erase(i); }
         for (auto i = deeps_.begin(); i != deeps_.end();) { Deep& d = i->second; if (!d.s.data || !meet(at, n, d.s.data, d.bytes()) || (z && same(*z, d.s) && d.w == scene_.width && d.h == scene_.height && d.samples == samples_)) { ++i; continue; } settle(d); drop(d); i = deeps_.erase(i); }
     }
     void forget(u32 at, u32 n) { // the memory itself is going
@@ -816,7 +836,7 @@ private:
     Memory& mem_; std::function<void(const std::string&)> problem_; std::set<std::string> told_; std::string name_; void* lib_ = nullptr;
     VkInstance inst_{}; VkPhysicalDevice phy_{}; VkDevice dev_{}; VkQueue queue_{}; VkCommandPool pool_{}; VkCommandBuffer cmd_[2]{}; static constexpr u32 FED = 12; VkRenderPass pass_[5][16]{}; VkDescriptorSetLayout set_layout_{}; VkPipelineLayout layout_{};
     VkPhysicalDeviceMemoryProperties memory_{}; VkFormat depth_format_{}; VkDeviceSize ubo_align_ = 256; u32 ubo_max_ = 16384; float max_bias_ = 2; u32 samples_ok_ = 1; bool mirror_once_ = false, more_features_ = false; VkPipeline copy_[3][2]{}; u32 much_ = 0; bool filters32_ = false, filters1_ = false, blends32_ = false; VkSampler plain_{}; bool lines_ = false; VkPipeline far_[3]{}; VkRenderPass unused_{}; u32 far_ok_ = 0;
-    std::map<VkFormat, VkRenderPass> fill_passes_; VkPipeline split_[6]{};
+    std::deque<Canvas> idle_; Buffer relay_; u32 passed_on_ = 0; std::map<VkFormat, VkRenderPass> fill_passes_; VkPipeline split_[6]{};
     std::map<u32, Canvas> canvases_; std::map<std::array<u32, 4>, Deep> deeps_; std::map<std::array<u32, 4>, Rough> roughs_; std::map<std::array<u64, 3>, VkFramebuffer> frames_; std::map<std::array<u32, 4>, Cached> textures_; std::map<u64, VkSampler> samplers_; struct KeyHash { size_t operator()(const std::array<u64, 5>& k) const { u64 h = 0; for (u64 x : k) h = (h ^ x) * 0x9E3779B97F4A7C15ull, h ^= h >> 29; return size_t(h); } };
     std::unordered_map<Key, VkPipeline, KeyHash> pipelines_; std::unordered_set<Key, KeyHash> expected_; // the drawing thread's, and the program's thread's
     std::mutex work_lock_; std::condition_variable work_more_, work_done_; std::map<Key, Work> works_; std::map<u64, Module> modules_; std::deque<Work*> now_queue_, later_queue_; std::vector<std::thread> hands_; std::set<u64> listed_; size_t list_size_ = 0; bool quit_ = false, store_soon_ = false; std::atomic<u64> made_{0}, kept_{0}; u64 last_stored_ = 0;
