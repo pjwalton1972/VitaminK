@@ -65,6 +65,10 @@ What's drawn stays in the graphics processor. A frame's scenes are sent off toge
 
 The third commercial game (God of War Collection) is three programs: a launcher, and a game each. A program that asks for another with `sceAppMgrLoadExec` is replaced by it, in a fresh machine. It also showed that light locks mustn't be handed to whoever's waiting when they're let go: they're only free, and the first thread to run takes them. Handing them over locked up Sony's file library, whose threads take two of them in different orders.
 
+The fourth (Uncharted: Golden Abyss) was made with the first development kit, whose programs have a fixed place in memory, an earlier file library, and shaders that are put together a little differently. It works out its light after drawing: a first pass packs each dot's colour and direction into two words, and each lamp then reads those and adds itself to what's there. So programs can read the picture that they're drawing on (a Vulkan input attachment, kept in order by the rasterization-order extension or by barriers), pictures of whole words are kept as whole words and split by a small shader of our own, and textures can be part of a picture that's been drawn. All that stays in the graphics processor. Colours can be kept as sRGB. Small cube textures have no gaps between their faces. Things learnt from its files: a buffer whose contents start in registers, halves in tests (bit 47 says that they're whole), and lists of bones longer than the shader says.
+
+Not done yet for it: visibility tests always say "seen", the camera's JPEGs, sound filters, and Near.
+
 Touch gestures (`src/hle/gestures.cpp`) have no public description. Their events are laid out as a game was seen to read them; how far a finger moves before it's a drag, and how long a tap can last, are our judgement until `tests/gestures` has been run on a real Vita.
 
 The second commercial game (Tokyo Xanadu) needed very little: a newer way to ask for a film's pictures, one sum about ATRAC9 sounds, and three things in shaders (textures that arrive as a single number, tests of a third or fourth channel, and a pixel that sets its own depth). All of its 26,616 shaders translate.
@@ -112,4 +116,5 @@ All built from source with vitasdk, and run through `vitamink`.
 | Celeste Classic (SDL2) | Plays, with sound |
 | ElevenMPV (vita2d, FreeType) | Plays FLAC, MP3, Ogg, Opus and WAV |
 | The Legend of Heroes: Trails of Cold Steel (a game from a card, decrypted on its owner's Vita) | Title, menu, New Game and the opening scenes, drawn as they should be with focus blur, shadows and glow, and with music, voices and effects. Its films play too. Played only as far as the first few minutes, on a computer; not yet on a phone |
+| Uncharted: Golden Abyss (likewise) | Title, New Game, the opening scene and the first climb, lit as on the Vita. Played only as far as that |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |
