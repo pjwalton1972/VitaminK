@@ -176,12 +176,14 @@ struct Translator {
         }
         for (u32 i = 0; i <= h(13, 12); i++) vector_one(hb(21) ? advance(d, DEST, i) : advance(d, DEST, i, 1), advance(s1, SRC1, i, 4), s2, mask, four); // a sum goes to one register, and what it's of comes from four
     }
+    // Swizzles that are only known in part, from what has to be so for the programs that have them to make sense
+    Swizzle settled(Swizzle z, u32 mask, u32 known) { if (mask & ~known) unknown("a four-channel swizzle"); return z; }
     void vector_one(Operand d, Operand s1, Operand s2, u32 mask, bool four) {
         V r[4]{};
         if (hb(21)) {
             Operand s3{Bank::I, f(13, 12)};
             u32 k1 = f(10, 6), k2 = u32(hb(2)) << 4 | f(21, 18), k3 = u32(hb(22)) << 4 | f(17, 14);
-            auto table = [&](u32 k) { if (!four) return VEC3[k]; if (k == 17) return S("zwxy"); if (k == 20) return S("wyzw"); if (k > 15) unknown("a four-channel swizzle"); return VEC4[k]; };
+            auto table = [&](u32 k) { if (!four) return VEC3[k]; if (k == 17) return S("zwxy"); if (k == 20) return S("wyzw"); if (k == 22) return settled(S("xyz0"), mask, 7); if (k == 18) return settled(S("x000"), mask, 1); if (k == 19) return settled(S("yy00"), mask, 3); if (k == 28) return settled(S("xxx0"), mask, 7); if (k == 31) return settled(S("zzz0"), mask, 7); if (k > 15) unknown("a four-channel swizzle"); return VEC4[k]; };
             Swizzle z1 = table(k1), z2 = table(k2), z3 = table(k3);
             for (u32 c = 0; c < 4; c++) if (mask >> c & 1)
                 r[c] = b.mad(source_mod(read(s1, z1[c], false), hb(5), hb(6)), source_mod(read(s2, z2[c], false), hb(14), false), source_mod(read(s3, z3[c], false), hb(3), hb(4)));
@@ -381,7 +383,8 @@ struct Translator {
             put(to.bank, to.n, b.u2(U2::Or, b.u2(U2::And, bit_op(what, l, by), ones), b.u2(U2::Shl, bit_op(what, u, by2), k)));
         }
     }
-    V register_bits(const Operand& o) { if (o.index) unknown("an indexed operand"); if (o.bank == Bank::Special) { if (o.n == 17 || o.n == 45) return b.constant(0); if (o.n != 16) unknown("one of the hardware's own registers"); return b.front_facing(); } /* 17 and 45: which part of the chip this is on */ if (o.bank == Bank::Imm) return b.constant(o.n); if (o.bank == Bank::Const) return b.constant(CONST32[0][o.n]); return b.load(o.bank, o.n); }
+    V register_bits(const Operand& o) { if (o.index) return b.load_from(o.bank, o.n, b.u2(Builder::U2::And, b.load(Bank::Index, o.index), b.constant(0xFFFF))); // (an index counts whatever the operand's made of: here, single registers)
+        if (o.bank == Bank::Special) { if (o.n == 17 || o.n == 45) return b.constant(0); if (o.n != 16) unknown("one of the hardware's own registers"); return b.front_facing(); } /* 17 and 45: which part of the chip this is on */ if (o.bank == Bank::Imm) return b.constant(o.n); if (o.bank == Bank::Const) return b.constant(CONST32[0][o.n]); return b.load(o.bank, o.n); }
     // Numbered as in a test: and, or, xor, shift left, shift right, turn left, -, shift right keeping the sign
     V bit_op(u32 op, V x, V y) {
         using U2 = Builder::U2; V n31 = b.constant(31);
@@ -431,10 +434,11 @@ struct Translator {
     // ---- 0x78: the same, but the answer goes to a register, for each channel: every bit of a byte or of a register if so, and 0 if not; or 1.0 and 0.0
     void test_mask() {
         predicate3(h(26, 24));
-        u32 kind = f(19, 18), op = f(17, 14), type = h(5, 4), unit = kind == FLOATS ? 2 : 1; bool four = kind == FLOATS; if (type == 3 || (kind == FLOATS && !hb(15))) unknown("a mask of this kind");
+        u32 kind = f(19, 18), op = f(17, 14), type = h(5, 4), unit = kind == FLOATS ? 2 : 1; bool four = kind == FLOATS; bool half = kind == FLOATS && !hb(15); if (type == 3 || (half && type == 1)) unknown("a mask of this kind");
         Operand s1 = source7(f(31, 30), hb(17), f(13, 7), unit), s2 = source7(f(29, 28), hb(16), f(6, 0), unit), d = dest7(h(1, 0), hb(19), f(27, 21), unit); for (Operand* o : {&s1, &s2}) if (kind != FLOATS && o->bank == Bank::I) o->n *= 4;
-        if (d.bank == Bank::I) d.n *= 4;
+        Operand whole = d; if (d.bank == Bank::I) d.n *= 4;
         V got[4], none = b.constant(0); for (u32 c = 0; c < (four ? 4u : 1u); c++) got[c] = either(tested(kind, op, s1, s2, c));
+        if (half && type == 2) { V r[4]; for (u32 c = 0; c < 4; c++) r[c] = b.as_float(b.select(got[c], b.constant(0x3F800000), none)); write(whole, 15, r, true); return; }
         if (type != 0) { V all = b.constant(type == 2 && kind == FLOATS ? 0x3F800000 : ~0u); for (u32 c = 0; c < (four ? 4u : 1u); c++) got[c] = b.select(got[c], all, none); for (u32 c = 0; c < (four ? 4u : 1u); c++) put(d.bank, d.n + c, got[c]); return; }
         V sum = none; for (u32 c = 0; c < (four ? 4u : 1u); c++) { V part = b.select(got[c], b.constant(four ? 0xFFu << (c * 8) : ~0u), none); sum = c ? b.u2(Builder::U2::Or, sum, part) : part; }
         put(d.bank, d.n, sum);
@@ -518,10 +522,10 @@ struct Translator {
     static Bank plain(bool wide, bool high) { return wide ? (high ? Bank::SA : Bank::O) : high ? Bank::PA : Bank::R; }
     void whole_mad() {
         predicate_short(); using U2 = Builder::U2;
-        if (!hb(7) || !hb(23) || hb(10) || h(21, 19) || h(15, 12) || h(9, 8) || h(6, 3)) unknown("whole-number arithmetic of this kind");
+        if (!hb(7) || !hb(23) || hb(10) || h(20, 19) || h(15, 12) || h(9, 8) || h(6, 3)) unknown("whole-number arithmetic of this kind");
         auto low = [&](V v, bool high) { return b.u2(hb(11) ? U2::Asr : U2::Shr, high ? v : b.u2(U2::Shl, v, b.constant(16)), b.constant(16)); };
         Three t = three(false);
-        put(t.d.bank, t.d.n, b.u2(U2::Add, b.u2(U2::Mul, low(register_bits(t.s0), hb(24)), low(register_bits(t.s1), false)), register_bits(t.s2)));
+        put(t.d.bank, t.d.n, b.u2(U2::Add, b.u2(U2::Mul, low(register_bits(t.s0), hb(24)), low(register_bits(t.s1), hb(21))), register_bits(t.s2)));
     }
 
     void predicate_short() { u32 p = h(26, 25); has_pred = p != 0; if (p) { pred = b.load_pred(p == 2); if (p == 3) pred = b.logic_not(pred); } }

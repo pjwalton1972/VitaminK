@@ -59,7 +59,8 @@ public:
     void store(Bank b, u32 n, u32 x) override { store_var(reg(b, n), x); }
     // The registers that programs step through are lists of uniforms, so those are read from the uniforms themselves.
     u32 load_from(Bank b, u32 n, u32 more) override {
-        for (auto& c : program->containers) if (b == Bank::SA && c.index == gxp::Program::DEFAULT_UNIFORMS && n >= c.base && n < c.base + c.size) {
+        // (`n` needn't be in the list itself: where it starts can be part of the index.)
+        for (auto& c : program->containers) if (b == Bank::SA && c.index == gxp::Program::DEFAULT_UNIFORMS && c.size) {
             u32 i = op(IAdd, u32_, {more, const_u(n - c.base)}); i = op(Select, u32_, {op(ULess, bool_, {i, const_u(c.size)}), i, const_u(c.size - 1)});
             return load_var(u32_, op(AccessChain, pointer(Uniform, u32_), {uniform_block(), const_u(0), op(ShiftRight, u32_, {i, const_u(2)}), op(BitAnd, u32_, {i, const_u(3)})}));
         }
