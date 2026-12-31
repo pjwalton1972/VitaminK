@@ -731,7 +731,8 @@ private:
         VkDeviceSize off; Buffer& b = take(p.blocks_size, ubo_align_, off); std::memset(b.p + off, 0, 16);
         for (auto& k : p.blocks) {
             u32 a = k.index == gxp::Program::DEFAULT_UNIFORMS ? defaults : from && k.index < 14 ? from[k.index] : 0; u8* to = b.p + off + k.at;
-            if (!a) std::memset(to, 0, k.size); else std::memcpy(to, mem_.host(a, k.size), k.size);
+            u32 n = k.size; if (a && k.sure) while (n > k.sure && !mem_.valid(a, n)) n = std::max(k.sure, n - 1024);
+            if (!a) std::memset(to, 0, k.size); else { std::memcpy(to, mem_.host(a, n), n); if (n < k.size) std::memset(to + n, 0, k.size - n); }
         }
         return {b.b, u32(off)};
     }

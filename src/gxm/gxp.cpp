@@ -40,6 +40,8 @@ Program parse(const u8* d, size_t size) {
         else for (auto& q : p.parameters) if (q.category == Parameter::UniformBuffer && q.resource == k.index) k.size = q.array;
         if (!k.size && k.index < Program::DEFAULT_UNIFORMS) continue; // the first kits' compiler always lists 2 and 3, though there may be no such thing
         if (!k.size || k.size > 1 << 20) throw Error("a shader's uniform buffer isn't described");
+        // Nothing stops a program reading past the end of a list, and there are games whose lists of bones are longer than they say.
+        if (!p.fragment && k.index < Program::DEFAULT_UNIFORMS && k.size <= 4096) for (auto& q : p.parameters) if (q.category == Parameter::Uniform && q.container == 3 && q.array > 16 && q.array * 16 == k.size) { k.sure = k.size; k.size *= 4; break; }
         p.blocks_size += (k.size + 15) & ~15u; p.blocks.push_back(k);
     }
     // The first kits' compiler has small buffers put in registers before the program starts, as the default uniforms are.
