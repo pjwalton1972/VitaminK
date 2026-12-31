@@ -37,6 +37,7 @@ struct Thread {
     std::function<bool(u32& result)> poll;
     std::function<void()> on_timeout;
     // Given a light lock, but not run since: until it does run, whoever asks for the lock first has it, and this goes back to how it was waiting.
+    u64 offered = 0; // when it was first offered the lock it's waiting for
     u32 given = 0; struct Before { u32 uid, timeout_ptr; u64 seq, deadline; std::function<bool(u32&)> poll; std::function<void()> on_timeout; } before{};
     bool signalled = false; int signals = 0; // (the second is for sceKernelSendSignal)
     bool overlays_off = false;            // see fios.cpp

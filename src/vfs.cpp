@@ -7,6 +7,9 @@
 #include <unistd.h>
 namespace fs = std::filesystem;
 // (the Vita's numbers for these are the traditional ones)
+// A path that names no device at all isn't found; one that names a device we haven't got has no such device. Programs tell the two
+// apart: a missing device can be a card that's been taken out, and libfios2's users wait for that to come back.
+static u32 no_device(const Vfs::Where& w) { return io_error(w.dev.empty() ? ENOENT : ENODEV); }
 static u32 host_error(int e) { return io_error(e == ENOTEMPTY ? 90 : e); }
 
 // The Vita's own file systems don't mind about capitals; most of the ones we run on do.
@@ -51,7 +54,7 @@ Vfs::Where Vfs::resolve(const std::string& path) const {
 }
 u32 Vfs::stat(const std::string& path, FileInfo& o) {
     Where w = resolve(path);
-    if (!w.ok) return io_error(ENODEV);
+    if (!w.ok) return no_device(w);
     o.fixed = w.app;
     if (w.app && !folders.empty() && w.host.empty()) return io_error(ENOENT);
     if (w.app && folders.empty()) {
@@ -72,7 +75,7 @@ u32 Vfs::open(const std::string& path, u32 flags, std::shared_ptr<File>& out) {
     f->readable = flags & 1; f->writable = flags & 2;
     if (path.compare(0, 4, "tty0") == 0 || path.compare(0, 4, "tty1") == 0) { f->tty = true; out = f; return 0; }
     Where w = resolve(path);
-    if (!w.ok) return io_error(ENODEV);
+    if (!w.ok) return no_device(w);
     FileInfo i; u32 r = stat(path, i);
     if (!r && i.dir) return io_error(EISDIR);
     if (w.app) {
@@ -120,18 +123,19 @@ u32 Vfs::list(const std::string& path, std::vector<FileInfo>& out) {
     return 0;
 }
 u32 Vfs::mkdir(const std::string& p) {
-    Where w = resolve(p); if (!w.ok) return io_error(ENODEV);
+    Where w = resolve(p); if (!w.ok) return no_device(w);
     if (w.app || w.system) return io_error(w.app ? EACCES : EROFS);
     return ::mkdir(w.host.c_str(), 0755) ? host_error(errno) : 0;
 }
 u32 Vfs::remove(const std::string& p, bool dir) {
-    Where w = resolve(p); if (!w.ok) return io_error(ENODEV);
+    Where w = resolve(p); if (!w.ok) return no_device(w);
     if (w.app || w.system) return io_error(w.app ? EACCES : EROFS);
     if (w.rel.empty()) return io_error(EACCES);
     return (dir ? ::rmdir(w.host.c_str()) : ::unlink(w.host.c_str())) ? host_error(errno) : 0;
 }
 u32 Vfs::rename(const std::string& a, const std::string& b) {
-    Where x = resolve(a), y = resolve(b); if (!x.ok || !y.ok) return io_error(ENODEV);
+    Where x = resolve(a), y = resolve(b); if (!x.ok) return no_device(x);
+    if (!y.ok) return no_device(y);
     if (x.app || y.app || x.system || y.system) return io_error(EACCES);
     return ::rename(x.host.c_str(), y.host.c_str()) ? host_error(errno) : 0;
 }

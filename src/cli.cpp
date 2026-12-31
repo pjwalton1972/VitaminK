@@ -143,7 +143,7 @@ again:
     for (auto& [n, c] : m.hle.missing) logf(Log::Warn, "not implemented: %s, called %llu times", n.c_str(), (unsigned long long)c);
     switch (m.kernel.stop) {
     case Kernel::Stop::Exit: logf(Log::Info, "exited with %u after %.3f s", m.kernel.exit_code, double(m.kernel.now()) / 1e6); return int(m.kernel.exit_code & 0xFF);
-    case Kernel::Stop::Limit: logf(Log::Info, "time's up"); return 0;
+    case Kernel::Stop::Limit: logf(Log::Info, "time's up"); { logf(Log::Info, "what each thread was doing:"); std::string t = m.kernel.describe_threads(); for (size_t i = 0, n; (n = t.find('\n', i)) != std::string::npos; i = n + 1) logf(Log::Info, "%s", t.substr(i, n - i).c_str()); } return 0;
     case Kernel::Stop::Deadlock: logf(Log::Error, "every thread is waiting:\n%s", m.kernel.describe_threads().c_str()); return 101;
     default: return 102;
     }
