@@ -15,7 +15,7 @@ constexpr u32 SVC_NEXT_FLIP = Hle::INTERNAL + 1;
 
 static constexpr u32 BLOCKS = 14;
 struct Context {
-    gxm::State state; u32 vp = 0, fp = 0, streams[16]{}, vertex_uniforms = 0, fragment_uniforms = 0, vertex_blocks[BLOCKS]{}, fragment_blocks[BLOCKS]{}; gxm::Texture textures[16], vertex_textures[16]; bool in_scene = false;
+    gxm::State state; u32 vp = 0, fp = 0, streams[16]{}, vertex_uniforms = 0, fragment_uniforms = 0, vertex_blocks[BLOCKS]{}, fragment_blocks[BLOCKS]{}; gxm::Texture textures[16], vertex_textures[16]; bool in_scene = false; u32 wider = 1, taller = 1; // how many samples there are each way, where a picture keeps them all
     u32 draw_vp = 0; // for precomputed draws
     struct { u32 buffer = 0, stride = 0, index = 0; bool on = false, only_set = false; std::map<u32, bool> asked; } seen; // whether each thing drawn could be seen, or how much of it
 };
@@ -189,16 +189,18 @@ static void probe_draw(Env& e, const gxm::Draw& d) {
 }
 static void probe_end(Env& e) {
     const auto& s = probe.scene.color; fprintf(probe.log, "end %d\n", probe.n); fflush(probe.log);
+    if (probe.scene.has_color && (s.format & 0xF1800000)) { const u32 n = gxm::surface_bytes(s); if (FILE* f = fopen(fmt("%s/%02d-%ux%u-%u-%08x.raw", probe.to.c_str(), probe.n, s.width, s.height, s.stride, s.format).c_str(), "wb")) { fwrite(e.mem.host(s.data, n), 1, n, f); fclose(f); } } // the finer kinds, just as they are
     if (probe.scene.has_color) { std::vector<u8> px(size_t(s.width) * s.height * 4); gxm::load_surface(e.mem, s, 0, px.data()); if (FILE* f = fopen(fmt("%s/%02d.ppm", probe.to.c_str(), probe.n).c_str(), "wb")) { fprintf(f, "P6 %u %u 255\n", s.width, s.height); for (size_t i = 0; i < px.size(); i += 4) fwrite(&px[i], 1, 3, f); fclose(f); } }
     probe.n++; if (!--probe.left) { fclose(probe.log); probe.log = nullptr; }
 }
 static u32 begin_scene(Env& e, u32 c, u32, u32 target, u32, u32, u32 sync, Ptr<u32> color, Ptr<u32> depth) {
     Context& x = ctx(e, c); if (x.in_scene) return IN_SCENE;
+    x.wider = x.taller = 1;
     gxm::Scene s; s.has_color = surface(e, color, s.color);
     if (s.has_color) { s.width = s.color.width; s.height = s.color.height; }
     auto t = G.targets.find(target); if (t != G.targets.end()) s.samples = t->second.samples; else if (!s.has_color) return BAD_VALUE;
     if (!s.has_color) { s.width = t->second.width; s.height = t->second.height; }
-    if (s.samples > 1 && s.has_color && !(color.read(e, 0) & 1) && (s.width > t->second.width || s.height > t->second.height)) { s.samples = 1; e.problem("A picture that keeps all its samples for smoothing isn't handled yet."); }
+    if (s.samples > 1 && s.has_color && !(color.read(e, 0) & 1) && (s.width > t->second.width || s.height > t->second.height)) { x.taller = 2; x.wider = s.samples > 2 ? 2 : 1; s.samples = 1; } // so it's drawn as what it is: a bigger picture
     if (s.has_color && !gxm::surface_known(s.color.format)) { e.problem(fmt("Drawing onto a surface of format %08x isn't handled yet.", s.color.format)); s.has_color = false; }
     if (depth && depth.read(e, 0)) { float d = Ptr<float>{depth.addr}.read(e, 3); s.depth = d; s.stencil = u8(depth.read(e, 4));
         u32 z = depth.read(e, 0); s.kept = {depth.read(e, 1), z & 0x03EEE000, depth.read(e, 4) >> 8, (z & 0x11000) == 0x11000, (z & 2) != 0, (z & 4) != 0};
@@ -206,7 +208,7 @@ static u32 begin_scene(Env& e, u32 c, u32, u32 target, u32, u32, u32 sync, Ptr<u
         if ((s.kept.load || s.kept.store) && !gxm::depth_known(s.kept.format)) { e.problem(fmt("Keeping distances of format %08x isn't handled yet.", s.kept.format)); s.kept.load = s.kept.store = false; } }
     logf(Log::Trace, "scene %ux%u at %08x stride %u format %08x, samples %u; distances at %08x stride %u format %08x load %d store %d tiled %d", s.width, s.height, s.color.data, s.color.stride, s.color.format, s.samples, s.kept.data, s.kept.stride, s.kept.format, s.kept.load, s.kept.store, s.kept.tiled);
     if (probing(e)) { probe.scene = s; fprintf(probe.log, "scene %d: %ux%u at %08x x%u; distances %08x load %d keep %d, from %.3f\n", probe.n, s.width, s.height, s.color.data, s.samples, s.kept.data, s.kept.load, s.kept.store, s.depth); }
-    x.in_scene = true; default_view(x.state, s.width, s.height);
+    x.in_scene = true; default_view(x.state, s.width / x.wider, s.height / x.taller);
     if (auto r = renderer(e)) r->begin(s);
     // Wait for a buffer that's still being shown
     if (Gxm& g = G; sync && g.busy.count(sync) && g.busy[sync] > 0) K.wait(g.uid, [&g, sync](u32& r) { r = 0; return g.busy[sync] <= 0; });
@@ -225,8 +227,12 @@ static u32 end_scene(Env& e, u32 c, Ptr<u32> vn, Ptr<u32> fn) {
 static u32 do_draw(Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count, u32 instances) {
     Context& x = ctx(e, c); if (!x.in_scene) return NOT_IN_SCENE;
     auto v = G.vps.find(x.draw_vp ? x.draw_vp : x.vp); auto f = G.fps.find(x.fp); if (v == G.vps.end() || f == G.fps.end()) return NO_PROGRAM;
-    auto r = renderer(e); if (!r || !count) return 0;
+    static const double blind = [] { const char* b = getenv("VITAMINK_BLIND"); return !b ? 0. : atof(b) <= 1 ? 1e9 : atof(b); }(); // for testing the rest at full speed, on a machine whose graphics are slow: draws nothing until then, or ever
+    auto r = renderer(e); if (!r || !count || (blind > 0 && double(K.now()) / 1e6 < blind)) return 0;
     gxm::Draw d{prim, format, indices, count, instances, &v->second, &f->second, {}, x.vertex_uniforms, x.fragment_uniforms, x.vertex_blocks, x.fragment_blocks, {}, &x.state, x.vertex_textures};
+    gxm::State big; if (x.taller > 1) { // measured in pixels of the smaller size
+        big = x.state; if (big.viewport_on) { big.viewport[0] *= float(x.wider); big.viewport[1] *= float(x.wider); big.viewport[2] *= float(x.taller); big.viewport[3] *= float(x.taller); }
+        big.clip[0] *= x.wider; big.clip[1] *= x.taller; big.clip[2] = big.clip[2] * x.wider + x.wider - 1; big.clip[3] = big.clip[3] * x.taller + x.taller - 1; d.state = &big; }
     std::copy(std::begin(x.streams), std::end(x.streams), d.streams); std::copy(std::begin(x.textures), std::end(x.textures), d.textures);
     if (probing(e)) probe_draw(e, d);
     r->draw(d); if (x.seen.on && x.seen.buffer) x.seen.asked[x.seen.index] = x.seen.only_set; return 0;
@@ -433,6 +439,8 @@ void register_gxm(Hle& h) {
 
     // Asking about programs
     h.add(X, "sceGxmProgramCheck", +[](Env& e, u32 p) { return p && e.mem.read<u32>(p) == 0x00505847 ? 0u : u32(BAD_VALUE); });
+    h.add(X, "sceGxmProgramIsDiscardUsed", +[](Env& e, u32 p) { return e.mem.read<u32>(p + 0x14) >> 3 & 1; }); // (every one of many thousands of shaders agrees with these)
+    h.add(X, "sceGxmProgramIsDepthReplaceUsed", +[](Env& e, u32 p) { return e.mem.read<u32>(p + 0x14) >> 4 & 1; });
     h.add(X, "sceGxmProgramGetSize", +[](Env& e, u32 p) { return e.mem.read<u32>(p + 8); });
     h.add(X, "sceGxmProgramGetType", +[](Env& e, u32 p) { return e.mem.read<u32>(p + 0x14) & 1; });
     h.add(X, "sceGxmProgramGetDefaultUniformBufferSize", +[](Env& e, u32 p) { return e.mem.read<u32>(p + 0x64) * 4; });

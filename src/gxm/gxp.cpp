@@ -7,7 +7,7 @@ Program parse(const u8* d, size_t size) {
     auto w = [&](size_t o) { return rd<u32>(d, size, o); };
     auto ptr = [&](size_t o) { return o + w(o); };  // offsets are from the field that holds them
     if (w(0) != 0x00505847) throw Error("not a shader");
-    Program p; p.size = w(8); p.flags = w(0x14); p.fragment = p.flags & 1;
+    Program p; p.size = w(8); p.flags = w(0x14); p.fragment = p.flags & 1; p.reads_colour = p.fragment && p.flags & 0x80;
     u32 n = w(0x24); size_t at = ptr(0x28);
     if (n > 1024) throw Error("shader is damaged");
     for (u32 i = 0; i < n; i++, at += 16) {

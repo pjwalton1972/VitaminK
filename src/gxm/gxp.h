@@ -22,6 +22,7 @@ struct Input {
 struct Program {
     static constexpr u32 DEFAULT_UNIFORMS = 14, LITERALS = 19, OWN_MEMORY = 18;
     bool fragment; u32 size, flags; Bytes raw;      // (as it was given)
+    bool reads_colour = false;                      // it starts with what's already in the picture there, in the output registers
     std::vector<Parameter> parameters; std::vector<Container> containers; std::vector<Literal> literals; std::vector<Input> inputs;
     std::vector<u64> primary, secondary;
     std::map<u32, u32> samplers;                    // secondary attribute -> the texture unit whose description starts there

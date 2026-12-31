@@ -500,7 +500,7 @@ struct Translator {
             u32 p = h(10, 9); has_pred = p != 0; if (p) { pred = b.load_pred(p == 2); if (p != 3) pred = b.logic_not(pred); }
             V c = 0; b.kill(condition(c) ? c : 0); return;
         }
-        if (w == 0xFB300000F0000000ull) { b.depth(read({Bank::R, 0}, 0, false)); return; } // the pixel's depth, which is left in the first register
+        if (w == 0xFB300000F0000000ull || w == 0xFB300000F0000408ull) { b.depth(read({Bank::R, 0}, 0, false)); return; } // the pixel's depth, which is left in the first register
         if (h(22, 20) || (h(8, 6) != 1 && h(8, 6) != 5)) unknown("a control instruction");
         if (hb(8)) return;                                                 // nothing, or the end of a part
         predicate3(h(26, 24));

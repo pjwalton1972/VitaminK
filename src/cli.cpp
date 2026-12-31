@@ -50,7 +50,7 @@ static int usage() {
         "  --vita ADDRESS   with --add: fetch it from the Vita there first, by FTP\n"
         "  --data DIR       folder that holds ux0/ and so on\n"
         "  --press T:BITS   hold these buttons (hex) from T seconds; repeatable\n"
-        "  --touch T:X,Y    hold a finger on the front panel from T seconds; repeatable\n"
+        "  --touch T:X,Y    hold a finger on the front panel from T seconds, or with -1,-1 lift it; repeatable\n"
         "  --type TEXT      answer the keyboard with this; repeatable, used in turn (otherwise it's cancelled)\n"
         "  --answer N       answer message boxes with button N, counting from 1; repeatable (otherwise the first)\n"
         "  --wav F          save the sound\n"
@@ -76,7 +76,7 @@ int main(int argc, char** argv) try {
         else if (a == "--vita") vita = val();
         else if (a == "--game") game = val();
         else if (a == "--press") { std::string v = val(); u32 b = u32(std::stoul(v.substr(v.find(':') + 1), nullptr, 16)); script.emplace(std::stod(v), [b](Input& i) { i.buttons = b; }); }
-        else if (a == "--touch") { double t; int x, y; if (sscanf(val().c_str(), "%lf:%d,%d", &t, &x, &y) != 3) return usage(); script.emplace(t, [x, y](Input& i) { i.touch[0] = {{0, i16(x), i16(y)}}; }); }
+        else if (a == "--touch") { double t; int x, y; if (sscanf(val().c_str(), "%lf:%d,%d", &t, &x, &y) != 3) return usage(); script.emplace(t, [x, y](Input& i) { i.touch[0].clear(); if (x >= 0) i.touch[0] = {{0, i16(x), i16(y)}}; }); }
         else if (a == "--type") typed.push_back(val());
         else if (a == "--answer") answers.push_back(std::stoi(val()));
         else if (a == "--real-time") real = true;

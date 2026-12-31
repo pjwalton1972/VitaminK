@@ -9,7 +9,7 @@ using usse::Bank; using Words = std::vector<u32>;
 enum Op : u16 {
     ExtInstImport = 11, ExtInst = 12, MemoryModel = 14, EntryPoint = 15, ExecutionMode = 16, Capability = 17, TypeVoid = 19, TypeBool = 20, TypeInt = 21, TypeFloat = 22, TypeVector = 23,
     TypeImage = 25, TypeSampledImage = 27, TypeArray = 28, TypeRuntimeArray = 29, TypeStruct = 30, TypePointer = 32, TypeFunction = 33, ConstantTrue = 41, Constant = 43, Function = 54, FunctionEnd = 56, Variable = 59,
-    Load = 61, Store = 62, AccessChain = 65, Decorate = 71, MemberDecorate = 72, CompositeConstruct = 80, CompositeExtract = 81, SampleImplicit = 87, SampleExplicit = 88, Gather = 96, ImageOf = 100, QuerySize = 103,
+    Load = 61, Store = 62, AccessChain = 65, Decorate = 71, MemberDecorate = 72, CompositeConstruct = 80, CompositeExtract = 81, SampleImplicit = 87, SampleExplicit = 88, Gather = 96, ImageRead = 98, ImageOf = 100, QuerySize = 103,
     ConvertFToU = 109, ConvertFToS = 110, ConvertSToF = 111, ConvertUToF = 112, Bitcast = 124, FNegate = 127, IAdd = 128, FAdd = 129, IMul = 132, FMul = 133, FDiv = 136, LogicalAnd = 167, LogicalNot = 168, Select = 169,
     IEqual = 170, INotEqual = 171, ULess = 176, SGreater = 173, SGreaterEqual = 175, SLess = 177, SLessEqual = 179, FEqual = 180, FUnordNotEqual = 183, FLess = 184, FGreater = 186, FLessEqual = 188, FGreaterEqual = 190,
     ShiftRight = 194, ShiftRightSigned = 195, ShiftLeft = 196, BitOr = 197, BitXor = 198, BitAnd = 199, DPdxCoarse = 213, DPdyCoarse = 214, LoopMerge = 246, SelectionMerge = 247, Label = 248, Branch = 249, BranchConditional = 250, Kill = 252, Return = 253,
@@ -123,6 +123,11 @@ public:
         }
         return load_var(sampled_[unit], v);
     }
+    u32 behind() { // what's already in the picture
+        u32 im = id(); emit(types_, TypeImage, {im, f32_, 6, 0, 0, 0, 2, 0}); u32 v = variable(UniformConstant, im); decorate(v, {34, 0}); decorate(v, {33, PICTURE}); decorate(v, {43, 0}); behind_ = true;
+        u32 at = id(); emit(types_, TypeVector, {at, i32_, 2}); return op(ImageRead, vec4_, {load_var(im, v), op(Bitcast, at, {op(CompositeConstruct, uvec2(), {const_u(0), const_u(0)})})});
+    }
+    bool behind_ = false;
     void kill(u32 c) override {
         if (!c) { if (!true_) { true_ = id(); emit(types_, ConstantTrue, {bool_, true_}); } c = true_; }
         u32 yes = id(), on = id();
@@ -164,7 +169,7 @@ public:
     Words finish() {
         u32 fn = id(), ft = id(), start = id(); emit(types_, TypeFunction, {ft, void_});
         Words w{0x07230203, 0x00010000, 0, 0, 0};
-        emit(w, Capability, {1}); if (rough_) emit(w, Capability, {51}); if (asks_) emit(w, Capability, {50});
+        emit(w, Capability, {1}); if (rough_) emit(w, Capability, {51}); if (asks_) emit(w, Capability, {50}); if (behind_) emit(w, Capability, {40});
         { Words a{glsl_}; text(a, "GLSL.std.450"); emit(w, ExtInstImport, a); }
         emit(w, MemoryModel, {0, 1});
         { Words a{fragment_ ? 4u : 0u, fn}; text(a, "main"); a.insert(a.end(), interface_.begin(), interface_.end()); emit(w, EntryPoint, a); }
@@ -250,7 +255,7 @@ std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& att
     return m.finish();
 }
 
-std::vector<u32> fragment(const gxp::Program& p) {
+std::vector<u32> fragment(const gxp::Program& p, bool picture) {
     if (!p.fragment) throw Error("a vertex program where a fragment program should be");
     Module m(true);
     carry_out(m, p);
@@ -272,6 +277,10 @@ std::vector<u32> fragment(const gxp::Program& p) {
     fill_uniforms(m, p);
     auto used = m.regs(); u32 in[VARYINGS]{}, at = 0;
     for (auto& [k, var] : used) if (k.first == Bank::PA) m.store_var(var, m.const_u(0));
+    if (p.reads_colour && picture) { // laid out as the program gives its own
+        const u32 was = m.behind(); auto put = [&](u32 n, u32 v) { if (used.count({Bank::O, n})) m.store(Bank::O, n, v); };
+        for (u32 i = 0; i < 4; i++) if (p.result.type == 0) put(i, m.as_bits(m.component(was, i))); else if (i < 2 && p.result.type == 1) put(i, m.halves(m.component(was, i * 2), m.component(was, i * 2 + 1)));
+    }
     u32 where = 0;
     auto varying = [&](int v) {
         if (v == 13) { if (!where) { u32 i = m.variable(Input, m.vec4_); m.decorate(i, {11, 15}); where = m.load_var(m.vec4_, i); } return where; } // this pixel's place in the picture, its depth, and 1 / w

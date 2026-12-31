@@ -62,7 +62,7 @@ public:
         if (batch().scenes >= 48) flush();
         scene_ = s; scene_n_++; scenes_++; open_ = true; batch().scenes++; bound_pipeline_ = {}; set_key_.clear(); for_vertices_ = false;
         tidy(); cmd_[0] = command(); cmd_[1] = command();
-        std::tie(samples_, much_) = detail_of(s);
+        std::tie(samples_, much_) = detail_of(s); fed_ = read_while_drawn(s);
         const bool many = samples_ > 1; VkCommandBuffer c = cmd_[0];
         // Where the colours go, and what was there before, which the hardware starts from
         canvas_ = nullptr; Image* onto;
@@ -94,14 +94,14 @@ public:
         }
         keep_ = s.kept.store || (load && d.newer); const u32 k = (load ? 1 : 0) | (keep_ ? 2 : 0);
         VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO}; VkClearValue cv[2]{}; cv[1].depthStencil = {std::clamp(s.depth, 0.f, 1.f), s.stencil};
-        rp.renderPass = many ? pass_[much_][(samples_ == 2 ? 4 : 5) + k * 2] : pass_[much_][k]; rp.framebuffer = frame(*onto, d.im); rp.renderArea.extent = {s.width, s.height}; rp.clearValueCount = 2; rp.pClearValues = cv;
+        rp.renderPass = many ? pass_[much_][(samples_ == 2 ? 4 : 5) + k * 2] : pass_[much_][(fed_ ? FED : 0) + k]; rp.framebuffer = frame(*onto, d.im); rp.renderArea.extent = {s.width, s.height}; rp.clearValueCount = 2; rp.pClearValues = cv;
         vkCmdBeginRenderPass(cmd_[1], &rp, VK_SUBPASS_CONTENTS_INLINE);
         VkViewport vp{0, 0, float(s.width), float(s.height), 0, 1}; vkCmdSetViewport(cmd_[1], 0, 1, &vp);
         if (many && s.has_color) draw_before();
     }
     void draw(const Draw& d) override {
-        if (static const bool blind = getenv("VITAMINK_BLIND"); blind) return; // for testing the rest at full speed, on a machine whose graphics are slow
         if (!open_ || !d.count) return;
+        if (d.fp->code->reads_colour && !fed_ && samples_ == 1) { wants_to_read(scene_); return; } // (it can from the next time on)
         draws_++;
         try { put(d); } catch (const std::exception& e) { if (told_.insert(e.what()).second) problem_(e.what()); }
     }
@@ -161,6 +161,8 @@ private:
         VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO}; ai.pApplicationName = "VitaminK"; ai.apiVersion = VK_API_VERSION_1_0;
         VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO}; ii.pApplicationInfo = &ai;
         const char* layer = "VK_LAYER_KHRONOS_validation"; if (getenv("VITAMINK_VALIDATE")) { ii.enabledLayerCount = 1; ii.ppEnabledLayerNames = &layer; }
+        const char* features = "VK_KHR_get_physical_device_properties2"; if (auto list = PFN_vkEnumerateInstanceExtensionProperties(get({}, "vkEnumerateInstanceExtensionProperties"))) { u32 k = 0; list(nullptr, &k, nullptr); std::vector<VkExtensionProperties> x(k); list(nullptr, &k, x.data()); for (auto& e : x) if (!std::strcmp(e.extensionName, features)) more_features_ = true; }
+        if (more_features_) { ii.enabledExtensionCount = 1; ii.ppEnabledExtensionNames = &features; }
         check(vkCreateInstance(&ii, nullptr, &inst_), "start");
         INSTANCE_FUNCTIONS(X)
         u32 n = 0; vkEnumeratePhysicalDevices(inst_, &n, nullptr); std::vector<VkPhysicalDevice> all(n); vkEnumeratePhysicalDevices(inst_, &n, all.data());
@@ -178,8 +180,12 @@ private:
         float prio = 1; VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}; qi.queueFamilyIndex = family; qi.queueCount = 1; qi.pQueuePriorities = &prio;
         VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.pEnabledFeatures = &want;
         static const char* const once = "VK_KHR_sampler_mirror_clamp_to_edge"; u32 en = 0; vkEnumerateDeviceExtensionProperties(phy_, nullptr, &en, nullptr); std::vector<VkExtensionProperties> ex(en); vkEnumerateDeviceExtensionProperties(phy_, nullptr, &en, ex.data());
-        for (auto& x : ex) if (!std::strcmp(x.extensionName, once)) mirror_once_ = true;
-        if (mirror_once_) { di.enabledExtensionCount = 1; di.ppEnabledExtensionNames = &once; }
+        std::vector<const char*> use; const char* order = nullptr;
+        for (auto& x : ex) { if (!std::strcmp(x.extensionName, once)) mirror_once_ = true; for (const char* n : {"VK_EXT_rasterization_order_attachment_access", "VK_ARM_rasterization_order_attachment_access"}) if (!order && !std::strcmp(x.extensionName, n)) order = n; }
+        if (mirror_once_) use.push_back(once);
+        struct Order { VkStructureType kind = VkStructureType(1000342000); void* next = nullptr; VkBool32 colour = 0, depth = 0, stencil = 0; } ask; // (both names are for the same thing)
+        if (auto more = PFN_vkGetPhysicalDeviceFeatures2(get(inst_, "vkGetPhysicalDeviceFeatures2KHR")); order && more_features_ && more && !getenv("VITAMINK_UNORDERED")) { VkPhysicalDeviceFeatures2 f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2}; f.pNext = &ask; more(phy_, &f); if (ask.colour) { ordered_ = true; ask.depth = ask.stencil = 0; ask.next = nullptr; use.push_back(order); di.pNext = &ask; } }
+        di.enabledExtensionCount = u32(use.size()); di.ppEnabledExtensionNames = use.data();
         check(vkCreateDevice(phy_, &di, nullptr, &dev_), "open the graphics processor");
 #undef X
 #define X(n) vk##n = reinterpret_cast<PFN_vk##n>(vkGetDeviceProcAddr(dev_, "vk" #n)); if (!vk##n) throw Error("Vulkan here lacks vk" #n);
@@ -199,6 +205,7 @@ private:
         for (u32 i = 0; i < spirv::TEXTURES; i++) lb[2 + i] = {2 + i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         for (u32 i = 0; i < spirv::TEXTURES; i++) lb[spirv::VERTEX_TEXTURES + i] = {spirv::VERTEX_TEXTURES + i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
         for (u32 i : {spirv::VERTEX_MEMORY, spirv::FRAGMENT_MEMORY}) lb[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1, VkShaderStageFlags(i == spirv::VERTEX_MEMORY ? VK_SHADER_STAGE_VERTEX_BIT : VK_SHADER_STAGE_FRAGMENT_BIT), nullptr};
+        lb[spirv::PICTURE] = {spirv::PICTURE, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; li.bindingCount = spirv::BINDINGS; li.pBindings = lb; check(vkCreateDescriptorSetLayout(dev_, &li, nullptr, &set_layout_), "make a layout");
         VkPushConstantRange pr{VK_SHADER_STAGE_VERTEX_BIT, 0, 32}; VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; pl.setLayoutCount = 1; pl.pSetLayouts = &set_layout_; pl.pushConstantRangeCount = 1; pl.pPushConstantRanges = &pr;
         check(vkCreatePipelineLayout(dev_, &pl, nullptr, &layout_), "make a layout");
@@ -224,6 +231,15 @@ private:
             if (k & 1) { at[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; at[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL; } else { at[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; at[1].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED; }
             at[1].storeOp = k & 2 ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE; 
             check(vkCreateRenderPass(dev_, &rp, nullptr, &pass_[much][k]), "make a render pass");
+        }
+        { // The same four again, for scenes whose programs look at the picture they're drawing on
+            VkAttachmentReference c2{0, VK_IMAGE_LAYOUT_GENERAL}; VkSubpassDescription s2 = sp; s2.pColorAttachments = s2.pInputAttachments = &c2; s2.inputAttachmentCount = 1; if (ordered_) s2.flags = 0x10; // RASTERIZATION_ORDER_ATTACHMENT_COLOR_ACCESS
+            VkSubpassDependency d2[3] = {dep[0], dep[1], {0, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_INPUT_ATTACHMENT_READ_BIT, VK_DEPENDENCY_BY_REGION_BIT}}; d2[0].dstStageMask |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT; d2[0].dstAccessMask |= VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
+            VkRenderPassCreateInfo r2 = rp; r2.pSubpasses = &s2; r2.dependencyCount = 3; r2.pDependencies = d2;
+            for (u32 k = 0; k < 4; k++) {
+                at[1].loadOp = k & 1 ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR; at[1].initialLayout = k & 1 ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED; at[1].storeOp = k & 2 ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                check(vkCreateRenderPass(dev_, &r2, nullptr, &pass_[much][FED + k]), "make a render pass");
+            }
         }
         // With smoothed edges: drawn on a picture with several samples in each pixel, which are averaged at the end.
         for (u32 k = 0; k < 2; k++) if (much < 2 && samples_ok_ & (2u << k)) {
@@ -321,7 +337,7 @@ private:
         VkBufferImageCopy c{}; c.bufferOffset = off; c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, layers}; c.imageExtent = {w, h, 1};
         vkCmdCopyBufferToImage(cmd_[0], b, i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
     }
-    VkRenderPass pass_for(u32 samples) const { return pass_[much_][samples > 1 ? samples == 2 ? 4 : 5 : 0]; }
+    VkRenderPass pass_for(u32 samples) const { return pass_[much_][samples > 1 ? samples == 2 ? 4 : 5 : fed_ ? FED : 0]; }
     // Starts a picture with smoothed edges from what was there before: that has to be drawn, not copied.
     void draw_before() {
         VkPipeline& p = copy_[much_][samples_ == 4]; if (!p) p = fill_pipeline(COPY_FRAGMENT, sizeof COPY_FRAGMENT, samples_, pass_for(samples_));
@@ -388,7 +404,7 @@ private:
     static bool same(const DepthSurface& a, const DepthSurface& b) { return a.data == b.data && a.format == b.format && a.stride == b.stride && a.tiled == b.tiled; }
     Canvas& canvas(const Surface& s, u32 much) {
         Canvas& c = canvases_[s.data]; c.used = scene_n_;
-        if (!c.im.i) { c.s = s; c.much = much; c.im = image(s.width, s.height, FORMAT[much], VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, 1); }
+        if (!c.im.i) { c.s = s; c.much = much; c.im = image(s.width, s.height, FORMAT[much], VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, 1); }
         return c;
     }
     Deep& deep(const DepthSurface& s, u32 w, u32 h) { // no address: only for the one scene
@@ -404,7 +420,7 @@ private:
     }
     Image& blank(u32 w, u32 h) { Rough& r = roughs_[{w, h, 1, 0}]; r.used = scene_n_; if (!r.before.i) r.before = image(w, h, FORMAT[0], VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, 1); return r.before; }
     VkFramebuffer frame(const Image& onto, const Image& depth) {
-        VkFramebuffer& f = frames_[{u64(onto.v), u64(depth.v)}]; if (f) return f;
+        VkFramebuffer& f = frames_[{u64(onto.v), u64(depth.v), u64(fed_)}]; if (f) return f;
         const bool many = samples_ > 1; VkImageView v[3] = {many ? rough(scene_.width, scene_.height).smooth.v : onto.v, depth.v, onto.v}; VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO}; fi.renderPass = pass_for(samples_); fi.attachmentCount = many ? 3 : 2; fi.pAttachments = v; fi.width = scene_.width; fi.height = scene_.height; fi.layers = 1;
         check(vkCreateFramebuffer(dev_, &fi, nullptr, &f), "make a framebuffer"); return f;
     }
@@ -554,11 +570,16 @@ private:
         u32 much = s.has_color ? surface_detail(s.color.format) : 0; if (much == 2 && n > 1) much = 1;
         return {n, much};
     }
-    Key key_of(const Draw& d, u32 samples, u32 much) const { // everything about a pipeline that isn't in its two programs
+    Key key_of(const Draw& d, u32 samples, u32 much, bool fed) const { // everything about a pipeline that isn't in its two programs
         const State& s = *d.state; const FragmentProgram& f = *d.fp; const Stencil& a = s.stencil[0]; const Stencil& b = s.stencil[s.two_sided ? 1 : 0]; const bool lines = lines_ && s.polygon == 0x28000;
         return {d.vp->id, f.id, u64(d.primitive >> 26) | u64(s.cull) << 4 | u64(s.depth_func >> 22 & 7) << 8 | u64(s.depth_write) << 12 | u64(s.fragment_on) << 13 | u64(lines) << 14 | u64(s.bias_factor || s.bias_units) << 15 | u64(a.func >> 25 & 7) << 16 | u64(a.fail & 7) << 20 | u64(a.depth_fail & 7) << 24 | u64(a.pass & 7) << 28 | u64(b.func >> 25 & 7) << 32 | u64(b.fail & 7) << 36 | u64(b.depth_fail & 7) << 40 | u64(b.pass & 7) << 44,
-            u64(f.blend) | u64(f.mask & 15) << 1 | u64(f.color_func & 15) << 8 | u64(f.alpha_func & 15) << 12 | u64(f.color_src & 15) << 16 | u64(f.color_dst & 15) << 20 | u64(f.alpha_src & 15) << 24 | u64(f.alpha_dst & 15) << 28, samples | u64(much) << 8};
+            u64(f.blend) | u64(f.mask & 15) << 1 | u64(f.color_func & 15) << 8 | u64(f.alpha_func & 15) << 12 | u64(f.color_src & 15) << 16 | u64(f.color_dst & 15) << 20 | u64(f.alpha_src & 15) << 24 | u64(f.alpha_dst & 15) << 28, samples | u64(much) << 8 | u64(fed) << 16};
     }
+    // Scenes whose programs read the picture they're drawing on have to be started in another way, so it's noted which those are.
+    static u64 place_of(const Scene& s) { return u64(s.color.data) << 32 ^ s.color.format ^ u64(s.width) << 12 ^ s.height; }
+    bool read_while_drawn(const Scene& s) const { if (!s.has_color || detail_of(s).first > 1) return false; std::lock_guard g(read_lock_); return read_.count(place_of(s)) != 0; }
+    void wants_to_read(const Scene& s) { if (s.has_color) { std::lock_guard g(read_lock_); read_.insert(place_of(s)); } }
+    mutable std::mutex read_lock_; std::set<u64> read_; bool fed_ = false, ordered_ = false; // ordered: the device sees to it that each dot's drawn in turn
     static Recipe recipe_of(const Draw& d) { return {d.vp->attributes, d.vp->streams, d.vp->code, d.fp->code}; }
     VkShaderModule module(u64 id, const std::function<std::vector<u32>()>& make) {
         std::unique_lock g(work_lock_); auto [it, first] = modules_.try_emplace(id); Module& m = it->second;
@@ -577,7 +598,7 @@ private:
         g.lock(); w.p = p; w.why = why; w.stage = p ? Made : Bad; if (p) made_++; work_done_.notify_all();
     }
     VkPipeline pipeline(const Draw& d) {
-        const Key key = key_of(d, samples_, much_); auto it = pipelines_.find(key); if (it != pipelines_.end()) return it->second;
+        const Key key = key_of(d, samples_, much_, fed_); auto it = pipelines_.find(key); if (it != pipelines_.end()) return it->second;
         last_made_ = scene_n_; struct T { std::atomic<u64>& t; std::chrono::steady_clock::time_point f = std::chrono::steady_clock::now(); ~T() { t += u64(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - f).count()); } } timed{making_};
         std::unique_lock g(work_lock_); auto [at, first] = works_.try_emplace(key); Work& w = at->second; if (first) { w.key = key; w.r = recipe_of(d); }
         if (w.stage == Waiting) work(w, g);
@@ -589,7 +610,8 @@ private:
         return pipelines_[key] = w.p;
     }
     void soon(const Scene& s, const Draw& d) override { // (called by the program's thread, ahead of the drawing)
-        auto [samples, much] = detail_of(s); const Key key = key_of(d, samples, much); if (!expected_.insert(key).second) return;
+        if (d.fp->code->reads_colour) wants_to_read(s);
+        auto [samples, much] = detail_of(s); const Key key = key_of(d, samples, much, read_while_drawn(s)); if (!expected_.insert(key).second) return;
         { std::lock_guard g(work_lock_); auto [at, first] = works_.try_emplace(key); if (!first) return; at->second.key = key; at->second.r = recipe_of(d); now_queue_.push_back(&at->second); }
         work_more_.notify_one();
     }
@@ -618,7 +640,7 @@ private:
                 if (h[1] == 1) { programs[sum] = std::make_shared<gxp::Program>(gxp::parse(p, h[0])); }
                 else if (h[1] == 2 && h[0] >= 64) {
                     Key k; u64 v, f; u32 n[2]; std::memcpy(&k, p, 40); std::memcpy(&v, p + 40, 8); std::memcpy(&f, p + 48, 8); std::memcpy(n, p + 56, 8); if (n[0] > 16 || n[1] > 16 || h[0] != 64 + n[0] * 8 + n[1] * 4) continue;
-                    auto x = programs.find(v), y = programs.find(f); if (x == programs.end() || y == programs.end() || k[4] >> 8 > 2 || !detail_ok(u32(k[4] & 255))) continue;
+                    auto x = programs.find(v), y = programs.find(f); if (x == programs.end() || y == programs.end() || (k[4] >> 8 & 255) > 2 || k[4] >> 17 || !detail_ok(u32(k[4] & 255))) continue;
                     Recipe r; r.attributes.resize(n[0]); r.streams.resize(n[1]); if (n[0]) std::memcpy(r.attributes.data(), p + 64, n[0] * 8); if (n[1]) std::memcpy(r.streams.data(), p + 64 + n[0] * 8, n[1] * 4); r.vertex = x->second; r.fragment = y->second; all.emplace_back(k, std::move(r));
                 }
             } catch (const std::exception&) {}
@@ -649,7 +671,7 @@ private:
     }
     // One from its key and its programs. Any thread may do it.
     VkPipeline make_pipeline(const Key& key, const Recipe& r) {
-        const u64 s = key[2], f = key[3]; const u32 samples = u32(key[4] & 255), much = u32(key[4] >> 8); auto bits = [](u64 v, u32 at, u32 n) { return u32(v >> at & ((1u << n) - 1)); };
+        const u64 s = key[2], f = key[3]; const u32 samples = u32(key[4] & 255), much = u32(key[4] >> 8 & 255); const bool fed = key[4] >> 16 & 1; auto bits = [](u64 v, u32 at, u32 n) { return u32(v >> at & ((1u << n) - 1)); };
         std::vector<spirv::Attribute> at; std::vector<VkVertexInputAttributeDescription> va; std::vector<VkVertexInputBindingDescription> vb; std::set<u32> streams;
         for (auto& x : r.attributes) {
             bool is_half = false; for (auto& p : r.vertex->parameters) if (p.category == gxp::Parameter::Attribute && p.resource == x.reg) is_half = p.type == 1;
@@ -659,7 +681,7 @@ private:
         for (u32 i : streams) vb.push_back({i, r.streams[i].stride, r.streams[i].source >= 2 ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX});
         VkPipelineShaderStageCreateInfo st[2]{};
         st[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, module(key[0], [&] { return spirv::vertex(*r.vertex, at); }), "main", nullptr};
-        st[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, module(key[1], [&] { return spirv::fragment(*r.fragment); }), "main", nullptr};
+        st[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, module(r.fragment->reads_colour && fed ? key[1] ^ 0xFED : key[1], [&] { return spirv::fragment(*r.fragment, fed); }), "main", nullptr};
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO}; vi.vertexAttributeDescriptionCount = u32(va.size()); vi.pVertexAttributeDescriptions = va.data(); vi.vertexBindingDescriptionCount = u32(vb.size()); vi.pVertexBindingDescriptions = vb.data();
         static const VkPrimitiveTopology topo[] = {VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN};
         if (bits(s, 0, 4) > 4) throw Error("triangles with marked edges aren't handled yet");
@@ -679,10 +701,10 @@ private:
         ba.srcColorBlendFactor = fac(bits(f, 16, 4), color_func, true); ba.dstColorBlendFactor = fac(bits(f, 20, 4), color_func, false); ba.colorBlendOp = bo[std::min(color_func, 5u)];
         ba.srcAlphaBlendFactor = fac(bits(f, 24, 4), alpha_func, true); ba.dstAlphaBlendFactor = fac(bits(f, 28, 4), alpha_func, false); ba.alphaBlendOp = bo[std::min(alpha_func, 5u)];
         ba.colorWriteMask = bits(s, 13, 1) ? VkColorComponentFlags(mask >> 1 | (mask & 1) << 3) : 0; // SceGxm's order is A, R, G, B
-        VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO}; cb.attachmentCount = 1; cb.pAttachments = &ba;
+        VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO}; cb.attachmentCount = 1; cb.pAttachments = &ba; if (fed && ordered_) cb.flags = 1; // RASTERIZATION_ORDER_ATTACHMENT_ACCESS
         static const VkDynamicState dy[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK};
         VkPipelineDynamicStateCreateInfo dc{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO}; dc.dynamicStateCount = 6; dc.pDynamicStates = dy;
-        VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO}; gi.stageCount = 2; gi.pStages = st; gi.pVertexInputState = &vi; gi.pInputAssemblyState = &ia; gi.pViewportState = &vs; gi.pRasterizationState = &rs; gi.pMultisampleState = &ms; gi.pDepthStencilState = &ds; gi.pColorBlendState = &cb; gi.pDynamicState = &dc; gi.layout = layout_; gi.renderPass = pass_[much][samples > 1 ? samples == 2 ? 4 : 5 : 0];
+        VkGraphicsPipelineCreateInfo gi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO}; gi.stageCount = 2; gi.pStages = st; gi.pVertexInputState = &vi; gi.pInputAssemblyState = &ia; gi.pViewportState = &vs; gi.pRasterizationState = &rs; gi.pMultisampleState = &ms; gi.pDepthStencilState = &ds; gi.pColorBlendState = &cb; gi.pDynamicState = &dc; gi.layout = layout_; gi.renderPass = pass_[much][samples > 1 ? samples == 2 ? 4 : 5 : fed ? FED : 0];
         VkPipeline p{}; check(vkCreateGraphicsPipelines(dev_, cache_, 1, &gi, nullptr, &p), "make a pipeline"); return p;
     }
 
@@ -690,8 +712,8 @@ private:
     VkDescriptorSet new_set() {
         auto& pools_ = batch().pools; auto& pool_i_ = batch().pool_i; for (;; pool_i_++) {
             if (pool_i_ == pools_.size()) {
-                VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1024}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1024 * spirv::TEXTURES}};
-                VkDescriptorPoolCreateInfo i{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; i.maxSets = 512; i.poolSizeCount = 3; i.pPoolSizes = ps; VkDescriptorPool p; check(vkCreateDescriptorPool(dev_, &i, nullptr, &p), "make a pool"); pools_.push_back(p);
+                VkDescriptorPoolSize ps[4] = {{VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 512}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1024}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1024 * spirv::TEXTURES}};
+                VkDescriptorPoolCreateInfo i{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; i.maxSets = 512; i.poolSizeCount = 4; i.pPoolSizes = ps; VkDescriptorPool p; check(vkCreateDescriptorPool(dev_, &i, nullptr, &p), "make a pool"); pools_.push_back(p);
             }
             VkDescriptorSetAllocateInfo a{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; a.descriptorPool = pools_[pool_i_]; a.descriptorSetCount = 1; a.pSetLayouts = &set_layout_;
             VkDescriptorSet s; if (vkAllocateDescriptorSets(dev_, &a, &s) == VK_SUCCESS) return s;
@@ -736,7 +758,7 @@ private:
         auto need = [&](u32 unit, bool cube, const Texture* from, u32 binding) {
             if (unit >= 16 || !from || std::find(units.begin(), units.end(), binding + unit) != units.end()) return;
             if (from == d.vertex_textures && !for_vertices_) { for_vertices_ = true; VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT}; vkCmdPipelineBarrier(cmd_[0], VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr); }
-            Seen t = texture(from[unit]); if (t.cube != cube) throw Error("a cube texture where a flat one should be, or the other way about");
+            Seen t = texture(from[unit]); if (t.cube != cube) throw Error(fmt("a %s texture where a %s one should be", t.cube ? "cube" : "flat", cube ? "cube" : "flat"));
             units.push_back(binding + unit); ii.push_back({sampler(from[unit], t.blunt), t.v, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}); key.push_back(binding + unit); key.push_back(u64(ii.back().imageView)); key.push_back(u64(ii.back().sampler)); };
         for (auto& i : d.fp->code->inputs) if (i.coord >= 0) need(i.unit, i.cube, d.textures, 2);
         for (auto& i : d.fp->code->reads) need(i.unit, i.cube, d.textures, 2);
@@ -745,8 +767,10 @@ private:
             set_ = new_set(); set_key_ = key; std::vector<VkWriteDescriptorSet> w; VkDescriptorBufferInfo bi[4] = {{vu.first, 0, std::max(16u, (d.vp->code->default_uniforms * 4 + 15) & ~15u)}, {fu.first, 0, std::max(16u, (d.fp->code->default_uniforms * 4 + 15) & ~15u)}, {vm.first, 0, d.vp->code->blocks_size}, {fm.first, 0, d.fp->code->blocks_size}};
             for (u32 i = 0; i < 4; i++) { VkWriteDescriptorSet x{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; x.dstSet = set_; x.dstBinding = i < 2 ? i : spirv::VERTEX_MEMORY + i - 2; x.descriptorCount = 1; x.descriptorType = i < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC; x.pBufferInfo = &bi[i]; w.push_back(x); }
             for (u32 i = 0; i < units.size(); i++) { VkWriteDescriptorSet x{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; x.dstSet = set_; x.dstBinding = units[i]; x.descriptorCount = 1; x.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; x.pImageInfo = &ii[i]; w.push_back(x); }
+            VkDescriptorImageInfo pic{}; if (fed_) { pic = {{}, canvas_->im.v, VK_IMAGE_LAYOUT_GENERAL}; VkWriteDescriptorSet x{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; x.dstSet = set_; x.dstBinding = spirv::PICTURE; x.descriptorCount = 1; x.descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT; x.pImageInfo = &pic; w.push_back(x); }
             vkUpdateDescriptorSets(dev_, u32(w.size()), w.data(), 0, nullptr);
         }
+        if (fed_ && !ordered_ && d.fp->code->reads_colour) { VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_INPUT_ATTACHMENT_READ_BIT}; vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0, nullptr, 0, nullptr); }
         if (p != bound_pipeline_) { vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p); bound_pipeline_ = p; }
         u32 dyn[4] = {vu.second, fu.second, vm.second, fm.second}; vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 4, dyn);
         for (auto& [i, b] : vbs) vkCmdBindVertexBuffers(c, i, 1, &b.first, &b.second);
@@ -764,9 +788,9 @@ private:
     }
 
     Memory& mem_; std::function<void(const std::string&)> problem_; std::set<std::string> told_; std::string name_; void* lib_ = nullptr;
-    VkInstance inst_{}; VkPhysicalDevice phy_{}; VkDevice dev_{}; VkQueue queue_{}; VkCommandPool pool_{}; VkCommandBuffer cmd_[2]{}; VkRenderPass pass_[3][12]{}; VkDescriptorSetLayout set_layout_{}; VkPipelineLayout layout_{};
-    VkPhysicalDeviceMemoryProperties memory_{}; VkFormat depth_format_{}; VkDeviceSize ubo_align_ = 256; u32 ubo_max_ = 16384; float max_bias_ = 2; u32 samples_ok_ = 1; bool mirror_once_ = false; VkPipeline copy_[3][2]{}; u32 much_ = 0; bool filters32_ = false, filters1_ = false, blends32_ = false; VkSampler plain_{}; bool lines_ = false; VkPipeline far_[3]{}; VkRenderPass far_pass_{}; u32 far_ok_ = 0;
-    std::map<u32, Canvas> canvases_; std::map<std::array<u32, 4>, Deep> deeps_; std::map<std::array<u32, 4>, Rough> roughs_; std::map<std::array<u64, 2>, VkFramebuffer> frames_; std::map<std::array<u32, 4>, Cached> textures_; std::map<u64, VkSampler> samplers_; struct KeyHash { size_t operator()(const std::array<u64, 5>& k) const { u64 h = 0; for (u64 x : k) h = (h ^ x) * 0x9E3779B97F4A7C15ull, h ^= h >> 29; return size_t(h); } };
+    VkInstance inst_{}; VkPhysicalDevice phy_{}; VkDevice dev_{}; VkQueue queue_{}; VkCommandPool pool_{}; VkCommandBuffer cmd_[2]{}; static constexpr u32 FED = 12; VkRenderPass pass_[3][16]{}; VkDescriptorSetLayout set_layout_{}; VkPipelineLayout layout_{};
+    VkPhysicalDeviceMemoryProperties memory_{}; VkFormat depth_format_{}; VkDeviceSize ubo_align_ = 256; u32 ubo_max_ = 16384; float max_bias_ = 2; u32 samples_ok_ = 1; bool mirror_once_ = false, more_features_ = false; VkPipeline copy_[3][2]{}; u32 much_ = 0; bool filters32_ = false, filters1_ = false, blends32_ = false; VkSampler plain_{}; bool lines_ = false; VkPipeline far_[3]{}; VkRenderPass far_pass_{}; u32 far_ok_ = 0;
+    std::map<u32, Canvas> canvases_; std::map<std::array<u32, 4>, Deep> deeps_; std::map<std::array<u32, 4>, Rough> roughs_; std::map<std::array<u64, 3>, VkFramebuffer> frames_; std::map<std::array<u32, 4>, Cached> textures_; std::map<u64, VkSampler> samplers_; struct KeyHash { size_t operator()(const std::array<u64, 5>& k) const { u64 h = 0; for (u64 x : k) h = (h ^ x) * 0x9E3779B97F4A7C15ull, h ^= h >> 29; return size_t(h); } };
     std::unordered_map<Key, VkPipeline, KeyHash> pipelines_; std::unordered_set<Key, KeyHash> expected_; // the drawing thread's, and the program's thread's
     std::mutex work_lock_; std::condition_variable work_more_, work_done_; std::map<Key, Work> works_; std::map<u64, Module> modules_; std::deque<Work*> now_queue_, later_queue_; std::vector<std::thread> hands_; std::set<u64> listed_; size_t list_size_ = 0; bool quit_ = false, store_soon_ = false; std::atomic<u64> made_{0}, kept_{0}; u64 last_stored_ = 0;
     Batch batches_[BATCHES]; u32 now_ = 0; std::vector<VkCommandBuffer> ready_; static constexpr u32 PICTURES = BATCHES + 1; Shown pictures_[PICTURES], *best_ = nullptr; std::vector<u32> last_; u32 last_w_ = 0, last_h_ = 0; u64 last_n_ = 0; u32 picture_ = 0; u64 picture_n_ = 0, given_ = 0, then_[6]{}; std::atomic<u64> settled_{0}, draws_{0}, uploads_{0}, waited_{0}, making_{0}, scenes_{0}; std::mutex picture_lock_; std::atomic<bool> showing_{false}; VkPipelineCache cache_{}; std::string keep_file_; u64 last_made_ = 0; Buffer back_; bool flush_soon_ = false, for_vertices_ = false, keep_ = false;
