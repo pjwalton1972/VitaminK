@@ -3,6 +3,21 @@
 #include <set>
 
 namespace gxp {
+// Some programs read what's in the picture only to blend with it, in their last instruction, in one of the ways that graphics processors
+// do by themselves. They do it far faster, so it's left to them.
+static void leave_blending(Program& p) {
+    auto& c = p.primary; if (!p.reads_colour || p.result.type != 7 || p.result.reg || c.empty()) return;
+    const u64 MOVE = 0x50A10009A0000000ull; size_t at = c.size() - 1; const bool moved = c[at] == MOVE; if (moved) { if (!at) return; at--; } // O0 = PA0
+    const u32 hi = u32(c[at] >> 32), lo = u32(c[at]); if ((hi & 3) != (moved ? 2u : 1u)) return;
+    struct Way { u32 hi, lo; Program::Blend b; }; static const Way ways[] = { // from O0, and PA0 or SA0
+        {0x809080D8, 0x90000000, {true, 1, 4, 5}}, {0x809080C0, 0x90000000, {true, 1, 4, 1}}, {0x80908120, 0x90000000, {true, 1, 8, 9}}, {0x81900080, 0x90000000, {true, 1, 7, 0}}, {0x81900020, 0x60040000, {true, 3, 4, 1}}, {0x90800880, 0x90000000, {true, 1, 0, 1, 4}}}; // (the last leaves colours alone)
+    for (auto& w : ways) for (u32 bank : {2u, 3u}) {
+        const u32 want = w.lo >> 28 == 9 ? bank << 30 | 1u << 28 : 1u << 30 | bank << 28 | 0x40000; if ((hi & ~3u) != w.hi || lo != want) continue;
+        for (size_t i = 0; i < at; i++) { const u32 l = u32(c[i]), g = u32(c[i] >> 32); if (g >> 27 < 0x1E && ((l >> 30 == 1 && !(g >> 17 & 1)) || ((l >> 28 & 3) == 1 && !(g >> 16 & 1)))) return; } // it may use what it's read for more than that
+        c[at] = (MOVE & ~0xC0000000ull) | u64(bank) << 30; if (moved) c[at] = (c[at] & ~(3ull << 32)) | 2ull << 32;
+        p.blend = w.b; p.reads_colour = false; return;
+    }
+}
 Program parse(const u8* d, size_t size) {
     auto w = [&](size_t o) { return rd<u32>(d, size, o); };
     auto ptr = [&](size_t o) { return o + w(o); };  // offsets are from the field that holds them
@@ -79,6 +94,6 @@ Program parse(const u8* d, size_t size) {
     for (auto& i : p.inputs) if (i.coord >= 0 && i.unit < 16) textures.insert(u8(i.unit));
     for (auto& r : p.reads) if (r.unit < 16) textures.insert(u8(r.unit));
     p.textures_used.assign(textures.begin(), textures.end()); p.buffers_used.assign(buffers.begin(), buffers.end());
-    p.raw.assign(d, d + size); return p;
+    leave_blending(p); p.raw.assign(d, d + size); return p;
 }
 }

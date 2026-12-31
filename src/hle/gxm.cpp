@@ -141,6 +141,7 @@ static u32 create_fp(Env& e, u32, u32 id, u32, u32 /*smoothing: the scene decide
     f.id = gxm::hash(e.mem.host(f.header, f.code->size), f.code->size) ^ 0x66;
     if (blend) { const u8* b = e.mem.host(blend, 4); f.blend = true; f.mask = b[0]; f.color_func = b[1] & 15; f.alpha_func = b[1] >> 4; f.color_src = b[2] & 15; f.color_dst = b[2] >> 4; f.alpha_src = b[3] & 15; f.alpha_dst = b[3] >> 4;
         if ((f.color_func >= 4 && !f.color_src && !f.color_dst) || (f.alpha_func >= 4 && !f.alpha_src && !f.alpha_dst)) return BAD_VALUE; } // (the smaller or larger, of nothing and nothing)
+    if (const auto& own = f.code->blend; own.on) { f.blend = true; f.color_func = own.func; f.color_src = own.src; f.color_dst = own.dst; f.alpha_func = 1; f.alpha_src = own.alpha_src; f.alpha_dst = 0; }
     u32 handle = G.handle(e); G.fps[handle] = f; out.write(e, handle); return 0;
 }
 template <class M> static u32 release(Env& e, M& m, u32 h) { auto it = m.find(h); if (it == m.end()) return BAD_VALUE; if (!--it->second.refs) { if (G.renderer) G.renderer->settle(); // (it may still be wanted)

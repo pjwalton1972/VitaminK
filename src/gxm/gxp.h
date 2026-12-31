@@ -22,6 +22,7 @@ struct Input {
 struct Program {
     static constexpr u32 DEFAULT_UNIFORMS = 14, LITERALS = 19, OWN_MEMORY = 18, NOWHERE = 0xFFFF; // the last: for a buffer whose contents, not address, are in registers
     bool fragment; u32 size, flags; Bytes raw;      // (as it was given)
+    struct Blend { bool on = false; u8 func = 0, src = 0, dst = 0, alpha_src = 1; } blend; // what it did for itself at its end, where the hardware can do that instead. (The values are SceGxm's.)
     bool reads_colour = false;                      // it starts with what's already in the picture there, in the output registers
     std::vector<Parameter> parameters; std::vector<Container> containers; std::vector<Literal> literals; std::vector<Input> inputs;
     std::vector<u64> primary, secondary;
