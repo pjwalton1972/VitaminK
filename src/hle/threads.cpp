@@ -56,6 +56,7 @@ static u32 set_priority(Env& e, u32 uid, u32 prio) {
     Thread* t = K.thread(uid); if (!t) return err::UNKNOWN_THREAD_ID;
     t->priority = prio >= 0x10000000 ? 160 + int(prio - 0x10000100) : int(prio); return 0;
 }
+static constexpr u32 UNKNOWN_TIMER = 0x80028241;
 static u32 delay(Env& e, u32 us) { K.sleep_until(K.now() + us); return 0; }
 
 // Mutexes. The light ones keep their id in the first word of the program's own structure.
@@ -164,6 +165,13 @@ void register_threads(Hle& h) {
     h.add("859a24b1", "01414f0b", +[](Env& e) { return u32(K.current->priority); });
     h.add(T, "sceKernelExitDeleteThread", +[](Env& e, u32 s) -> u32 { K.exit_current(s, true); return 0; });
     h.add(T, "sceKernelChangeThreadPriority", set_priority);
+    h.add(T, "sceKernelChangeThreadPriority2", +[](Env& e, u32 uid, u32 prio) -> u32 { Thread* t = uid ? K.thread(uid) : K.current; if (!t) return err::UNKNOWN_THREAD_ID; const u32 was = u32(t->priority); if (u32 bad = set_priority(e, uid, prio)) return bad; return was; });
+    // Timers, as stopwatches: how long each has been going, in microseconds. (Nothing's set off when one gets anywhere yet.)
+    h.add(L, "sceKernelCreateTimer", +[](Env& e, u32, u32, u32) { u32 id = K.new_uid(); K.timers[id] = {}; return id; });
+    h.add(T, "sceKernelDeleteTimer", +[](Env& e, u32 id) { return K.timers.erase(id) ? 0u : UNKNOWN_TIMER; });
+    h.add(T, "sceKernelStartTimer", +[](Env& e, u32 id) -> u32 { auto t = K.timers.find(id); if (t == K.timers.end()) return UNKNOWN_TIMER; if (t->second.on) return 1; t->second = {true, t->second.so_far, K.now()}; return 0; });
+    h.add(T, "sceKernelStopTimer", +[](Env& e, u32 id) -> u32 { auto t = K.timers.find(id); if (t == K.timers.end()) return UNKNOWN_TIMER; if (!t->second.on) return 1; t->second.so_far += K.now() - t->second.from; t->second.on = false; return 0; });
+    h.add(T, "sceKernelGetTimerTimeWide", +[](Env& e, u32 id) -> u64 { auto t = K.timers.find(id); if (t == K.timers.end()) return u64(i64(i32(UNKNOWN_TIMER))); return t->second.so_far + (t->second.on ? K.now() - t->second.from : 0); });
     h.add(T, "sceKernelChangeThreadCpuAffinityMask", +[](Env& e, u32 id, u32 mask) -> u32 {
         Thread* t = K.thread(id); if (!t) return err::UNKNOWN_THREAD_ID;
         u32 old = t->affinity << 16; t->affinity = (mask >> 16) & 7; return old; });

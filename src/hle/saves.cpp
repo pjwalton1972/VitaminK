@@ -127,6 +127,13 @@ u32 result(Env& e, Ptr<u32> r) {
 
 void register_saves(Hle& h) {
     const char *U = "SceAppUtil", *C = "SceCommonDialog";
+    // How much the program may keep, as its param.sfo says, and how much it has. (In KB; no limit is given as 0.)
+    h.add(U, "sceAppUtilSaveDataGetQuota", +[](Env& e, Ptr<u32> room, Ptr<u32> used, u32) -> u32 {
+        if (!room || !used) return BAD_PARAM;
+        u32 most = 0; u64 all = 0; std::error_code ec;
+        try { auto w = e.vfs.resolve("app0:sce_sys/param.sfo"); Bytes d; if (!w.host.empty()) d = read_file(w.host.string()); else if (e.vfs.package && e.vfs.package->has(w.rel)) d = e.vfs.package->read(w.rel); if (!d.empty()) { auto s = parse_sfo(d); if (s.count("SAVEDATA_MAX_SIZE")) most = u32(std::stoul(s["SAVEDATA_MAX_SIZE"])); } } catch (const std::exception&) {}
+        if (auto w = e.vfs.resolve("savedata0:"); w.ok) for (auto i = fs::recursive_directory_iterator(w.host, ec), end = fs::recursive_directory_iterator(); !ec && i != end; i.increment(ec)) if (i->is_regular_file(ec)) all += (i->file_size(ec) + 1023) / 1024;
+        room.write(e, most); used.write(e, most ? u32(std::min<u64>(all, most)) : u32(all)); return 0; });
     h.add(U, "sceAppUtilSaveDataDataSave", save); h.add(U, "sceAppUtilSaveDataDataRemove", remove);
     h.add(U, "sceAppUtilSaveDataSlotGetParam", +[](Env& e, u32 id, u32 p, u32) -> u32 { if (!p) return BAD_PARAM; Bytes d; if (!read_slot(e, id, d)) return NO_SLOT; std::memcpy(e.mem.host(p, SLOT), d.data(), SLOT); return 0; });
     h.add(U, "sceAppUtilSaveDataSlotSetParam", +[](Env& e, u32 id, u32 p, u32) -> u32 { if (!p) return BAD_PARAM; Bytes d; if (!read_slot(e, id, d)) return NO_SLOT; write_slot(e, id, p, 0); return 0; });

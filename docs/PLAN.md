@@ -123,4 +123,5 @@ All built from source with vitasdk, and run through `vitamink`.
 | Uncharted: Golden Abyss (likewise) | Title, New Game, the opening scene and the first climb, lit as on the Vita. The checkpoint there loads again |
 | Ys: Memories of Celceta (likewise) | Title, New Game, the prologue and the first scenes in town, at 30 frames a second |
 | Persona 4 Golden (likewise) | Its films, title, New Game, the Velvet Room and the first day in Inaba, at 30 frames a second |
+| Steins;Gate (likewise) | Title, the prologue, menus, saving and loading its list of saves, at 60 frames a second |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |

@@ -12,10 +12,16 @@ constexpr u32 SIGNED_OUT = 0x8055050B;
 enum : u32 { NOT_IN_USE = 0x80020411, NOT_FINISHED = 0x80020410, NULL_PARAM = 0x80020402 };
 
 struct Trophies {
-    std::string id; std::set<u32> got; std::filesystem::path file; u32 context = 0; std::set<u32> handles;
+    std::string id; u32 total = 0; std::set<u32> got; std::filesystem::path file; u32 context = 0; std::set<u32> handles;
     void open(Env& e, const std::string& name) {
-        id = name; got.clear(); if (e.vfs.data.empty()) return;
+        id = name; got.clear(); total = 0; count(e); if (e.vfs.data.empty()) return;
         file = e.vfs.data / "trophies" / (id + ".txt"); std::ifstream f(file); u32 n; while (f >> n) got.insert(n);
+    }
+    // How many there are: each has a picture in the program's own list of them. Their names and kinds can't be read.
+    void count(Env& e) {
+        std::shared_ptr<Vfs::File> f; const std::string at = "app0:sce_sys/trophy/" + id + "/TROPHY.TRP"; if (e.vfs.open(at, 1, f) || !f) return;
+        std::string d(0x4000, 0); if (f->f) d.resize(fread(d.data(), 1, d.size(), f->f)); else d.assign(reinterpret_cast<const char*>(f->bytes.data()), std::min(d.size(), f->bytes.size()));
+        for (u32 n = 0; n < 128; n++) if (d.find(fmt("TROP%03u.PNG", n)) != d.npos) total = n + 1;
     }
     void save() { std::error_code ec; if (file.empty()) return; std::filesystem::create_directories(file.parent_path(), ec); std::ofstream f(file); for (u32 n : got) f << n << "\n"; }
 };
@@ -48,7 +54,13 @@ void register_np(Hle& h) {
         if (id > 127) return 0x8055160E;
         if (!t.got.insert(id).second) return 0x8055160F; // (which numbers mean what here is a guess)
         t.save(); logf(Log::Info, "trophy %u of %s", id, t.id.c_str()); return 0; });
-    h.add(T, "sceNpTrophyGetTrophyUnlockState", +[](Env& e, u32, u32, Ptr<u32> flags, Ptr<u32> n) { for (u32 i = 0; i < 4; i++) { u32 v = 0; for (u32 k = 0; k < 32; k++) v |= u32(trophies(e).got.count(i * 32 + k)) << k; flags.write(e, v, i); } if (n) n.write(e, 128); return 0u; });
+    h.add(T, "sceNpTrophyGetGameInfo", +[](Env& e, u32 c, u32, Ptr<u32> about, Ptr<u32> so_far) -> u32 {
+        Trophies& t = trophies(e); if (!t.context || c != t.context) return 0x80551607;
+        const u32 all = std::max(t.total, u32(t.got.size())), got = u32(t.got.size());
+        if (about) { std::memset(e.mem.host(about.addr + 4, 1176), 0, 1176); about.write(e, all, 2); about.write(e, all, 6); std::memcpy(e.mem.host(about.addr + 28, 128), t.id.c_str(), std::min<size_t>(t.id.size(), 127)); }
+        if (so_far) { const u32 v[6] = {got, 0, 0, 0, got, all ? got * 100 / all : 0}; for (u32 i = 0; i < 6; i++) so_far.write(e, v[i], i + 1); }
+        return 0; });
+    h.add(T, "sceNpTrophyGetTrophyUnlockState", +[](Env& e, u32, u32, Ptr<u32> flags, Ptr<u32> n) { for (u32 i = 0; i < 4; i++) { u32 v = 0; for (u32 k = 0; k < 32; k++) v |= u32(trophies(e).got.count(i * 32 + k)) << k; flags.write(e, v, i); } if (n) n.write(e, trophies(e).total ? trophies(e).total : 128); return 0u; });
 
     h.add(C, "sceNetCheckDialogInit", +[](Env&, u32 p) -> u32 { if (!p) return NULL_PARAM; quick[0] = 2; return 0; }); h.add(C, "sceNpTrophySetupDialogInit", +[](Env&, u32 p) -> u32 { if (!p) return NULL_PARAM; quick[1] = 2; return 0; });
     h.add(C, "sceNetCheckDialogGetStatus", +[](Env&) { return quick[0]; }); h.add(C, "sceNpTrophySetupDialogGetStatus", +[](Env&) { return quick[1]; });

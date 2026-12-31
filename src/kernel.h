@@ -99,6 +99,7 @@ public:
     u32 new_uid() { return next_uid_ += 2; }
     std::map<u32, std::unique_ptr<Thread>> threads;
     std::map<u32, Mutex> mutexes; std::map<u32, Sema> semas; std::map<u32, EventFlag> flags;
+    struct Timer { bool on = false; u64 so_far = 0, from = 0; }; std::map<u32, Timer> timers;
     std::map<u32, Cond> conds; std::map<u32, MsgPipe> pipes; std::map<u32, MemBlock> blocks;
     Memory& mem; Cpu& cpu; Linker& linker;
 private:
