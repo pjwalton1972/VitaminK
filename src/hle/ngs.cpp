@@ -41,9 +41,9 @@ struct Atrac {
 struct Player {
     int buffer = 0; u32 at = 0; int loops = 0; bool done = false, fresh = true; double phase = 0;
     std::vector<float> ready; size_t used = 0;          // stereo, at the sound's own rate
-    int history[2][4]{}; Atrac atrac; std::vector<i16> pcm;
+    int history[2][4]{}; Atrac atrac; std::vector<i16> pcm; Bytes carry; // carry: the start of a piece of ATRAC9 that goes on in the next buffer
     u32 eaten = 0, made = 0; int point = 0; float into = 0, level = 1, fell_from = -1, fell = 0; // bytes used and samples made; where its envelope is, and its release
-    void reset() { eaten = made = 0; point = 0; into = 0; level = 1; fell_from = -1; fell = 0; buffer = 0; at = 0; loops = 0; done = false; fresh = true; phase = 0; ready.clear(); used = 0; std::memset(history, 0, sizeof history); atrac.close(); }
+    void reset() { eaten = made = 0; point = 0; into = 0; level = 1; fell_from = -1; fell = 0; buffer = 0; at = 0; loops = 0; done = false; fresh = true; phase = 0; ready.clear(); used = 0; std::memset(history, 0, sizeof history); carry.clear(); atrac.close(); }
 };
 
 // A room, described the way that I3DL2 and EAX do it: levels in hundredths of a decibel, times in seconds.
@@ -127,13 +127,15 @@ bool more(Env& e, Voice& v, u32 p, bool at9) {
         int left = map(0), right = map(1); u32 piece = 0; int frames = 0; std::vector<float> in;
         if (data && at9) {
             if (!s.atrac.open(e.mem.read<u32>(p + 92))) { e.problem("sound: ATRAC9 with settings that aren't understood"); s.done = true; return false; }
-            piece = u32(s.atrac.info.superframeSize); if (s.at + piece <= bytes) {
-                const int ch = s.atrac.info.channels, each = s.atrac.info.frameSamples; int n = s.atrac.info.framesInSuperframe; s.pcm.assign(size_t(n * each * ch), 0); const u8* from = e.mem.host(data + s.at, piece); u32 used = 0;
-                for (int k = 0; k < n; k++) { int took = 0; if (Atrac9Decode(s.atrac.h, from + used, &s.pcm[size_t(k * each * ch)], &took)) { e.problem("sound: some ATRAC9 couldn't be decoded"); break; } used += u32(took); if (used >= piece) break; }
-                frames = n * each; int skip = s.at ? 0 : e.mem.read<i16>(b + 12), drop = s.at + piece * 2 > bytes ? e.mem.read<i16>(b + 14) : 0;
+            const u32 whole = u32(s.atrac.info.superframeSize), had = u32(s.carry.size()), rest = bytes - std::min(bytes, s.at); piece = whole - std::min(whole, had); if (piece && piece <= rest) {
+                const int ch = s.atrac.info.channels, each = s.atrac.info.frameSamples; int n = s.atrac.info.framesInSuperframe; s.pcm.assign(size_t(n * each * ch), 0); const u8* from = e.mem.host(data + s.at, piece); u32 used = 0; if (had) { s.carry.insert(s.carry.end(), from, from + piece); from = s.carry.data(); }
+                for (int k = 0; k < n; k++) { int took = 0; if (Atrac9Decode(s.atrac.h, from + used, &s.pcm[size_t(k * each * ch)], &took)) { e.problem("sound: some ATRAC9 couldn't be decoded"); s.atrac.close(); break; } // (start afresh: what it remembers may be wrong now)
+                     used += u32(took); if (used >= whole) break; }
+                s.carry.clear();
+                frames = n * each; const bool last = rest < piece + whole && (rest == piece || next < 0); int skip = s.at || had ? 0 : e.mem.read<i16>(b + 12), drop = last ? e.mem.read<i16>(b + 14) : 0;
                 skip = std::clamp(skip, 0, frames); drop = std::clamp(drop, 0, frames - skip); frames -= skip + drop; in.resize(size_t(frames) * 2);
                 for (int i = 0; i < frames; i++) { const i16* q = &s.pcm[size_t((i + skip) * ch)]; in[size_t(i) * 2] = float(q[std::min(left, ch - 1)]) / 32768; in[size_t(i) * 2 + 1] = float(q[std::min(right, ch - 1)]) / 32768; }
-            } else piece = 0;
+            } else { if (rest && next >= 0 && s.loops >= repeat && repeat >= 0) { const u8* from = e.mem.host(data + s.at, rest); s.carry.insert(s.carry.end(), from, from + rest); s.eaten += rest; } else s.carry.clear(); piece = 0; }
         } else if (data) {
             bool packed = e.mem.read<u8>(p + 79) != 0; piece = std::min(packed ? 16u * u32(channels) : 2048u * u32(channels), bytes - std::min(bytes, s.at)); if (packed && piece < 16 * u32(channels)) piece = 0;
             if (!packed) piece &= ~(2u * u32(channels) - 1);

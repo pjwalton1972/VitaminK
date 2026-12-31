@@ -8,7 +8,7 @@
 
 namespace film {
 struct Info { bool video = false, audio = false; u32 width = 0, height = 0, rate = 0, channels = 0; u64 length_ms = 0; };
-struct Picture { i64 at_us = 0; Bytes data; };             // brightness, then the two colours by turns at half the size: width x height x 1.5 bytes
+struct Picture { i64 at_us = 0; Bytes data; u32 width = 0, height = 0; };             // brightness, then the two colours by turns at half the size: width x height x 1.5 bytes
 struct Sound { i64 at_us = 0; std::vector<i16> data; };    // all channels, by turns
 class Player {
 public:
@@ -34,4 +34,17 @@ public:
     virtual Got take(Picture* p, Sound* s) = 0;
 };
 std::unique_ptr<Decoder> make_decoder(const Track& t);     // throws Error
+
+// A film's streams piece by piece, as they're stored, for programs that do the rest themselves.
+struct Piece { bool video = false, key = false; i64 at_us = 0; u64 pos = 0; u32 size = 0; };
+class Pieces {
+public:
+    virtual ~Pieces() = default;
+    virtual const Info& info() const = 0;
+    virtual const Track& track(bool video) const = 0;
+    virtual const std::vector<Piece>& all() const = 0;     // in the file's order
+    virtual Bytes get(const Piece& p) = 0;                 // pictures come with the marks between their parts that decoders look for
+};
+bool picture_size(const Bytes& sps, u32& w, u32& h);    // from what comes before the pictures
+std::unique_ptr<Pieces> take_apart(std::shared_ptr<Vfs::File> f); // throws Error
 }

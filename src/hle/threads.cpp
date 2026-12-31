@@ -160,6 +160,8 @@ void register_threads(Hle& h) {
     h.add(T, "sceKernelGetThreadTLSAddr", get_tls);
     h.add(T, "sceKernelDeleteThread", delete_thread);
     h.add("SceThreadmgrCoredumpTime", "sceKernelExitThread", +[](Env& e, u32 s) -> u32 { K.exit_current(s, false); return 0; });
+    h.add("859a24b1", "0c8a38e1", +[](Env& e, u32 s) -> u32 { K.exit_current(s, false); return 0; }); // the same two, where programs made with the first kits look for them
+    h.add("859a24b1", "01414f0b", +[](Env& e) { return u32(K.current->priority); });
     h.add(T, "sceKernelExitDeleteThread", +[](Env& e, u32 s) -> u32 { K.exit_current(s, true); return 0; });
     h.add(T, "sceKernelChangeThreadPriority", set_priority);
     h.add(T, "sceKernelChangeThreadCpuAffinityMask", +[](Env& e, u32 id, u32 mask) -> u32 {
@@ -216,11 +218,12 @@ void register_threads(Hle& h) {
         auto it = K.semas.find(id); if (it == K.semas.end()) return err::UNKNOWN_SEMA_ID;
         std::string n = it->second.name.substr(0, 31); std::memset(e.mem.host(p.addr + 4, 0x34), 0, 0x34); p.write(e, id, 1); std::memcpy(e.mem.host(p.addr + 8, 32), n.c_str(), n.size());
         p.write(e, u32(it->second.init), 11); p.write(e, u32(it->second.count), 12); p.write(e, u32(it->second.max), 13); return 0; });
-    h.add(L, "sceKernelCreateSema", create_sema);
+    h.add(L, "sceKernelCreateSema sceKernelCreateSema_16XX", create_sema);
     h.add(L, "sceKernelWaitSema sceKernelWaitSemaCB", +[](Env& e, u32 id, i32 n, u32 t) { return take_sema(e, id, n, t, false); });
     h.add(T, "sceKernelPollSema", +[](Env& e, u32 id, i32 n) { return take_sema(e, id, n, 0, true); });
     h.add(T, "sceKernelSignalSema", signal_sema);
     h.add(T, "sceKernelOpenSema", +[](Env& e, Str n) -> u32 { const std::string s = n.get(e); for (auto& [id, x] : K.semas) if (x.name == s) return id; return err::UNKNOWN_SEMA_ID; });
+    h.add(T, "sceKernelCloseMutex", +[](Env& e, u32 id) -> u32 { return K.mutexes.count(id) ? 0u : u32(err::UNKNOWN_MUTEX_ID); });
     h.add(T, "sceKernelCloseSema", +[](Env& e, u32 id) -> u32 { return K.semas.count(id) ? 0u : u32(err::UNKNOWN_SEMA_ID); });
     h.add(T, "sceKernelDeleteSema", +[](Env& e, u32 id) -> u32 { if (!K.semas.erase(id)) return err::UNKNOWN_SEMA_ID; K.wake_deleted(id); return 0; });
 

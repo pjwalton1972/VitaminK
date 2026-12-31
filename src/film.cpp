@@ -85,7 +85,7 @@ struct Lane {
     Stream s; bool on = false; std::thread worker; std::mutex m; std::condition_variable change; std::deque<Picture> pictures; std::deque<Sound> sounds; bool quit = false, done = false;
     size_t ready() const { return s.track.video ? pictures.size() : sounds.size(); }
 };
-class Mp4 final : public Player {
+class Mp4 final : public Player, public Pieces {
 public:
     explicit Mp4(std::shared_ptr<Vfs::File> f) : file_(std::move(f)) {
         u64 at = 0, size = file_->info.size; Bytes moov;
@@ -107,6 +107,11 @@ public:
     }
     ~Mp4() override { halt(); }
     const Info& info() const override { return info_; }
+    const Track& track(bool video) const override { return lane_[video ? 0 : 1].s.track; }
+    const std::vector<Piece>& all() const override {
+        if (pieces_.empty()) { for (int i = 0; i < 2; i++) for (auto& x : lane_[i].s.samples) pieces_.push_back({!i, x.key, x.at, x.pos, x.size}); std::stable_sort(pieces_.begin(), pieces_.end(), [](auto& a, auto& b) { return a.pos < b.pos; }); }
+        return pieces_; }
+    Bytes get(const Piece& p) override { Bytes b; pack(lane_[p.video ? 0 : 1].s, {p.pos, p.size, p.at_us, p.key}, p.key, b); return b; }
     void enable(bool video, bool audio) override { lane_[0].on = video && info_.video; lane_[1].on = audio && info_.audio; }
     void start(i64 from, bool looping) override {
         halt(); looping_ = looping;
@@ -174,7 +179,7 @@ private:
         if (key) { out = s.track.sps; out.insert(out.end(), s.track.pps.begin(), s.track.pps.end()); }
         for (size_t at = 0; at + s.length_size <= raw.size();) { size_t n = 0; for (u32 i = 0; i < s.length_size; i++) n = n << 8 | raw[at++]; n = std::min(n, raw.size() - at); out.insert(out.end(), {0, 0, 0, 1}); out.insert(out.end(), raw.begin() + long(at), raw.begin() + long(at + n)); at += n; }
     }
-    std::shared_ptr<Vfs::File> file_; std::mutex file_lock_, trouble_lock_; std::string trouble_; Lane lane_[2]; Info info_; i64 length_ = 0; std::atomic<bool> looping_{false}; bool failed_ = false;
+    std::shared_ptr<Vfs::File> file_; std::mutex file_lock_, trouble_lock_; std::string trouble_; Lane lane_[2]; Info info_; i64 length_ = 0; std::atomic<bool> looping_{false}; bool failed_ = false; mutable std::vector<Piece> pieces_;
 };
 
 #ifndef __ANDROID__
@@ -217,7 +222,7 @@ public:
         i64 at = last_; if (!times_.empty()) { at = *times_.begin(); times_.erase(times_.begin()); } last_ = at; // they come out in the order they're shown
         if (t_.video) {
             const u32 w = t_.width, h = t_.height; if (u32(f_->width) < w || u32(f_->height) < h || (f_->format != 0 && f_->format != 12)) throw Error("this film's pictures are of a kind we don't handle");
-            p->at_us = at; p->data.resize(size_t(w) * h * 3 / 2); u8* o = p->data.data();
+            p->at_us = at; p->width = w; p->height = h; p->data.resize(size_t(w) * h * 3 / 2); u8* o = p->data.data();
             for (u32 y = 0; y < h; y++, o += w) std::memcpy(o, f_->data[0] + ptrdiff_t(y) * f_->line[0], w);
             for (u32 y = 0; y < h / 2; y++, o += w) { const u8 *u = f_->data[1] + ptrdiff_t(y) * f_->line[1], *v = f_->data[2] + ptrdiff_t(y) * f_->line[2]; for (u32 x = 0; x < w / 2; x++) { o[x * 2] = u[x]; o[x * 2 + 1] = v[x]; } }
         } else {
@@ -256,7 +261,7 @@ public:
         if (any && from) {
             from += b.offset; const size_t have = size_t(b.size);
             if (t_.video) {
-                const u32 w = t_.width, h = t_.height; p->at_us = b.presentationTimeUs; p->data.assign(size_t(w) * h * 3 / 2, 128); u8* o = p->data.data(); const bool planar = colours_ == 19 || colours_ == 20;
+                const u32 w = t_.width, h = t_.height; p->at_us = b.presentationTimeUs; p->width = w; p->height = h; p->data.assign(size_t(w) * h * 3 / 2, 128); u8* o = p->data.data(); const bool planar = colours_ == 19 || colours_ == 20;
                 if (planes_[0].across) { // it says where everything is
                     for (u32 k = 0; k < 3; k++) { const Plane& q = planes_[k]; const u32 pw = k ? w / 2 : w, ph = k ? h / 2 : h; if (q.at + u64(q.down) * (ph - 1) + u64(q.across) * (pw - 1) >= room) { bad = "this device's decoder gives smaller pictures than it says"; break; }
                         for (u32 y = 0; y < ph; y++) { const u8* in = from + q.at + size_t(q.down) * y; if (!k) { if (q.across == 1) std::memcpy(o + size_t(y) * w, in, w); else for (u32 x = 0; x < w; x++) o[size_t(y) * w + x] = in[x * q.across]; } else { u8* to = o + size_t(w) * h + size_t(y) * w + k - 1; for (u32 x = 0; x < pw; x++) to[x * 2] = in[x * q.across]; } } }
@@ -289,6 +294,22 @@ private:
 #endif
 }
 std::unique_ptr<Player> open(std::shared_ptr<Vfs::File> f) { return std::make_unique<Mp4>(std::move(f)); }
+bool picture_size(const Bytes& sps, u32& w, u32& h) {
+    Bytes b; for (size_t i = 5; i < sps.size(); i++) if (!(i > 6 && sps[i] == 3 && !sps[i - 1] && !sps[i - 2])) b.push_back(sps[i]); // after the mark and the kind, without the bytes that only keep marks from appearing by chance
+    size_t at = 24; auto bit = [&] { const u32 v = at / 8 < b.size() ? b[at / 8] >> (7 - at % 8) & 1 : 0; at++; return v; }; auto bits = [&](u32 n) { u32 v = 0; while (n--) v = v << 1 | bit(); return v; };
+    auto ue = [&] { u32 z = 0; while (z < 31 && at / 8 < b.size() && !bit()) z++; return (1u << z) - 1 + bits(z); }; auto se = [&] { const u32 v = ue(); return v & 1 ? i32(v / 2 + 1) : -i32(v / 2); };
+    if (b.size() < 5) return false;
+    const u32 profile = b[0]; u32 chroma = 1; ue();
+    if (profile == 100 || profile == 110 || profile == 122 || profile == 244 || profile == 44 || profile == 83 || profile == 86 || profile == 118 || profile == 128) {
+        chroma = ue(); if (chroma == 3) bit(); ue(); ue(); bit();
+        if (bit()) for (u32 i = 0; i < (chroma == 3 ? 12u : 8u); i++) if (bit()) { i32 last = 8, next = 8; for (u32 j = 0; j < (i < 6 ? 16u : 64u); j++) { if (next) next = (last + se() + 256) % 256; last = next ? next : last; } }
+    }
+    ue(); const u32 order = ue(); if (!order) ue(); else if (order == 1) { bit(); se(); se(); u32 n = ue(); while (n-- && at / 8 < b.size()) se(); }
+    ue(); bit(); w = (ue() + 1) * 16; const u32 rows = ue() + 1, whole = bit(); h = rows * 16 * (2 - whole); if (!whole) bit();
+    bit(); if (bit()) { const u32 l = ue(), r = ue(), t = ue(), d = ue(), ux = chroma == 1 || chroma == 2 ? 2 : 1, uy = (chroma == 1 ? 2 : 1) * (2 - whole); if ((l + r) * ux >= w || (t + d) * uy >= h) return false; w -= (l + r) * ux; h -= (t + d) * uy; }
+    return at / 8 <= b.size() && w >= 16 && h >= 16 && w <= 4096 && h <= 4096;
+}
+std::unique_ptr<Pieces> take_apart(std::shared_ptr<Vfs::File> f) { return std::make_unique<Mp4>(std::move(f)); }
 std::unique_ptr<Decoder> make_decoder(const Track& t) {
 #ifdef __ANDROID__
     return std::make_unique<Device>(t);

@@ -148,7 +148,7 @@ std::vector<std::string> Linker::wants(const Module& m) const {
 void Linker::link(Module& m) {
     for (auto& [list, imp] : variables_wanted_[&m]) {
         u32 t = list, end = t + (mem.read<u32>(t) >> 4), at = variable(imp);
-        for (t += 4; t + 8 <= end; t += 8) { u32 a2 = mem.read<u32>(t); if ((a2 & 15) != 1) throw Error("a variable wanted in a way that isn't known"); apply(m, a2 >> 8 & 255, a2 >> 16 & 15, mem.read<u32>(t + 4), at); }
+        for (t += 4; t + 8 <= end; t += 8) { u32 a2 = mem.read<u32>(t); if ((a2 & 15) != 1) throw Error("a variable wanted in a way that isn't known"); apply(m, a2 >> 8 & 255, a2 >> 4 & 15, mem.read<u32>(t + 4), at + (a2 >> 16)); } // the high half is how far into the variable
     }
     variables_wanted_.erase(&m);
     for (auto& [stub, imp] : pending_[&m]) {

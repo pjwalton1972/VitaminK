@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gxp.h"
+#include <set>
 
 namespace gxp {
 Program parse(const u8* d, size_t size) {
@@ -37,6 +38,7 @@ Program parse(const u8* d, size_t size) {
         if (k.index == Program::OWN_MEMORY) continue; // where its lists are kept while it runs: ours are kept elsewhere
         if (k.index == Program::DEFAULT_UNIFORMS) k.size = p.default_uniforms * 4;
         else for (auto& q : p.parameters) if (q.category == Parameter::UniformBuffer && q.resource == k.index) k.size = q.array;
+        if (!k.size && k.index < Program::DEFAULT_UNIFORMS) continue; // the first kits' compiler always lists 2 and 3, though there may be no such thing
         if (!k.size || k.size > 1 << 20) throw Error("a shader's uniform buffer isn't described");
         p.blocks_size += (k.size + 15) & ~15u; p.blocks.push_back(k);
     }
@@ -68,6 +70,11 @@ Program parse(const u8* d, size_t size) {
         o.psize = take(p.varyings_out & 0x100, 1);
         o.total = p.varyings_out >> 24;
     }
+    std::set<u8> textures, buffers; // (`inputs` and `reads` are there in case one has no name)
+    for (auto& q : p.parameters) { if (q.category == Parameter::Sampler && q.resource < 16) textures.insert(u8(q.resource)); if (q.category == Parameter::UniformBuffer && q.resource < Program::DEFAULT_UNIFORMS) buffers.insert(u8(q.resource)); }
+    for (auto& i : p.inputs) if (i.coord >= 0 && i.unit < 16) textures.insert(u8(i.unit));
+    for (auto& r : p.reads) if (r.unit < 16) textures.insert(u8(r.unit));
+    p.textures_used.assign(textures.begin(), textures.end()); p.buffers_used.assign(buffers.begin(), buffers.end());
     p.raw.assign(d, d + size); return p;
 }
 }

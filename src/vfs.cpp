@@ -70,7 +70,7 @@ u32 Vfs::stat(const std::string& path, FileInfo& o) {
 u32 Vfs::open(const std::string& path, u32 flags, std::shared_ptr<File>& out) {
     auto f = std::make_shared<File>();
     f->readable = flags & 1; f->writable = flags & 2;
-    if (path.compare(0, 4, "tty0") == 0) { f->tty = true; out = f; return 0; }
+    if (path.compare(0, 4, "tty0") == 0 || path.compare(0, 4, "tty1") == 0) { f->tty = true; out = f; return 0; }
     Where w = resolve(path);
     if (!w.ok) return io_error(ENODEV);
     FileInfo i; u32 r = stat(path, i);

@@ -37,7 +37,7 @@ Thread* Kernel::create_thread(const std::string& name, u32 entry, int prio, u32 
     u32 tls_size = 0x1000 + (mod ? mod->tls_memsz : 0);
     t->tls_block = mem.allocate(tls_size, "thread storage");
     if (!t->tls_block) { mem.release(t->stack); error = err::NO_MEMORY; return nullptr; }
-    if (mod && mod->tls_filesz) std::memcpy(mem.host(t->tls_block + 0x808, mod->tls_filesz), mem.host(mod->tls_start, mod->tls_filesz), mod->tls_filesz);
+    if (mod && mod->tls_filesz) std::memcpy(mem.host(t->tls_block + 0x800, mod->tls_filesz), mem.host(mod->tls_start, mod->tls_filesz), mod->tls_filesz);
     return (threads[t->uid] = std::move(t)).get();
 }
 

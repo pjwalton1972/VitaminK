@@ -24,6 +24,8 @@ void register_services(Hle& h) {
         default: return 0x80100600; } });
     // Only system programs may ask this, and some libraries use it to tell whether they're in one.
     h.add("SceAppMgrUser", "sceAppMgrGetBudgetInfo", +[](Env&) { return 0x80800003u; });
+    h.add("SceAppMgrUser", "_sceAppMgrGetAppState", +[](Env& e, u32 p, u32 n, u32) { if (!p || n < 12 || n > 0x80) return 0x80800003u; std::memset(e.mem.host(p, n), 0, n); return 0u; }); // nothing waiting, and nothing in front of it
+    h.add("SceAppMgrUser", "sceAppMgrReceiveSystemEvent", +[](Env&, u32) { return 0x80802013u; });
     h.add("SceAppMgrUser", "sceAppMgrReceiveEventNum", +[](Env& e, Ptr<u32> n) { if (n) n.write(e, 0); return 0u; });
     h.add("SceAppMgrUser", "sceAppMgrLoadExec", +[](Env& e, Str path, Ptr<u32> args, u32) -> u32 { // doesn't return, if it's there
         std::string p = path.get(e); if (size_t i = p.find(':'); i != p.npos) { if (p.compare(0, 5, "app0:")) return 0x80802013; p.erase(0, i + 1); }

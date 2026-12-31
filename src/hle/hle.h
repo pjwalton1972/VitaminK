@@ -40,7 +40,7 @@ struct Env {
     std::string next; std::vector<std::string> next_args; // the program that this one wants run in its place
     std::string output;                // what the program has printed
     bool echo = true;
-    std::shared_ptr<Gxm> gxm; std::shared_ptr<void> gestures, net, fonts, overlays, ngs, saves, trophies, films, fibers;
+    std::shared_ptr<Gxm> gxm; std::shared_ptr<void> gestures, net, fonts, overlays, ngs, saves, trophies, films, reels, fibers;
     Dialog dialog; std::function<void(const Dialog&)> on_dialog;
     std::string open_page;             // a web address the program wants shown
     std::map<std::string, u64> problems; // things that couldn't be done properly, for people to read
@@ -63,7 +63,8 @@ struct Str { u32 addr = 0; std::string get(Env& e) const { return addr ? e.mem.c
 class Args {
 public:
     explicit Args(Env& e) : e_(e) {}
-    u32 word() { u32 i = n_++; return i < 4 ? e_.cpu.regs()[i] : e_.mem.read<u32>(e_.cpu.regs()[13] + (i - 4) * 4); }
+    Args(Env& e, u32 list) : e_(e), list_(list) {}   // a va_list: everything's in memory, one after another
+    u32 word() { u32 i = n_++; if (list_) return e_.mem.read<u32>(list_ + i * 4); return i < 4 ? e_.cpu.regs()[i] : e_.mem.read<u32>(e_.cpu.regs()[13] + (i - 4) * 4); }
     u64 dword() { n_ += n_ & 1; u64 lo = word(); return lo | u64(word()) << 32; }
     template <class T> T next() {
         if constexpr (std::is_same_v<T, float>) { float f; std::memcpy(&f, &e_.cpu.vfp()[f_++], 4); return f; }
@@ -73,7 +74,7 @@ public:
         else return T(word());
     }
 private:
-    Env& e_; u32 n_ = 0, f_ = 0;
+    Env& e_; u32 n_ = 0, f_ = 0, list_ = 0;
 };
 
 class Hle {
@@ -116,5 +117,5 @@ private:
 
 std::string guest_format(Env& e, const std::string& f, Args a); // printf, reading guest arguments
 
-void register_threads(Hle&); void register_system(Hle&); void register_io(Hle&); void register_devices(Hle&); void register_rtc(Hle&); void register_http(Hle&); void register_fios(Hle&); void register_ngs(Hle&); void register_saves(Hle&); void register_np(Hle&); void register_films(Hle&); void register_gestures(Hle&); void register_fibers(Hle&);
+void register_reels(Hle&); void register_threads(Hle&); void register_system(Hle&); void register_io(Hle&); void register_devices(Hle&); void register_rtc(Hle&); void register_http(Hle&); void register_fios(Hle&); void register_ngs(Hle&); void register_saves(Hle&); void register_np(Hle&); void register_films(Hle&); void register_gestures(Hle&); void register_fibers(Hle&);
 void register_audio(Hle&); void register_services(Hle&); void register_gxm(Hle&); void register_dialogs(Hle&); void register_net(Hle&); void register_fonts(Hle&);

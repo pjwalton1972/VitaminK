@@ -7,7 +7,8 @@ namespace gxm {
 u32 bits_per_pixel(u32 b) {
     switch (b) {
     case U8: case S8: case P8: case UBC2: case UBC3: case UBC5: case SBC5: return 8;
-    case UBC1: case UBC4: case SBC4: case P4: return 4;
+    case UBC1: case UBC4: case SBC4: case P4: case PVRT4: case PVRTII4: return 4;
+    case PVRT2: case PVRTII2: return 2;
     case U4444: case U8332: case U1555: case U565: case S556: case U88: case S88: case U16: case S16: case F16: return 16;
     case U888: case S888: return 24;
     case U8888: case S8888: case U2101010: case U1616: case S1616: case F1616: case F32: case F32M: case U2F10: case SE5M9: case F111110: case X8U24: return 32;
@@ -16,7 +17,8 @@ u32 bits_per_pixel(u32 b) {
     default: return 0;
     }
 }
-static bool blocks(u32 b) { return b >= UBC1 && b <= SBC5; }
+static bool blocks(u32 b) { return b >= PVRT2 && b <= SBC5; }
+static u32 block_width(u32 b) { return b == PVRT2 || b == PVRTII2 ? 8 : 4; } // (they're all 4 high)
 static u32 pow2(u32 v) { u32 p = 1; while (p < v) p <<= 1; return p; }
 // As a real Vita has them (tests/graphics). Swizzled textures that aren't powers of two across are kept as if they were, and each level is half of that.
 static u32 row_pixels(const Texture& t, u32 w, u32 n) {
@@ -29,7 +31,7 @@ std::vector<Level> levels(const Texture& t) {
     u32 b = bits_per_pixel(t.base()), W = t.width(), H = t.height(), at = 0; std::vector<Level> r; if (!b) return r;
     for (u32 n = 0; n < t.mips() && (!n || W >> n || H >> n); n++) {
         u32 w = std::max(1u, W >> n), h = std::max(1u, H >> n), row = row_pixels(t, w, n), rows = column_pixels(t, h, n);
-        u32 bytes = t.type() == Texture::LinearStrided ? t.stride() * h : blocks(t.base()) ? (row + 3) / 4 * ((rows + 3) / 4) * b * 2 : u32((u64(row) * rows * b + 7) / 8);
+        u32 bytes = t.type() == Texture::LinearStrided ? t.stride() * h : blocks(t.base()) ? (row + block_width(t.base()) - 1) / block_width(t.base()) * ((rows + 3) / 4) * (b * block_width(t.base()) / 2) : u32((u64(row) * rows * b + 7) / 8);
         r.push_back({w, h, at, bytes});
         at += t.type() == Texture::Linear && !blocks(t.base()) ? u32((u64(pow2(W) >> n ? pow2(W) >> n : 1) * std::max(1u, pow2(H) >> n) * b + 7) / 8) : bytes; // (room for a power of two, though its rows are only as long as they need)
     }
@@ -98,11 +100,68 @@ static void colour_block(const u8* p, bool four, u32 (&o)[16]) {
     else { c[2] = rgba((a[0] + b[0] + 1) / 2, (a[1] + b[1] + 1) / 2, (a[2] + b[2] + 1) / 2, 255); c[3] = 0; }
     for (int i = 0; i < 16; i++) o[i] = c[bits >> (i * 2) & 3];
 }
+// PowerVR's own compression, in both its versions, written from Khronos's Data Format Specification. Each block has two colours, and says how
+// much of each a dot has. The colours are blended across from block to block, so what's between the middles of four blocks needs all four.
+struct Powervr { i32 a[4], b[4]; bool hard; };          // the two colours: red, green and blue out of 31, alpha out of 15
+static Powervr powervr_colours(u32 c, bool second) {
+    auto five = [](u32 v, u32 n) { return i32(n == 5 ? v & 31 : n == 4 ? (v & 15) << 1 | (v >> 3 & 1) : (v & 7) << 2 | (v >> 1 & 3)); };
+    Powervr r; r.hard = second && c >> 15 & 1; const bool ob = c >> 31, oa = second ? ob : c >> 15 & 1; const u32 d = c >> 16;
+    if (oa) { r.a[0] = five(c >> 10, 5); r.a[1] = five(c >> 5, 5); r.a[2] = five(c >> 1, 4); r.a[3] = 15; } else { r.a[0] = five(c >> 8, 4); r.a[1] = five(c >> 4, 4); r.a[2] = five(c >> 1, 3); r.a[3] = i32(c >> 12 & 7) << 1; }
+    if (ob) { r.b[0] = five(d >> 10, 5); r.b[1] = five(d >> 5, 5); r.b[2] = five(d, 5); r.b[3] = 15; } else { r.b[0] = five(d >> 8, 4); r.b[1] = five(d >> 4, 4); r.b[2] = five(d, 4); r.b[3] = i32(d >> 12 & 7) << 1 | second; }
+    return r;
+}
+static bool powervr(u32 base, const u8* src, u32 size, bool swizzled, u32 w, u32 h, u32* out) {
+    const u32 bw = block_width(base), W = (w + bw - 1) / bw, H = (h + 3) / 4; const bool second = base >= PVRTII2;
+    std::vector<Powervr> c(size_t(W) * H); std::vector<u8> weight(size_t(W) * bw * H * 4), flat(size_t(W) * H); const u32 across = W * bw, down = H * 4; // weight: how much of the second colour, in eighths; 16 more if it's clear
+    auto [xs, ys] = morton(pow2(W), pow2(H)); static const u8 four[4] = {0, 3, 5, 8}, clear[4] = {0, 4, 20, 8};
+    for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++) {
+        const u32 off = (swizzled ? xs[x] | ys[y] : y * W + x) * 8; if (off + 8 > size) return false;
+        u32 bits, colours; std::memcpy(&bits, src + off, 4); std::memcpy(&colours, src + off + 4, 4); c[size_t(y) * W + x] = powervr_colours(colours, second); const bool mode = colours & 1;
+        u8* to = &weight[size_t(y) * 4 * across + x * bw];
+        if (bw == 4) for (u32 i = 0; i < 16; i++, bits >>= 2) to[i / 4 * across + i % 4] = (mode ? clear : four)[bits & 3];
+        else if (!mode) for (u32 i = 0; i < 32; i++, bits >>= 1) to[i / 8 * across + i % 8] = bits & 1 ? 8 : 0;
+        else { // every other dot, and the ones between are worked out below: from all round (1), from the sides (2), or from above and below (3)
+            flat[size_t(y) * W + x] = !(bits & 1) ? 1 : bits >> 20 & 1 ? 3 : 2;
+            if (bits & 1) bits = (bits & ~(1u << 20)) | (bits >> 21 & 1) << 20;
+            bits = (bits & ~1u) | (bits >> 1 & 1);
+            for (u32 i = 0; i < 16; i++, bits >>= 2) { const u32 r = i / 4; to[r * across + (i % 4) * 2 + (r & 1)] = four[bits & 3]; }
+        }
+    }
+    if (bw == 8) for (u32 y = 0; y < down; y++) for (u32 x = (y & 1) ^ 1; x < across; x += 2) if (const u32 k = flat[size_t(y / 4) * W + x / 8]) {
+        auto at = [&](u32 u, u32 v) { return u32(weight[size_t(v % down) * across + u % across]); }; const u32 side = at(x + across - 1, y) + at(x + 1, y), stack = at(x, y + down - 1) + at(x, y + 1);
+        weight[size_t(y) * across + x] = u8(k == 1 ? (side + stack + 2) / 4 : k == 2 ? (side + 1) / 2 : (stack + 1) / 2);
+    }
+    const i32 shift = bw == 8 ? 1 : 0, bwi = i32(bw); // a blend of 5-bit colours by 4 x 4 (or 8 x 4), as 8 bits
+    for (i32 ry = -1; ry < i32(H); ry++) for (i32 rx = -1; rx < i32(W); rx++) { // what's between four blocks' middles
+        const u32 x0 = u32(rx + i32(W)) % W, x1 = u32(rx + 1) % W, y0 = u32(ry + i32(H)) % H, y1 = u32(ry + 1) % H;
+        const Powervr &p = c[size_t(y0) * W + x0], &q = c[size_t(y0) * W + x1], &r = c[size_t(y1) * W + x0], &s = c[size_t(y1) * W + x1];
+        for (i32 v = 0; v < 4; v++) {
+            const i32 y = ry * 4 + 2 + v; if (y < 0 || y >= i32(h)) continue;
+            i32 la[4], lb[4], ra[4], rb[4]; for (int i = 0; i < 4; i++) { la[i] = p.a[i] * (4 - v) + r.a[i] * v; lb[i] = p.b[i] * (4 - v) + r.b[i] * v; ra[i] = q.a[i] * (4 - v) + s.a[i] * v; rb[i] = q.b[i] * (4 - v) + s.b[i] * v; }
+            for (i32 u = 0; u < bwi; u++) {
+                const i32 x = rx * bwi + bwi / 2 + u; if (x < 0 || x >= i32(w)) continue;
+                i32 A[4], B[4];
+                if (p.hard) { const Powervr& o = v < 2 ? (u < bwi / 2 ? p : q) : (u < bwi / 2 ? r : s); for (int i = 0; i < 4; i++) { A[i] = o.a[i] * 4 * bwi; B[i] = o.b[i] * 4 * bwi; } } // each block keeps to itself here
+                else for (int i = 0; i < 4; i++) { A[i] = la[i] * (bwi - u) + ra[i] * u; B[i] = lb[i] * (bwi - u) + rb[i] * u; }
+                const i32 t = weight[size_t(y) * across + u32(x)], m = t & 15; u8 o[4];
+                for (int i = 0; i < 4; i++) { const i32 up = i < 3 ? 1 + shift : shift, more = i < 3 ? 6 + shift : 4 + shift, f = (A[i] >> up) + (A[i] >> more), g = (B[i] >> up) + (B[i] >> more); o[i] = u8((f * (8 - m) + g * m) >> 3); }
+                if (t & 16) o[3] = 0;
+                std::memcpy(out + size_t(y) * w + u32(x), o, 4);
+            }
+        }
+    }
+    return true;
+}
 bool decode(const Memory& m, const Texture& t, u32 face, const Level& l, u32 n, u32 much, void* to) {
     u32* out = static_cast<u32*>(to); u8* wide = static_cast<u8*>(to); const u32 each_wide = much == 2 ? 16 : 8;
     u32 b = t.base(), sw = t.swizzle(), w = l.width, h = l.height, bits = bits_per_pixel(b), type = t.type();
     if (!bits) return false;
     const u32 size = l.bytes, across = row_pixels(t, w, n); const u8* src = m.host(t.data() + (face ? face_bytes(levels(t)) * face : 0) + l.at, size);
+    if (b >= PVRT2 && b <= PVRTII4) {
+        if (!powervr(b, src, size, type != Texture::Linear && type != Texture::LinearStrided, w, h, out)) return false;
+        if (sw & 7) for (size_t i = 0; i < size_t(w) * h; i++) { const u32 v = out[i]; out[i] = order4(v & 255, v >> 8 & 255, v >> 16 & 255, v >> 24, sw); }
+        return true;
+    }
     if (blocks(b)) {
         bool swiz = type != Texture::Linear && type != Texture::LinearStrided; u32 bw = (across + 3) / 4, bh = (h + 3) / 4, each = bits * 2;
         auto [xs, ys] = morton(pow2(bw), pow2(bh));

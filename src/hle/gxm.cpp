@@ -17,6 +17,7 @@ static constexpr u32 BLOCKS = 14;
 struct Context {
     gxm::State state; u32 vp = 0, fp = 0, streams[16]{}, vertex_uniforms = 0, fragment_uniforms = 0, vertex_blocks[BLOCKS]{}, fragment_blocks[BLOCKS]{}; gxm::Texture textures[16], vertex_textures[16]; bool in_scene = false;
     u32 draw_vp = 0; // for precomputed draws
+    struct { u32 buffer = 0, stride = 0, index = 0; bool on = false, only_set = false; std::map<u32, bool> asked; } seen; // whether each thing drawn could be seen, or how much of it
 };
 struct Flip { u32 old_sync, data; u64 drawn; }; // drawn: once the renderer's got this far
 struct Gxm {
@@ -215,6 +216,9 @@ static u32 end_scene(Env& e, u32 c, Ptr<u32> vn, Ptr<u32> fn) {
     Context& x = ctx(e, c); if (!x.in_scene) return NOT_IN_SCENE;
     x.in_scene = false; if (auto r = renderer(e)) r->end();
     if (probing(e)) { if (G.renderer) G.renderer->settle(); probe_end(e); }
+    // Everything's said to have been seen. (That's always safe: the program may draw more than it needs to, but never leaves out what's there.)
+    if (G.renderer) for (auto& [i, only_set] : x.seen.asked) if (e.mem.valid(x.seen.buffer + i * 4, 4)) G.renderer->tell(x.seen.buffer + i * 4, only_set ? 1 : 0x4000);
+    x.seen.asked.clear();
     for (auto n : {vn, fn}) if (n && n.read(e)) { if (G.renderer) G.renderer->tell(n.read(e), n.read(e, 1)); else e.mem.write<u32>(n.read(e), n.read(e, 1)); }
     return 0;
 }
@@ -225,7 +229,7 @@ static u32 do_draw(Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count, 
     gxm::Draw d{prim, format, indices, count, instances, &v->second, &f->second, {}, x.vertex_uniforms, x.fragment_uniforms, x.vertex_blocks, x.fragment_blocks, {}, &x.state, x.vertex_textures};
     std::copy(std::begin(x.streams), std::end(x.streams), d.streams); std::copy(std::begin(x.textures), std::end(x.textures), d.textures);
     if (probing(e)) probe_draw(e, d);
-    r->draw(d); return 0;
+    r->draw(d); if (x.seen.on && x.seen.buffer) x.seen.asked[x.seen.index] = x.seen.only_set; return 0;
 }
 static u32 draw(Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count) { return do_draw(e, c, prim, format, indices, count, 1); }
 static void set_stencil(Env& e, u32 c, u32 back, u32 func, u32 fail, u32 depth_fail, u32 pass, u32 compare, u32 write) {
@@ -253,22 +257,40 @@ template <u32 TYPE> static u32 texture_init(Env& e, Ptr<u32> p, u32 data, u32 fo
 }
 static u32 stride_of(const gxm::Texture& t) { return t.type() == gxm::Texture::LinearStrided ? t.stride() : 0; }
 
-// ---- Precomputed state, which we keep in the memory that the program gives for it: 16 textures or streams
+// ---- Precomputed state, which we keep in the memory that the program gives for it: the textures that its shader uses, then
+// its buffers' addresses; or a draw's streams. No more than that, as programs set aside what the real library would need.
 static u32 pre_init(Env& e, Ptr<u32> s, u32 program, u32 mem) { if (!s) return BAD_POINTER; s.write(e, program); s.write(e, 0, 1); s.write(e, mem, 2); return 0; }
-// Their uniform buffers' addresses go after the textures, in the memory that the program gives each state.
-static void take_blocks(Env& e, Ptr<u32> s, u32* to) { for (u32 i = 0; i < BLOCKS; i++) to[i] = e.mem.read<u32>(s.read(e, 2) + 256 + i * 4); }
+static const gxp::Program* pre_code(Env& e, u32 id) { auto v = G.vps.find(id); if (v != G.vps.end()) return v->second.code.get(); auto f = G.fps.find(id); return f != G.fps.end() ? f->second.code.get() : nullptr; }
+static u32 pre_size(const gxp::Program& c) { return std::max(16u, u32(c.textures_used.size() * 16 + c.buffers_used.size() * 4)); }
+static u32 place(const std::vector<u8>& used, u32 i) { for (u32 k = 0; k < used.size(); k++) if (used[k] == i) return k; return ~0u; }
+static u32 pre_state(Env& e, Ptr<u32> s, u32 program, u32 mem) { auto c = pre_code(e, program); if (!c) return NO_PROGRAM; if (mem) std::memset(e.mem.host(mem, pre_size(*c)), 0, pre_size(*c)); return pre_init(e, s, program, mem); }
+static u32 pre_texture(Env& e, Ptr<u32> s, u32 i, u32 t) {
+    if (i > 15) return BAD_VALUE;
+    auto c = pre_code(e, s.read(e)); if (!c) return NO_PROGRAM;
+    if (u32 k = place(c->textures_used, i); k != ~0u) std::memcpy(e.mem.host(s.read(e, 2) + k * 16, 16), e.mem.host(t, 16), 16); // (the rest aren't looked at)
+    return 0;
+}
+static u32 pre_buffer(Env& e, Ptr<u32> s, u32 i, u32 p) {
+    if (i >= BLOCKS) return BAD_VALUE;
+    auto c = pre_code(e, s.read(e)); if (!c) return NO_PROGRAM;
+    if (u32 k = place(c->buffers_used, i); k != ~0u) e.mem.write<u32>(s.read(e, 2) + u32(c->textures_used.size()) * 16 + k * 4, p);
+    return 0;
+}
+static void take_state(Env& e, Ptr<u32> s, gxm::Texture* textures, u32* buffers) {
+    auto c = pre_code(e, s.read(e)); if (!c) return;
+    u32 at = s.read(e, 2); for (u32 i : c->textures_used) { textures[i] = tex(e, {at}); at += 16; }
+    std::fill(buffers, buffers + BLOCKS, 0); for (u32 i : c->buffers_used) { buffers[i] = e.mem.read<u32>(at); at += 4; }
+}
 // The list has only the buffers that the shader uses, in order of their numbers.
 static u32 set_all_blocks(Env& e, Ptr<u32> s, Ptr<u32> all) {
-    u32 id = s.read(e); auto v = G.vps.find(id); auto f = G.fps.find(id); std::shared_ptr<gxp::Program> code = v != G.vps.end() ? v->second.code : f != G.fps.end() ? f->second.code : nullptr; if (!code) return NO_PROGRAM;
-    std::vector<u32> used; for (auto& q : code->parameters) if (q.category == gxp::Parameter::UniformBuffer && q.resource < BLOCKS) used.push_back(q.resource);
-    std::sort(used.begin(), used.end()); for (u32 i = 0; i < used.size(); i++) e.mem.write<u32>(s.read(e, 2) + 256 + used[i] * 4, all.read(e, i));
+    auto c = pre_code(e, s.read(e)); if (!c) return NO_PROGRAM;
+    for (u32 i = 0; i < c->buffers_used.size(); i++) e.mem.write<u32>(s.read(e, 2) + u32(c->textures_used.size()) * 16 + i * 4, all.read(e, i));
     return 0;
 }
 // Taken to be in the same way as the buffers: only the textures that the shader has, in order. (Not yet seen on a real Vita.)
 static u32 set_all_textures(Env& e, Ptr<u32> s, u32 all) {
-    u32 id = s.read(e); auto v = G.vps.find(id); auto f = G.fps.find(id); std::shared_ptr<gxp::Program> code = v != G.vps.end() ? v->second.code : f != G.fps.end() ? f->second.code : nullptr; if (!code) return NO_PROGRAM;
-    std::vector<u32> used; for (auto& q : code->parameters) if (q.category == gxp::Parameter::Sampler && q.resource < 16) used.push_back(q.resource);
-    std::sort(used.begin(), used.end()); for (u32 i = 0; i < used.size(); i++) std::memcpy(e.mem.host(s.read(e, 2) + used[i] * 16, 16), e.mem.host(all + i * 16, 16), 16);
+    auto c = pre_code(e, s.read(e)); if (!c) return NO_PROGRAM;
+    if (u32 n = u32(c->textures_used.size()) * 16) std::memcpy(e.mem.host(s.read(e, 2), n), e.mem.host(all, n), n);
     return 0;
 }
 
@@ -382,7 +404,11 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmSetRegionClip", +[](Env& e, u32 c, u32 mode, u32 x0, u32 y0, u32 x1, u32 y1) { auto& s = st(e, c); s.clip_mode = mode; s.clip[0] = x0; s.clip[1] = y0; s.clip[2] = x1; s.clip[3] = y1; });
     h.add(X, "sceGxmSetDefaultRegionClipAndViewport", +[](Env& e, u32 c, u32 x, u32 y) { default_view(st(e, c), x + 1, y + 1); });
     // The back face's own versions of these aren't used, nor are the rest.
-    h.add(X, "sceGxmSetBackDepthFunc sceGxmSetBackDepthWriteEnable sceGxmSetBackFragmentProgramEnable sceGxmSetBackPolygonMode sceGxmSetFrontPointLineWidth sceGxmSetBackPointLineWidth sceGxmSetFrontLineFillLastPixelEnable sceGxmSetBackLineFillLastPixelEnable sceGxmSetWClampEnable sceGxmSetWBufferEnable sceGxmSetBackDepthBias sceGxmSetFrontVisibilityTestEnable sceGxmSetBackVisibilityTestEnable", +[](Env&) {});
+    h.add(X, "sceGxmSetBackDepthFunc sceGxmSetBackDepthWriteEnable sceGxmSetBackFragmentProgramEnable sceGxmSetBackPolygonMode sceGxmSetFrontPointLineWidth sceGxmSetBackPointLineWidth sceGxmSetFrontLineFillLastPixelEnable sceGxmSetBackLineFillLastPixelEnable sceGxmSetWClampEnable sceGxmSetWBufferEnable sceGxmSetBackDepthBias sceGxmSetBackVisibilityTestEnable sceGxmSetBackVisibilityTestIndex sceGxmSetBackVisibilityTestOp", +[](Env&) {});
+    h.add(X, "sceGxmSetVisibilityBuffer", +[](Env& e, u32 c, u32 p, u32 stride) { auto& s = ctx(e, c).seen; s.buffer = p; s.stride = stride; return 0u; });
+    h.add(X, "sceGxmSetFrontVisibilityTestEnable", +[](Env& e, u32 c, u32 on) { ctx(e, c).seen.on = on != 0; });
+    h.add(X, "sceGxmSetFrontVisibilityTestIndex", +[](Env& e, u32 c, u32 i) { ctx(e, c).seen.index = i & 0x3FFF; });
+    h.add(X, "sceGxmSetFrontVisibilityTestOp", +[](Env& e, u32 c, u32 op) { ctx(e, c).seen.only_set = op != 0; });
     h.add(X, "sceGxmSetWClampValue", +[](Env&, u32, float) {});
 
     // The shader patcher
@@ -466,39 +492,42 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmTextureGetPalette", +[](Env& e, Ptr<u32> p) { return tex(e, p).palette(); });
     h.add(X, "sceGxmTextureSetPalette", +[](Env& e, Ptr<u32> p, u32 d) { if (d & 63) return 0x805B001Au; bits(e, p, 3, 0, 26, d >> 6); return 0u; });
     h.add(X, "sceGxmTextureGetStride", +[](Env& e, Ptr<u32> p) { return stride_of(tex(e, p)); });
-    h.add(X, "sceGxmTextureGetMipmapCount", +[](Env& e, Ptr<u32> p) { return tex(e, p).mips(); });
+    h.add(X, "sceGxmTextureGetMipmapCount sceGxmTextureGetMipmapCountUnsafe", +[](Env& e, Ptr<u32> p) { return tex(e, p).mips(); });
     h.add(X, "sceGxmTextureSetMipmapCount", +[](Env& e, Ptr<u32> p, u32 n) { if (!n || n > 13) return u32(BAD_VALUE); bits(e, p, 0, 17, 4, n - 1); return 0u; });
     h.add(X, "sceGxmTextureSetMagFilter", +[](Env& e, Ptr<u32> p, u32 v) { bits(e, p, 0, 12, 2, v); return 0u; });
     h.add(X, "sceGxmTextureGetMagFilter", +[](Env& e, Ptr<u32> p) { return tex(e, p).mag(); });
     h.add(X, "sceGxmTextureSetMinFilter", +[](Env& e, Ptr<u32> p, u32 v) { if (tex(e, p).type() != T::LinearStrided) bits(e, p, 0, 10, 2, v); return 0u; });
     h.add(X, "sceGxmTextureGetMinFilter", +[](Env& e, Ptr<u32> p) { return tex(e, p).min(); });
     h.add(X, "sceGxmTextureSetMipFilter", +[](Env& e, Ptr<u32> p, u32 v) { if (tex(e, p).type() != T::LinearStrided) bits(e, p, 0, 9, 1, v >> 9); return 0u; });
-    h.add(X, "sceGxmTextureSetUAddrMode", +[](Env& e, Ptr<u32> p, u32 v) { return set_mode(e, p, 6, v); });
-    h.add(X, "sceGxmTextureGetUAddrMode", +[](Env& e, Ptr<u32> p) { return tex(e, p).u_mode(); });
-    h.add(X, "sceGxmTextureSetVAddrMode", +[](Env& e, Ptr<u32> p, u32 v) { return set_mode(e, p, 3, v); });
+    h.add(X, "sceGxmTextureSetUAddrMode sceGxmTextureSetUAddrModeSafe", +[](Env& e, Ptr<u32> p, u32 v) { return set_mode(e, p, 6, v); });
+    h.add(X, "sceGxmTextureGetUAddrMode sceGxmTextureGetUAddrModeSafe", +[](Env& e, Ptr<u32> p) { return tex(e, p).u_mode(); });
+    h.add(X, "sceGxmTextureSetVAddrMode sceGxmTextureSetVAddrModeSafe", +[](Env& e, Ptr<u32> p, u32 v) { return set_mode(e, p, 3, v); });
     h.add(X, "sceGxmTextureGetVAddrMode", +[](Env& e, Ptr<u32> p) { return tex(e, p).v_mode(); });
     h.add(X, "sceGxmTextureSetLodBias", +[](Env& e, Ptr<u32> p, u32 v) { if (tex(e, p).type() != T::LinearStrided) bits(e, p, 0, 21, 6, v); return 0u; });
+    h.add(X, "sceGxmTextureGetMipFilter", +[](Env& e, Ptr<u32> p) { return tex(e, p).type() == T::LinearStrided ? 0u : p.read(e) & 0x200; });
+    h.add(X, "sceGxmTextureGetLodBias", +[](Env& e, Ptr<u32> p) { return tex(e, p).type() == T::LinearStrided ? 0u : p.read(e) >> 21 & 63; });
+    h.add(X, "sceGxmTextureGetGammaMode", +[](Env& e, Ptr<u32> p) { return p.read(e) & 0x18000000; });
     h.add(X, "sceGxmTextureSetGammaMode", +[](Env& e, Ptr<u32> p, u32 v) { bits(e, p, 0, 27, 2, v >> 27); return 0u; });
 
     // Precomputed state
-    h.add(X, "sceGxmGetPrecomputedVertexStateSize sceGxmGetPrecomputedFragmentStateSize", +[](Env&, u32) { return 256u + BLOCKS * 4; });
-    h.add(X, "sceGxmGetPrecomputedDrawSize", +[](Env&, u32) { return 64u; });
-    h.add(X, "sceGxmPrecomputedVertexStateInit sceGxmPrecomputedFragmentStateInit", +[](Env& e, Ptr<u32> s, u32 program, u32 mem) { if (s && mem) std::memset(e.mem.host(mem, 256 + BLOCKS * 4), 0, 256 + BLOCKS * 4); return pre_init(e, s, program, mem); });
+    h.add(X, "sceGxmGetPrecomputedVertexStateSize sceGxmGetPrecomputedFragmentStateSize", +[](Env& e, u32 program) { auto c = pre_code(e, program); return c ? pre_size(*c) : 0u; });
+    h.add(X, "sceGxmGetPrecomputedDrawSize", +[](Env& e, u32 program) { auto v = G.vps.find(program); return v == G.vps.end() ? 0u : std::max(16u, u32(v->second.streams.size()) * 4); });
+    h.add(X, "sceGxmPrecomputedVertexStateInit sceGxmPrecomputedFragmentStateInit", pre_state);
     h.add(X, "sceGxmPrecomputedDrawInit", pre_init);
     h.add(X, "sceGxmPrecomputedVertexStateSetDefaultUniformBuffer sceGxmPrecomputedFragmentStateSetDefaultUniformBuffer", +[](Env& e, Ptr<u32> s, u32 b) { s.write(e, b, 1); });
     h.add(X, "sceGxmPrecomputedVertexStateGetDefaultUniformBuffer sceGxmPrecomputedFragmentStateGetDefaultUniformBuffer", +[](Env& e, Ptr<u32> s) { return s.read(e, 1); });
-    h.add(X, "sceGxmPrecomputedVertexStateSetTexture sceGxmPrecomputedFragmentStateSetTexture", +[](Env& e, Ptr<u32> s, u32 i, u32 t) { if (i > 15) return u32(BAD_VALUE); std::memcpy(e.mem.host(s.read(e, 2) + i * 16, 16), e.mem.host(t, 16), 16); return 0u; });
+    h.add(X, "sceGxmPrecomputedVertexStateSetTexture sceGxmPrecomputedFragmentStateSetTexture", pre_texture);
     h.add(X, "sceGxmPrecomputedVertexStateSetAllTextures sceGxmPrecomputedFragmentStateSetAllTextures", set_all_textures);
-    h.add(X, "sceGxmPrecomputedDrawSetVertexStream", +[](Env& e, Ptr<u32> s, u32 i, u32 p) { if (i > 15) return u32(BAD_VALUE); e.mem.write<u32>(s.read(e, 2) + i * 4, p); return 0u; });
+    h.add(X, "sceGxmPrecomputedDrawSetVertexStream", +[](Env& e, Ptr<u32> s, u32 i, u32 p) { auto v = G.vps.find(s.read(e)); if (v == G.vps.end()) return u32(NO_PROGRAM); if (i > 15) return u32(BAD_VALUE); if (i < v->second.streams.size()) e.mem.write<u32>(s.read(e, 2) + i * 4, p); return 0u; });
     h.add(X, "sceGxmPrecomputedDrawSetAllVertexStreams", +[](Env& e, Ptr<u32> s, Ptr<u32> all) { auto v = G.vps.find(s.read(e)); if (v == G.vps.end()) return u32(NO_PROGRAM); for (u32 i = 0; i < v->second.streams.size(); i++) e.mem.write<u32>(s.read(e, 2) + i * 4, all.read(e, i)); return 0u; });
     h.add(X, "sceGxmPrecomputedDrawSetParams", +[](Env& e, Ptr<u32> s, u32 prim, u32 format, u32 idx, u32 n) { s.write(e, prim, 3); s.write(e, format, 4); s.write(e, idx, 5); s.write(e, n, 6); s.write(e, n, 7); });
     h.add(X, "sceGxmPrecomputedDrawSetParamsInstanced", +[](Env& e, Ptr<u32> s, u32 prim, u32 format, u32 idx, u32 n, u32 wrap) { s.write(e, prim, 3); s.write(e, format, 4); s.write(e, idx, 5); s.write(e, n, 6); s.write(e, wrap, 7); });
-    h.add(X, "sceGxmPrecomputedVertexStateSetUniformBuffer sceGxmPrecomputedFragmentStateSetUniformBuffer", +[](Env& e, Ptr<u32> s, u32 i, u32 p) { if (i >= BLOCKS) return u32(BAD_VALUE); e.mem.write<u32>(s.read(e, 2) + 256 + i * 4, p); return 0u; });
+    h.add(X, "sceGxmPrecomputedVertexStateSetUniformBuffer sceGxmPrecomputedFragmentStateSetUniformBuffer", pre_buffer);
     h.add(X, "sceGxmPrecomputedVertexStateSetAllUniformBuffers sceGxmPrecomputedFragmentStateSetAllUniformBuffers", set_all_blocks);
     h.add(X, "sceGxmSetVertexUniformBuffer", +[](Env& e, u32 c, u32 i, u32 p) { if (i >= BLOCKS) return u32(BAD_VALUE); ctx(e, c).vertex_blocks[i] = p; return 0u; });
     h.add(X, "sceGxmSetFragmentUniformBuffer", +[](Env& e, u32 c, u32 i, u32 p) { if (i >= BLOCKS) return u32(BAD_VALUE); ctx(e, c).fragment_blocks[i] = p; return 0u; });
-    h.add(X, "sceGxmSetPrecomputedVertexState", +[](Env& e, u32 c, Ptr<u32> s) { if (!s) return; Context& x = ctx(e, c); x.vp = s.read(e); x.vertex_uniforms = s.read(e, 1); take_blocks(e, s, x.vertex_blocks); for (u32 i = 0; i < 16; i++) x.vertex_textures[i] = tex(e, {s.read(e, 2) + i * 16}); });
-    h.add(X, "sceGxmSetPrecomputedFragmentState", +[](Env& e, u32 c, Ptr<u32> s) { if (!s) return; Context& x = ctx(e, c); x.fp = s.read(e); x.fragment_uniforms = s.read(e, 1); take_blocks(e, s, x.fragment_blocks); for (u32 i = 0; i < 16; i++) x.textures[i] = tex(e, {s.read(e, 2) + i * 16}); });
-    h.add(X, "sceGxmDrawPrecomputed", +[](Env& e, u32 c, Ptr<u32> s) { Context& x = ctx(e, c); u32 keep[16]; std::copy(std::begin(x.streams), std::end(x.streams), keep); for (u32 i = 0; i < 16; i++) x.streams[i] = e.mem.read<u32>(s.read(e, 2) + i * 4);
+    h.add(X, "sceGxmSetPrecomputedVertexState", +[](Env& e, u32 c, Ptr<u32> s) { if (!s) return; Context& x = ctx(e, c); x.vp = s.read(e); x.vertex_uniforms = s.read(e, 1); take_state(e, s, x.vertex_textures, x.vertex_blocks); });
+    h.add(X, "sceGxmSetPrecomputedFragmentState", +[](Env& e, u32 c, Ptr<u32> s) { if (!s) return; Context& x = ctx(e, c); x.fp = s.read(e); x.fragment_uniforms = s.read(e, 1); take_state(e, s, x.textures, x.fragment_blocks); });
+    h.add(X, "sceGxmDrawPrecomputed", +[](Env& e, u32 c, Ptr<u32> s) { Context& x = ctx(e, c); u32 keep[16]; std::copy(std::begin(x.streams), std::end(x.streams), keep); auto v = G.vps.find(s.read(e)); if (v == G.vps.end()) return u32(NO_PROGRAM); for (u32 i = 0; i < v->second.streams.size(); i++) x.streams[i] = e.mem.read<u32>(s.read(e, 2) + i * 4);
         u32 n = s.read(e, 6), wrap = std::max(1u, s.read(e, 7)); x.draw_vp = s.read(e); u32 r = do_draw(e, c, s.read(e, 3), s.read(e, 4), s.read(e, 5), std::min(n, wrap), std::max(1u, n / wrap)); x.draw_vp = 0; std::copy(std::begin(keep), std::end(keep), x.streams); return r; });
 }

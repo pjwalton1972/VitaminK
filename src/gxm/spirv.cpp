@@ -262,6 +262,7 @@ std::vector<u32> fragment(const gxp::Program& p) {
         case 0: c[i] = m.as_float(m.load(Bank::PA, p.result.reg + i)); break;
         case 1: c[i] = m.half(m.load(Bank::PA, p.result.reg + i / 2), i & 1); break;
         case 7: c[i] = m.op(FMul, m.f32_, {m.from_int(m.u2(usse::Builder::U2::And, m.u2(usse::Builder::U2::Shr, m.load(Bank::PA, p.result.reg), m.const_u(i * 8)), m.const_u(255)), false), m.const_f(1.f / 255)}); break;
+        case 3: case 4: c[i] = m.as_float(m.load(Bank::PA, p.result.reg + i)); break; // bits for the surface to keep just as they are
         default: throw Error(fmt("a shader that gives its colour as type %u isn't handled yet", p.result.type));
         }
     }

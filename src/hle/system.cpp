@@ -135,6 +135,8 @@ void register_system(Hle& h) {
     h.add(L, "sceClibMspaceMallocUsableSize", +[](Env&, u32 p) { for (auto& [id, s] : spaces) if (auto it = s.used.find(p); it != s.used.end()) return it->second; return 0u; });
     h.add(L, "sceClibPrintf", +[](Env& e, Str f, Args a) { std::string s = guest_format(e, f.get(e), a); e.print(s); return u32(s.size()); });
     h.add(L, "sceClibSnprintf", +[](Env& e, u32 d, u32 n, Str f, Args a) { return write_out(e, d, n, guest_format(e, f.get(e), a)); });
+    h.add(L, "sceClibVsnprintf", +[](Env& e, u32 d, u32 n, Str f, u32 list) { return write_out(e, d, n, guest_format(e, f.get(e), Args(e, list))); });
+    h.add(L, "sceClibVprintf", +[](Env& e, Str f, u32 list) { std::string s = guest_format(e, f.get(e), Args(e, list)); e.print(s); return u32(s.size()); });
     h.add(L, "sceClibMemcpy sceClibMemcpy_safe sceClibMemmove", copy);
     h.add(L, "sceClibMemset", +[](Env& e, u32 d, u32 v, u32 n) { if (n) std::memset(e.mem.host(d, n), int(v), n); return d; });
     h.add(L, "sceClibMemcmp", +[](Env& e, u32 a, u32 b, u32 n) { return n ? i32(std::memcmp(e.mem.host(a, n), e.mem.host(b, n), n)) : 0; });

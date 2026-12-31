@@ -181,7 +181,7 @@ struct Translator {
         if (hb(21)) {
             Operand s3{Bank::I, f(13, 12)};
             u32 k1 = f(10, 6), k2 = u32(hb(2)) << 4 | f(21, 18), k3 = u32(hb(22)) << 4 | f(17, 14);
-            auto table = [&](u32 k) { if (!four) return VEC3[k]; if (k == 17) return S("zwxy"); if (k > 15) unknown("a four-channel swizzle"); return VEC4[k]; };
+            auto table = [&](u32 k) { if (!four) return VEC3[k]; if (k == 17) return S("zwxy"); if (k == 20) return S("wyzw"); if (k > 15) unknown("a four-channel swizzle"); return VEC4[k]; };
             Swizzle z1 = table(k1), z2 = table(k2), z3 = table(k3);
             for (u32 c = 0; c < 4; c++) if (mask >> c & 1)
                 r[c] = b.mad(source_mod(read(s1, z1[c], false), hb(5), hb(6)), source_mod(read(s2, z2[c], false), hb(14), false), source_mod(read(s3, z3[c], false), hb(3), hb(4)));
