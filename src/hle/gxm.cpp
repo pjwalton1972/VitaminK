@@ -17,6 +17,8 @@ static constexpr u32 BLOCKS = 14;
 struct Context {
     gxm::State state; u32 vp = 0, fp = 0, streams[16]{}, vertex_uniforms = 0, fragment_uniforms = 0, vertex_blocks[BLOCKS]{}, fragment_blocks[BLOCKS]{}; gxm::Texture textures[16], vertex_textures[16]; bool in_scene = false; u32 wider = 1, taller = 1; bool halved = false; // how many samples there are each way, where a picture keeps them all
     u32 draw_vp = 0; // for precomputed draws
+    // Everything that a precomputed state says is used instead of the context's own, which is still there when it's taken away again
+    struct Prepared { u32 program = 0, uniforms = 0, blocks[BLOCKS]{}; gxm::Texture textures[16]; } prepared[2]; // vertices' and pixels'
     // Those that only record: a list at a time, with the numbers for programs in memory that the program gives (vertices' and pixels')
     bool records = false, recording = false; u32 commands = 0; struct Room { u32 at = 0, size = 0, used = 0; } room[2]; std::shared_ptr<std::vector<struct Recorded>> list;
     struct { u32 buffer = 0, stride = 0, index = 0; bool on = false, only_set = false; std::map<u32, bool> asked; } seen; // whether each thing drawn could be seen, or how much of it
@@ -252,15 +254,16 @@ static u32 do_draw(Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count, 
     return draw_with(e, x, prim, format, indices, count, instances);
 }
 static u32 draw_with(Env& e, Context& x, u32 prim, u32 format, u32 indices, u32 count, u32 instances) {
-    auto v = G.vps.find(x.draw_vp ? x.draw_vp : x.vp); auto f = G.fps.find(x.fp); if (v == G.vps.end() || f == G.fps.end()) return NO_PROGRAM;
+    auto v = G.vps.find(x.draw_vp ? x.draw_vp : x.prepared[0].program ? x.prepared[0].program : x.vp); auto f = G.fps.find(x.prepared[1].program ? x.prepared[1].program : x.fp); if (v == G.vps.end() || f == G.fps.end()) return NO_PROGRAM;
     static const double blind = [] { const char* b = getenv("VITAMINK_BLIND"); return !b ? 0. : atof(b) <= 1 ? 1e9 : atof(b); }(); // for testing the rest at full speed, on a machine whose graphics are slow: draws nothing until then, or ever
     auto r = renderer(e); if (!r || !count || (blind > 0 && double(K.now()) / 1e6 < blind)) return 0;
     gxm::Draw d{prim, format, indices, count, instances, &v->second, &f->second, {}, x.vertex_uniforms, x.fragment_uniforms, x.vertex_blocks, x.fragment_blocks, {}, &x.state, x.vertex_textures};
+    auto& [pv, pf] = x.prepared; if (pv.program) { d.vertex_uniforms = pv.uniforms; d.vertex_blocks = pv.blocks; d.vertex_textures = pv.textures; } if (pf.program) { d.fragment_uniforms = pf.uniforms; d.fragment_blocks = pf.blocks; }
     gxm::State big; if (x.taller > 1) { // measured in pixels of the smaller size
         big = x.state; if (big.viewport_on) { big.viewport[0] *= float(x.wider); big.viewport[1] *= float(x.wider); big.viewport[2] *= float(x.taller); big.viewport[3] *= float(x.taller); }
         big.clip[0] *= x.wider; big.clip[1] *= x.taller; big.clip[2] = big.clip[2] * x.wider + x.wider - 1; big.clip[3] = big.clip[3] * x.taller + x.taller - 1; d.state = &big; }
     if (x.halved) { big = x.state; for (int i = 0; i < 4; i++) { if (big.viewport_on) big.viewport[i] *= .5f; big.clip[i] /= 2; } d.state = &big; }
-    std::copy(std::begin(x.streams), std::end(x.streams), d.streams); std::copy(std::begin(x.textures), std::end(x.textures), d.textures);
+    std::copy(std::begin(x.streams), std::end(x.streams), d.streams); std::copy(std::begin(pf.program ? pf.textures : x.textures), std::end(pf.program ? pf.textures : x.textures), d.textures);
     const bool alone = probing(e) && probe.step == probe.n && probe.scene.has_color;
     if (alone) { r->end(); r->settle(); const auto& s = probe.scene.color; std::memset(e.mem.host(s.data, gxm::surface_bytes(s)), 0, gxm::surface_bytes(s)); r->begin(probe.begun); }
     if (probing(e)) probe_draw(e, d);
@@ -275,7 +278,7 @@ static u32 create_recorder(Env& e, Ptr<u32> p, Ptr<u32> out) {
 static u32 begin_list(Env& e, u32 c) {
     Context& x = ctx(e, c); if (!x.records) return BAD_VALUE;
     if (x.recording) return IN_SCENE;
-    x.state = {}; x.vp = x.fp = x.vertex_uniforms = x.fragment_uniforms = 0; std::fill(std::begin(x.streams), std::end(x.streams), 0); x.seen = {}; // it starts afresh each time
+    x.state = {}; x.prepared[0] = x.prepared[1] = {}; x.vp = x.fp = x.vertex_uniforms = x.fragment_uniforms = 0; std::fill(std::begin(x.streams), std::end(x.streams), 0); x.seen = {}; // it starts afresh each time
     x.state.viewport[0] = NAN; x.state.clip[2] = ~0u; // whatever isn't said is as it is where the list's carried out
     x.recording = true; x.list = std::make_shared<std::vector<Recorded>>(); return 0;
 }
@@ -350,8 +353,9 @@ static u32 pre_buffer(Env& e, Ptr<u32> s, u32 i, u32 p) {
     if (u32 k = place(c->buffers_used, i); k != ~0u) e.mem.write<u32>(s.read(e, 2) + u32(c->textures_used.size()) * 16 + k * 4, p);
     return 0;
 }
-static void take_state(Env& e, Ptr<u32> s, gxm::Texture* textures, u32* buffers) {
-    auto c = pre_code(e, s.read(e)); if (!c) return;
+static void take_state(Env& e, Context::Prepared& p, Ptr<u32> s) {
+    if (!s) { p.program = 0; return; }
+    p.program = s.read(e); p.uniforms = s.read(e, 1); auto& textures = p.textures; auto& buffers = p.blocks; auto c = pre_code(e, p.program); if (!c) return;
     u32 at = s.read(e, 2); for (u32 i : c->textures_used) { textures[i] = tex(e, {at}); at += 16; }
     std::fill(buffers, buffers + BLOCKS, 0); for (u32 i : c->buffers_used) { buffers[i] = e.mem.read<u32>(at); at += 4; }
 }
@@ -610,8 +614,8 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmPrecomputedVertexStateSetAllUniformBuffers sceGxmPrecomputedFragmentStateSetAllUniformBuffers", set_all_blocks);
     h.add(X, "sceGxmSetVertexUniformBuffer", +[](Env& e, u32 c, u32 i, u32 p) { if (i >= BLOCKS) return u32(BAD_VALUE); ctx(e, c).vertex_blocks[i] = p; return 0u; });
     h.add(X, "sceGxmSetFragmentUniformBuffer", +[](Env& e, u32 c, u32 i, u32 p) { if (i >= BLOCKS) return u32(BAD_VALUE); ctx(e, c).fragment_blocks[i] = p; return 0u; });
-    h.add(X, "sceGxmSetPrecomputedVertexState", +[](Env& e, u32 c, Ptr<u32> s) { if (!s) return; Context& x = ctx(e, c); x.vp = s.read(e); x.vertex_uniforms = s.read(e, 1); take_state(e, s, x.vertex_textures, x.vertex_blocks); });
-    h.add(X, "sceGxmSetPrecomputedFragmentState", +[](Env& e, u32 c, Ptr<u32> s) { if (!s) return; Context& x = ctx(e, c); x.fp = s.read(e); x.fragment_uniforms = s.read(e, 1); take_state(e, s, x.textures, x.fragment_blocks); });
+    h.add(X, "sceGxmSetPrecomputedVertexState", +[](Env& e, u32 c, Ptr<u32> s) { take_state(e, ctx(e, c).prepared[0], s); });
+    h.add(X, "sceGxmSetPrecomputedFragmentState", +[](Env& e, u32 c, Ptr<u32> s) { take_state(e, ctx(e, c).prepared[1], s); });
     h.add(X, "sceGxmDrawPrecomputed", +[](Env& e, u32 c, Ptr<u32> s) { Context& x = ctx(e, c); u32 keep[16]; std::copy(std::begin(x.streams), std::end(x.streams), keep); auto v = G.vps.find(s.read(e)); if (v == G.vps.end()) return u32(NO_PROGRAM); for (u32 i = 0; i < v->second.streams.size(); i++) x.streams[i] = e.mem.read<u32>(s.read(e, 2) + i * 4);
         u32 n = s.read(e, 6), wrap = std::max(1u, s.read(e, 7)); x.draw_vp = s.read(e); u32 r = do_draw(e, c, s.read(e, 3), s.read(e, 4), s.read(e, 5), std::min(n, wrap), std::max(1u, n / wrap)); x.draw_vp = 0; std::copy(std::begin(keep), std::end(keep), x.streams); return r; });
 }

@@ -18,5 +18,5 @@ struct Attribute { u32 reg, components; bool half; bool integer, is_signed; bool
 
 std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& attributes);
 enum Finish : u32 { Plain, Curved, Positive, Raw }; // what's done to colours before they're written: made sRGB, kept from being negative, or given as the bits that they are
-std::vector<u32> fragment(const gxp::Program& p, bool picture = false, Finish finish = Plain); // picture: whether it can be read
+std::vector<u32> fragment(const gxp::Program& p, u32 picture = 0, Finish finish = Plain); // picture: whether it can be read (1), and has several samples (2)
 }

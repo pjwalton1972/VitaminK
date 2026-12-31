@@ -124,4 +124,5 @@ All built from source with vitasdk, and run through `vitamink`.
 | Ys: Memories of Celceta (likewise) | Title, New Game, the prologue and the first scenes in town, at 30 frames a second |
 | Persona 4 Golden (likewise) | Its films, title, New Game, the Velvet Room and the first day in Inaba, at 30 frames a second |
 | Steins;Gate (likewise) | Title, the prologue, menus, saving and loading its list of saves, at 60 frames a second |
+| Ar nosurge Plus: Ode to an Unborn Star (likewise) | Opening and prologue films, title, first scenes with everyone talking, and walking round the first halls, at 30 frames a second. Still to do: one kind of shader (16 of 4,641 programs) has a swizzle that is not known yet; fights not reached |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |

@@ -124,11 +124,13 @@ public:
         }
         return load_var(sampled_[unit], v);
     }
-    u32 behind() { // what's already in the picture
-        u32 im = id(); emit(types_, TypeImage, {im, f32_, 6, 0, 0, 0, 2, 0}); u32 v = variable(UniformConstant, im); decorate(v, {34, 0}); decorate(v, {33, PICTURE}); decorate(v, {43, 0}); behind_ = true;
-        u32 at = id(); emit(types_, TypeVector, {at, i32_, 2}); return op(ImageRead, vec4_, {load_var(im, v), op(Bitcast, at, {op(CompositeConstruct, uvec2(), {const_u(0), const_u(0)})})});
+    u32 behind(bool many) { // what's already in the picture (with several samples, in the one that this is for, which has the program run for each)
+        u32 im = id(); emit(types_, TypeImage, {im, f32_, 6, 0, 0, many, 2, 0}); u32 v = variable(UniformConstant, im); decorate(v, {34, 0}); decorate(v, {33, PICTURE}); decorate(v, {43, 0}); behind_ = true;
+        u32 at = id(); emit(types_, TypeVector, {at, i32_, 2}); 
+        const u32 here = op(Bitcast, at, {op(CompositeConstruct, uvec2(), {const_u(0), const_u(0)})}); if (!many) return op(ImageRead, vec4_, {load_var(im, v), here});
+        u32 which = variable(Input, i32_); decorate(which, {11, 18}); decorate(which, {14}); each_ = true; return op(ImageRead, vec4_, {load_var(im, v), here, 0x40, load_var(i32_, which)});
     }
-    bool behind_ = false;
+    bool behind_ = false, each_ = false;
     void kill(u32 c) override {
         if (!c) { if (!true_) { true_ = id(); emit(types_, ConstantTrue, {bool_, true_}); } c = true_; }
         u32 yes = id(), on = id();
@@ -170,7 +172,7 @@ public:
     Words finish() {
         u32 fn = id(), ft = id(), start = id(); emit(types_, TypeFunction, {ft, void_});
         Words w{0x07230203, 0x00010000, 0, 0, 0};
-        emit(w, Capability, {1}); if (rough_) emit(w, Capability, {51}); if (asks_) emit(w, Capability, {50}); if (behind_) emit(w, Capability, {40});
+        emit(w, Capability, {1}); if (rough_) emit(w, Capability, {51}); if (asks_) emit(w, Capability, {50}); if (behind_) emit(w, Capability, {40}); if (each_) emit(w, Capability, {35});
         { Words a{glsl_}; text(a, "GLSL.std.450"); emit(w, ExtInstImport, a); }
         emit(w, MemoryModel, {0, 1});
         { Words a{fragment_ ? 4u : 0u, fn}; text(a, "main"); a.insert(a.end(), interface_.begin(), interface_.end()); emit(w, EntryPoint, a); }
@@ -262,7 +264,7 @@ std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& att
     return m.finish();
 }
 
-std::vector<u32> fragment(const gxp::Program& p, bool picture, Finish finish) {
+std::vector<u32> fragment(const gxp::Program& p, u32 picture, Finish finish) {
     if (!p.fragment) throw Error("a vertex program where a fragment program should be");
     Module m(true);
     carry_out(m, p);
@@ -292,7 +294,7 @@ std::vector<u32> fragment(const gxp::Program& p, bool picture, Finish finish) {
     auto used = m.regs(); u32 in[VARYINGS]{}, at = 0;
     for (auto& [k, var] : used) if (k.first == Bank::PA) m.store_var(var, m.const_u(0));
     if (p.reads_colour && picture) { // laid out as the program gives its own
-        const u32 was = m.behind(); auto put = [&](u32 n, u32 v) { if (used.count({Bank::O, n})) m.store(Bank::O, n, v); };
+        const u32 was = m.behind(picture > 1); auto put = [&](u32 n, u32 v) { if (used.count({Bank::O, n})) m.store(Bank::O, n, v); };
         for (u32 i = 0; i < 4; i++) if (p.result.type == 0) put(i, m.as_bits(m.component(was, i))); else if (i < 2 && p.result.type == 1) put(i, m.halves(m.component(was, i * 2), m.component(was, i * 2 + 1)));
         if (p.result.type == 7) { using U2 = usse::Builder::U2; u32 all = m.const_u(0);
             for (u32 i = 0; i < 4; i++) all = m.u2(U2::Or, all, m.u2(U2::Shl, m.to_int(m.f2(usse::Builder::F2::Add, m.op(FMul, m.f32_, {m.component(was, i), m.const_f(255.f)}), m.const_f(0.5f)), false), m.const_u(i * 8)));
