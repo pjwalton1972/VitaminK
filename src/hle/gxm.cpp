@@ -185,9 +185,10 @@ static void default_view(gxm::State& s, u32 w, u32 h) {
     s.clip_mode = 0x80000000; s.clip[0] = s.clip[1] = 0; s.clip[2] = w - 1; s.clip[3] = h - 1;
 }
 // For finding out what's wrong with a picture: VITAMINK_FRAME=SECONDS:SCENES:FOLDER saves what comes out of that many scenes, and lists what's drawn in them.
-struct Probe { double from = -1; int left = 0, n = 0; std::string to; gxm::Scene scene; FILE* log = nullptr; } probe;
+// VITAMINK_STEP=SCENE as well: saves each thing that's drawn in that one of them by itself.
+struct Probe { double from = -1; int left = 0, n = 0; std::string to; gxm::Scene scene, begun; FILE* log = nullptr; int step = -1, steps = 0; } probe;
 static bool probing(Env& e) {
-    if (static bool asked = false; !asked) { asked = true; if (const char* s = getenv("VITAMINK_FRAME")) { char to[512]; if (sscanf(s, "%lf:%d:%511s", &probe.from, &probe.left, to) == 3) { probe.to = to; probe.log = fopen((probe.to + "/draws.txt").c_str(), "w"); } } }
+    if (static bool asked = false; !asked) { asked = true; if (const char* s = getenv("VITAMINK_FRAME")) { char to[512]; if (sscanf(s, "%lf:%d:%511s", &probe.from, &probe.left, to) == 3) { probe.to = to; probe.log = fopen((probe.to + "/draws.txt").c_str(), "w"); } if (const char* k = getenv("VITAMINK_STEP")) probe.step = atoi(k); } }
     return probe.log && probe.left > 0 && double(K.now()) / 1e6 >= probe.from;
 }
 static u32 name_of(Env& e, u32 prog) { u32 n = e.mem.read<u32>(prog + 8), sum = 2166136261u; const u8* p = e.mem.host(prog, n); for (u32 k = 0; k < n; k++) sum = (sum ^ p[k]) * 16777619u; return sum; }
@@ -199,10 +200,14 @@ static void probe_draw(Env& e, const gxm::Draw& d) {
     if (u32 n = std::min(f.code->default_uniforms, 24u); n && d.fragment_uniforms) { fprintf(o, "    numbers"); for (u32 i = 0; i < n; i++) fprintf(o, " %g", double(e.mem.read<float>(d.fragment_uniforms + i * 4))); fprintf(o, "\n"); }
     list("texture", *f.code, d.textures); if (d.vertex_textures) list("vertex texture", *d.vp->code, d.vertex_textures);
 }
+static void probe_save(Env& e, const std::string& to) {
+    const auto& s = probe.scene.color; std::vector<u8> px(size_t(s.width) * s.height * 4); gxm::load_surface(e.mem, s, 0, px.data());
+    if (FILE* f = fopen(to.c_str(), "wb")) { fprintf(f, "P6 %u %u 255\n", s.width, s.height); for (size_t i = 0; i < px.size(); i += 4) fwrite(&px[i], 1, 3, f); fclose(f); }
+}
 static void probe_end(Env& e) {
     const auto& s = probe.scene.color; fprintf(probe.log, "end %d\n", probe.n); fflush(probe.log);
     if (probe.scene.has_color && (s.format & 0xF1800000)) { const u32 n = gxm::surface_bytes(s); if (FILE* f = fopen(fmt("%s/%02d-%ux%u-%u-%08x.raw", probe.to.c_str(), probe.n, s.width, s.height, s.stride, s.format).c_str(), "wb")) { fwrite(e.mem.host(s.data, n), 1, n, f); fclose(f); } } // the finer kinds, just as they are
-    if (probe.scene.has_color) { std::vector<u8> px(size_t(s.width) * s.height * 4); gxm::load_surface(e.mem, s, 0, px.data()); if (FILE* f = fopen(fmt("%s/%02d.ppm", probe.to.c_str(), probe.n).c_str(), "wb")) { fprintf(f, "P6 %u %u 255\n", s.width, s.height); for (size_t i = 0; i < px.size(); i += 4) fwrite(&px[i], 1, 3, f); fclose(f); } }
+    if (probe.scene.has_color) probe_save(e, fmt("%s/%02d.ppm", probe.to.c_str(), probe.n));
     probe.n++; if (!--probe.left) { fclose(probe.log); probe.log = nullptr; }
 }
 static u32 begin_scene(Env& e, u32 c, u32, u32 target, u32, u32, u32 sync, Ptr<u32> color, Ptr<u32> depth) {
@@ -224,6 +229,7 @@ static u32 begin_scene(Env& e, u32 c, u32, u32 target, u32, u32, u32 sync, Ptr<u
     x.halved = s.has_color && s.samples == 1 && x.taller == 1 && color.read(e, 0) & 1; if (x.halved) { s.samples = 4; s.each = true; }
     x.in_scene = true; default_view(x.state, s.width / x.wider * (x.halved ? 2 : 1), s.height / x.taller * (x.halved ? 2 : 1));
     if (auto r = renderer(e)) r->begin(s);
+    probe.begun = s;
     // Wait for a buffer that's still being shown
     if (Gxm& g = G; sync && g.busy.count(sync) && g.busy[sync] > 0) K.wait(g.uid, [&g, sync](u32& r) { r = 0; return g.busy[sync] <= 0; });
     return 0;
@@ -255,8 +261,11 @@ static u32 draw_with(Env& e, Context& x, u32 prim, u32 format, u32 indices, u32 
         big.clip[0] *= x.wider; big.clip[1] *= x.taller; big.clip[2] = big.clip[2] * x.wider + x.wider - 1; big.clip[3] = big.clip[3] * x.taller + x.taller - 1; d.state = &big; }
     if (x.halved) { big = x.state; for (int i = 0; i < 4; i++) { if (big.viewport_on) big.viewport[i] *= .5f; big.clip[i] /= 2; } d.state = &big; }
     std::copy(std::begin(x.streams), std::end(x.streams), d.streams); std::copy(std::begin(x.textures), std::end(x.textures), d.textures);
+    const bool alone = probing(e) && probe.step == probe.n && probe.scene.has_color;
+    if (alone) { r->end(); r->settle(); const auto& s = probe.scene.color; std::memset(e.mem.host(s.data, gxm::surface_bytes(s)), 0, gxm::surface_bytes(s)); r->begin(probe.begun); }
     if (probing(e)) probe_draw(e, d);
-    r->draw(d); if (x.seen.on && x.seen.buffer) x.seen.asked[x.seen.index] = x.seen.only_set; return 0;
+    r->draw(d); if (alone) { r->end(); r->settle(); probe_save(e, fmt("%s/step%03d.ppm", probe.to.c_str(), probe.steps++)); r->begin(probe.begun); }
+    if (x.seen.on && x.seen.buffer) x.seen.asked[x.seen.index] = x.seen.only_set; return 0;
 }
 // ---- Lists: what's drawn on a context that only records, to be done later within a scene, as often as it's wanted
 static u32 create_recorder(Env& e, Ptr<u32> p, Ptr<u32> out) {

@@ -3,6 +3,9 @@
 // given. (Later ones leave it all to SceAvPlayer, in films.cpp.) SceMp4's functions have no public names. What they do was worked out from
 // how a game calls them; times are in thousandths of a second throughout.
 #include "hle.h"
+extern "C" {
+#include <libatrac9.h>
+}
 #include "film.h"
 #include <chrono>
 #include <cstring>
@@ -17,7 +20,7 @@ struct Reading { u32 id = 0, back = 0, stack = 0, object = 0, open = 0, close = 
 // due is waited for, as a Vita's decoder would be, by the program's thread alone.
 struct Holding { int in = 0, most = 0; std::chrono::steady_clock::time_point until; bool due() const { return in > most; } void start(int ms) { until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms); } bool late() { if (std::chrono::steady_clock::now() < until) return false; most = std::min(in, 24); return true; } };
 struct Seeing { std::unique_ptr<film::Decoder> d; std::deque<film::Picture> ready; bool bad = false, last = false, over = false; Holding held; };
-struct Hearing { std::unique_ptr<film::Decoder> d; film::Track track; std::vector<i16> left; Holding held; };
+struct Hearing { std::unique_ptr<film::Decoder> d; film::Track track; std::vector<i16> left; Holding held; std::shared_ptr<void> atrac; Atrac9CodecInfo at9{}; u8 config[4]{}; }; // (the last three for ATRAC9, which we decode there and then)
 struct Reels { std::map<u32, Reel> reels; std::map<u32, Reading> readings; std::map<u32, Seeing> seeing; std::map<u32, Hearing> hearing; std::deque<Bytes> heard; u32 code = 0; std::map<u32, std::pair<u32, u32>> pools; }; // readings: by thread
 Reels& all(Env& e) { if (!e.reels) e.reels = std::make_shared<Reels>(); return *std::static_pointer_cast<Reels>(e.reels); }
 Reel* find(Env& e, u32 id) { auto it = all(e).reels.find(id); return it == all(e).reels.end() ? nullptr : &it->second; }
@@ -137,6 +140,14 @@ u32 see_last(Env& e, Ptr<u32> c, Ptr<u32> out) {
 // ---- Sound: raw AAC, a piece at a time
 u32 hear_start(Env& e, Ptr<u32> c, u32 kind) {
     if (!c) return AUDIO_BAD;
+    if (kind == 0x1003) { // ATRAC9, a superframe at a time
+        const Ptr<u32> i{c.read(e, 9)}; if (!i) return AUDIO_BAD;
+        Hearing h; std::memcpy(h.config, e.mem.host(i.addr + 4, 4), 4); h.atrac = std::shared_ptr<void>(Atrac9GetHandle(), [](void* p) { if (p) Atrac9ReleaseHandle(p); });
+        if (!h.atrac || Atrac9InitDecoder(h.atrac.get(), h.config) || Atrac9GetCodecInfo(h.atrac.get(), &h.at9) || h.at9.superframeSize <= 0 || h.at9.channels < 1) return AUDIO_BAD;
+        const u32 ch = u32(h.at9.channels), bytes = u32(h.at9.superframeSize), frames = u32(h.at9.framesInSuperframe), samples = u32(h.at9.frameSamples) * frames, rate = u32(h.at9.samplingRate);
+        i.write(e, ch, 2); i.write(e, u32(u64(bytes) * 8 * rate / samples), 3); i.write(e, rate, 4); i.write(e, bytes, 5); i.write(e, frames, 6);
+        const u32 id = K.new_uid(); all(e).hearing[id] = std::move(h); c.write(e, id, 1); c.write(e, bytes, 4); c.write(e, samples * 2 * ch, 7); return 0;
+    }
     if (kind != 0x1005) { e.problem(fmt("Sound of kind %x isn't decoded for programs yet.", kind)); return AUDIO_BAD; }
     const Ptr<u32> i{c.read(e, 9)}; if (!i) return AUDIO_BAD;
     Hearing h; h.track.channels = std::clamp(i.read(e, 2), 1u, 2u); h.track.rate = i.read(e, 3); static const u32 rates[] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000}; u32 r = 0; while (r < 12 && rates[r] != h.track.rate) r++; if (r == 12) return AUDIO_BAD;
@@ -150,6 +161,12 @@ void give_sound(Env& e, Hearing& h, u32 to, u32 want) {
 }
 u32 hear(Env& e, Ptr<u32> c) {
     auto it = all(e).hearing.find(c.read(e, 1)); if (it == all(e).hearing.end()) return AUDIO_BAD;
+    if (Hearing& h = it->second; h.atrac) {
+        const u32 from = c.read(e, 2), to = c.read(e, 5), each = u32(h.at9.frameSamples * h.at9.channels), n = u32(h.at9.framesInSuperframe); if (!from || !to) return AUDIO_BAD;
+        const u8* p = e.mem.host(from, u32(h.at9.superframeSize)); std::vector<i16> pcm(size_t(each) * n); int used = 0;
+        for (u32 k = 0; k < n; k++) { int took = 0; if (Atrac9Decode(h.atrac.get(), p + used, &pcm[size_t(k) * each], &took)) { Atrac9InitDecoder(h.atrac.get(), h.config); return AUDIO_BAD; } used += took; }
+        std::memcpy(e.mem.host(to, each * n * 2), pcm.data(), pcm.size() * 2); c.write(e, u32(h.at9.superframeSize), 3); c.write(e, each * n * 2, 6); return 0;
+    }
     Hearing& h = it->second; const u32 from = c.read(e, 2), to = c.read(e, 5), most = c.read(e, 4) ? std::min(c.read(e, 4), 8192u) : 1536, want = 1024 * h.track.channels; if (!from || !to) return AUDIO_BAD;
     // Its own size isn't said, only the most that it can be. A device's decoder may take what's after it in the buffer for more sound, so if it's
     // one that we handed over ourselves not long ago, we go by that.
@@ -203,7 +220,8 @@ void register_reels(Hle& h) {
     h.add(A, "sceAudiodecGetContextSize", +[](Env&, u32, u32) { return 0x8000u; });
     h.add(A, "sceAudiodecCreateDecoder", hear_start); h.add(A, "sceAudiodecCreateDecoderExternal", hear_start);
     h.add(A, "sceAudiodecDecode", hear);
-    h.add(A, "sceAudiodecClearContext", +[](Env& e, Ptr<u32> c) { auto it = all(e).hearing.find(c.read(e, 1)); if (it == all(e).hearing.end()) return AUDIO_BAD; it->second.left.clear(); return 0u; });
+    h.add(A, "sceAudiodecClearContext", +[](Env& e, Ptr<u32> c) { auto it = all(e).hearing.find(c.read(e, 1)); if (it == all(e).hearing.end()) return AUDIO_BAD; it->second.left.clear(); if (it->second.atrac) Atrac9InitDecoder(it->second.atrac.get(), it->second.config); return 0u; });
+    h.add(A, "sceAudiodecGetInternalError", +[](Env&, u32, Ptr<u32>) { return 0u; });
     h.add(A, "sceAudiodecDeleteDecoder", +[](Env& e, Ptr<u32> c) { return all(e).hearing.erase(c.read(e, 1)) ? 0u : AUDIO_BAD; });
     h.add(A, "sceAudiodecDeleteDecoderExternal", +[](Env& e, Ptr<u32> c, Ptr<u32> context) { if (context) context.write(e, 0); return all(e).hearing.erase(c.read(e, 1)) ? 0u : AUDIO_BAD; });
 }

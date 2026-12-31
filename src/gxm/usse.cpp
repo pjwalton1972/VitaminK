@@ -30,7 +30,6 @@ struct Translator {
     // How a repeated instruction steps through registers: for each source and the destination, either an
     // amount to add each time, or (where `listed`) four 2-bit offsets, one for each time round.
     std::array<u8, 4> steps{1, 1, 1, 1}; u32 listed = 0;
-    int once = 0;                                        // one kind of change is only for the next instruction, and then they're all 1 again
     bool reads_memory = false; const std::map<u32, u32>* samplers = nullptr;       // which texture each group of secondary registers describes
     // Forward branches don't really jump: everything between is carried out with its results thrown away for whoever
     // jumped. Each has a flag (kept with the predicates, after the real ones) that's set by jumping and cleared on landing.
@@ -170,11 +169,16 @@ struct Translator {
         predicate_group(h(26, 24));
         Operand d = dest(h(1, 0), hb(19), f(27, 22)), s1 = source(f(31, 30), hb(17), f(5, 0)), s2{Bank::I, f(29, 28)};
         u32 mask = h(10, 7); bool four = hb(20);
-        if (!hb(21) && d.bank == Bank::I) { // the sums go to one part of an internal register after another
-            for (u32 i = 0; i <= h(13, 12); i++) { Operand to = advance(Operand{Bank::PA, 0}, DEST, i, 1); u32 m = mask << to.n; Operand di = d; while (m > 15) { m >>= 4; di.n++; } vector_one(di, advance(s1, SRC1, i, 4), s2, m, four); }
-            return;
+        if (hb(21)) { for (u32 i = 0; i <= h(13, 12); i++) vector_one(advance(d, DEST, i), advance(s1, SRC1, i, 4), s2, mask, four); return; }
+        // A sum goes to one register (or one part of an internal one after another), and what it's of comes from four. Either the ordinary operand
+        // moves on by four; or it does so by the steps that have been set; or it stays, and the internal one moves on.
+        const u32 how = h(16, 15);
+        for (u32 i = 0; i <= h(13, 12); i++) {
+            Operand from = s1, with = s2; u32 on = i;
+            if (how == 3) { from = advance(s1, SRC1, i); on = advance(Operand{Bank::PA, 0}, DEST, i, 1).n; } else if (how == 1) with.n += i; else from.n += i * (s1.bank == Bank::I ? 1 : 4);
+            if (d.bank != Bank::I) { Operand to = d; to.n += on; vector_one(to, from, with, mask, four); continue; }
+            Operand to = d; u32 m = mask << on; while (m > 15) { m >>= 4; to.n++; } vector_one(to, from, with, m, four);
         }
-        for (u32 i = 0; i <= h(13, 12); i++) vector_one(hb(21) ? advance(d, DEST, i) : advance(d, DEST, i, 1), advance(s1, SRC1, i, 4), s2, mask, four); // a sum goes to one register, and what it's of comes from four
     }
     // Swizzles that are only known in part, from what has to be so for the programs that have them to make sense
     Swizzle settled(Swizzle z, u32 mask, u32 known) { if (mask & ~known) unknown("a four-channel swizzle"); return z; }
@@ -183,7 +187,7 @@ struct Translator {
         if (hb(21)) {
             Operand s3{Bank::I, f(13, 12)};
             u32 k1 = f(10, 6), k2 = u32(hb(2)) << 4 | f(21, 18), k3 = u32(hb(22)) << 4 | f(17, 14);
-            auto table = [&](u32 k) { if (!four) return VEC3[k]; if (k == 17) return S("zwxy"); if (k == 20) return S("wyzw"); if (k == 22) return settled(S("xyz0"), mask, 7); if (k == 18) return settled(S("x000"), mask, 1); if (k == 19) return settled(S("yy00"), mask, 3); if (k == 28) return settled(S("xxx0"), mask, 7); if (k == 31) return settled(S("zzz0"), mask, 7); if (k > 15) unknown("a four-channel swizzle"); return VEC4[k]; };
+            auto table = [&](u32 k) { if (!four) return VEC3[k]; if (k == 17) return S("zwxy"); if (k == 20) return S("wyzw"); if (k == 16) return settled(S("yz00"), mask, 3); if (k == 21) return settled(S("xy00"), mask, 3); if (k == 22) return S("xyz0"); if (k == 18) return settled(S("x000"), mask, 1); if (k == 19) return settled(S("yy00"), mask, 3); if (k == 28) return settled(S("xxx0"), mask, 7); if (k == 31) return settled(S("zzz0"), mask, 7); if (k > 15) unknown("a four-channel swizzle"); return VEC4[k]; };
             Swizzle z1 = table(k1), z2 = table(k2), z3 = table(k3);
             for (u32 c = 0; c < 4; c++) if (mask >> c & 1)
                 r[c] = b.mad(source_mod(read(s1, z1[c], false), hb(5), hb(6)), source_mod(read(s2, z2[c], false), hb(14), false), source_mod(read(s3, z3[c], false), hb(3), hb(4)));
@@ -226,7 +230,7 @@ struct Translator {
         has_pred = p != 0; if (p == 3) unknown("a per-channel predicate");
         if (p) { pred = b.load_pred(0); if (p == 2) pred = b.logic_not(pred); }
         u32 first = h(14, 12) + (!four && hb(22) ? 8 : 0), second = f(20, 18) + (hb(11) ? 8 : 0), sel = f(17, 16);
-        if (first > Log || second > Log || second == Mad || second == Mad2) unknown("this pair of operations");
+        if (first > Log || second > Log || second == Mad || (second == Mad2 && wants(first) != 1)) unknown("this pair of operations"); // (there are four things to go round)
         static const Swizzle MORE[16] = {S("xyyx"), S("yxyx"), S("xxzx"), S("yxxx"), S("xy0x"), S("x10x"), S("xzyx"), S("yzxx"), S("zyxx"), S("zzyx"), S("xy1x"), S("hhhh"), S("hhhh"), S("hhhh"), S("hhhh"), S("hhhh")};
         auto swizzle = [&](u32 k) -> Swizzle {
             if (k >= 12 && k < 16) { u8 v = u8(k == 12 ? 4 : k == 13 ? 7 : k == 14 ? 5 : 6); return {v, v, v, v}; }
@@ -513,7 +517,7 @@ struct Translator {
     void control() {
         u32 hi = u32(w >> 32), kind = hi & 0xFFF00000;
         if (kind == 0xFA400000) return;                                    // the start of a part
-        if (kind == 0xFA100000) { once = hi & 0x40000 ? 2 : 0; for (size_t i = 0; i < 4; i++) steps[i] = u8(w >> (i * 8)); listed = hi & 15; return; }
+        if (kind == 0xFA100000) { for (size_t i = 0; i < 4; i++) steps[i] = u8(w >> (i * 8)); listed = hi & 15; return; }
         if (w == 0xFD10000000000000ull) return;                            // where indexed registers are counted from: from the first
         if (kind == 0xFB200000) return;                                    // hand over the vertex
         if ((hi & 0xFF300000) == 0xFC200000) {                             // a number that takes most of the instruction
@@ -602,7 +606,7 @@ struct Translator {
         for (u32 i = 0; i < n; i++) put(d.bank, d.n + i, got[i]);
     }
 
-    void one(u64 word) { carry_out(word); if (once && !--once) { steps = {1, 1, 1, 1}; listed = 0; } }
+    void one(u64 word) { carry_out(word); }
     void carry_out(u64 word) {
         w = word; has_pred = false; settle();
         switch (u32 op = h(31, 27)) {
