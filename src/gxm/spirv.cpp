@@ -256,11 +256,11 @@ std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& att
     return m.finish();
 }
 
-std::vector<u32> fragment(const gxp::Program& p, bool picture, bool curved) {
+std::vector<u32> fragment(const gxp::Program& p, bool picture, Finish finish) {
     if (!p.fragment) throw Error("a vertex program where a fragment program should be");
     Module m(true);
     carry_out(m, p);
-    u32 out = m.location(Output, m.vec4_, 0), c[4], zero = m.const_f(0.f), one = m.const_f(1.f);
+    u32 out = m.location(Output, finish == Raw ? m.uvec4_ : m.vec4_, 0), c[4], zero = m.const_f(0.f), one = m.const_f(1.f);
     const Bank from = p.reads_colour ? Bank::O : Bank::PA; // those that blend for themselves leave it where they found what was there
     for (u32 i = 0; i < 4; i++) {
         c[i] = i == 3 ? one : zero;
@@ -273,11 +273,13 @@ std::vector<u32> fragment(const gxp::Program& p, bool picture, bool curved) {
         default: throw Error(fmt("a shader that gives its colour as type %u isn't handled yet", p.result.type));
         }
     }
-    if (curved && p.result.type != 3 && p.result.type != 4) for (u32 i = 0; i < 3; i++) {
+    if (finish == Positive) for (u32 i = 0; i < 4; i++) c[i] = m.f2(usse::Builder::F2::Min, m.f2(usse::Builder::F2::Max, c[i], zero), m.const_f(i == 3 ? 1.f : 64512.f));
+    if (finish == Curved && p.result.type != 3 && p.result.type != 4) for (u32 i = 0; i < 3; i++) {
         using F2 = usse::Builder::F2; u32 v = m.f2(F2::Min, m.f2(F2::Max, c[i], zero), one), high = m.f2(F2::Add, m.f2(F2::Mul, m.std(Pow, m.f32_, {v, m.const_f(1 / 2.4f)}), m.const_f(1.055f)), m.const_f(-0.055f));
         c[i] = m.op(Select, m.f32_, {m.compare(usse::Builder::Cmp::Lt, v, m.const_f(0.0031308f)), m.f2(F2::Mul, v, m.const_f(12.92f)), high});
     }
-    m.store_var(out, m.make4(c[0], c[1], c[2], c[3]));
+    if (finish == Raw) m.store_var(out, m.op(CompositeConstruct, m.uvec4_, {m.as_bits(c[0]), m.as_bits(c[1]), m.as_bits(c[2]), m.as_bits(c[3])}));
+    else m.store_var(out, m.make4(c[0], c[1], c[2], c[3]));
 
     m.in_prologue();
     fill_uniforms(m, p);

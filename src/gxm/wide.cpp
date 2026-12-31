@@ -98,11 +98,18 @@ static Place place(u32 f) {
     }
 }
 u32 wide_surface_bytes(u32 f) { auto p = place(f); return p.n ? bits_per_pixel(p.base) / 8 : 0; }
-u32 surface_detail(u32 f) { auto p = place(f); return !p.n ? 0 : p.base == U88 ? 1 : std::min(detail(p.base), 2u); }
 static const char* surface_order(Place p, u32 sw) { // which colour goes in each part
     static const char *const four[4] = {"0123", "2103", "3210", "3012"}, *const two[4] = {"01", "10", "30", "03"};
     return p.n == 4 ? four[sw] : p.n == 3 ? (sw & 1 ? "210" : "012") : p.n == 2 ? two[sw] : sw & 1 ? (p.base == S8 ? "3" : "1") : "0";
 }
+bool read_as_drawn(u32 f, u32 base, u32 sw, char (&o)[4]) {
+    Place k = place(f); if ((f & 0xF1800000) == 0) k = {U8888, 4}; else if ((f & 0xF1800000) == 0x80800000) k = {U8, 1};
+    const u32 fs = f >> 20 & 3; if (!k.n || k.base != base) return false;
+    const bool uneven = base == U2F10 || base == U2101010 || base == F111110, first = k.n == 4 ? fs >= 2 : fs & 1, then = k.n == 4 ? (sw & 3) >= 2 : sw & 1; if (uneven && first != then) return false;
+    const char *in = surface_order(k, fs), *out = order(k.n, sw); for (u32 i = 0; i < 4; i++) o[i] = out[i] >= 'a' ? in[out[i] - 'a'] : out[i] == '0' ? 'z' : 'o';
+    return true;
+}
+u32 surface_detail(u32 f) { auto p = place(f); return !p.n ? 0 : p.base == U88 ? 1 : std::min(detail(p.base), 2u); }
 void wide_load(u32 f, const u8* p, u32 much, u8* out) {
     if (f == 0x01000000 && much == 1) { std::memcpy(out, p, 8); return; }
     Place k = place(f); u32 sw = f >> 20 & 3; const char* o = surface_order(k, sw); float c[4], v[4] = {0, 0, 0, 1};

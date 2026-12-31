@@ -11,6 +11,7 @@ u16 to_half(float f);
 // One pixel, to four 16-bit floats (much: 1) or 32-bit ones (2)
 void wide_texel(u32 base, u32 swizzle, const u8* p, u32 much, u8* out);
 const char* one_order(u32 swizzle); // for pixels of one part: where red, green, blue and alpha come from
+bool read_as_drawn(u32 format, u32 base, u32 swizzle, char (&order)[4]); // whether a texture has a surface's own layout, and which of its colours go where: 0 to 3, or z(ero) or o(ne)
 u32 wide_surface_bytes(u32 format); // 0 if it isn't one of these
 void wide_load(u32 format, const u8* p, u32 much, u8* out);
 void wide_store(u32 format, const u8* in, u32 much, u8* p);

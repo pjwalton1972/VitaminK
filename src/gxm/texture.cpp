@@ -239,6 +239,7 @@ bool decode(const Memory& m, const Texture& t, u32 face, const Level& l, u32 n, 
 // ---- Drawing surfaces. The base format is bits 31:28 and 24:23; the order of the colours, 21:20.
 static u32 surface_base(u32 f) { return f & 0xF1800000; }
 static u32 surface_px(u32 f) { switch (surface_base(f)) { case 0: return 4; case 0x30000000: case 0x40000000: case 0x50000000: return 2; case 0x80800000: return 1; default: return wide_surface_bytes(f); } }
+u32 surface_pixel(u32 f) { return surface_px(f); }
 bool surface_known(u32 f) { return surface_px(f) != 0; }
 template <class F> static void each_pixel(const Surface& s, F f) {
     u32 px = surface_px(s.format), type = s.type >> 26;
@@ -254,6 +255,7 @@ u32 surface_bytes(const Surface& s) {
 }
 void load_surface(const Memory& m, const Surface& s, u32 much, void* to) {
     u32* out = static_cast<u32*>(to);
+    if (much == RAW) { const u8* from = m.host(s.data, surface_bytes(s)); return each_pixel(s, [&](u32 i, u32 o) { std::memcpy(static_cast<u8*>(to) + size_t(i) * 8, from + o, 8); }); }
     if (much) { const u8* from = m.host(s.data, surface_bytes(s)); u8* w = static_cast<u8*>(to); return each_pixel(s, [&](u32 i, u32 o) { wide_load(s.format & 0xF1B00000, from + o, much, w + size_t(i) * (much == 2 ? 16 : 8)); }); }
     const u8* src = m.host(s.data, surface_bytes(s)); u32 sw = s.format >> 20 & 3, b = surface_base(s.format);
     if (!b && !sw && !s.type) { for (u32 y = 0; y < s.height; y++) std::memcpy(out + size_t(y) * s.width, src + size_t(y) * s.stride * 4, s.width * 4); return; }
@@ -262,6 +264,7 @@ void load_surface(const Memory& m, const Surface& s, u32 much, void* to) {
 }
 void store_surface(const Memory& m, const Surface& s, u32 much, const void* what) {
     const u32* in = static_cast<const u32*>(what);
+    if (much == RAW) { u8* into = m.host(s.data, surface_bytes(s)); return each_pixel(s, [&](u32 i, u32 o) { std::memcpy(into + o, static_cast<const u8*>(what) + size_t(i) * 8, 8); }); }
     if (much) { u8* into = m.host(s.data, surface_bytes(s)); const u8* w = static_cast<const u8*>(what); return each_pixel(s, [&](u32 i, u32 o) { wide_store(s.format & 0xF1B00000, w + size_t(i) * (much == 2 ? 16 : 8), much, into + o); }); }
     u8* dst = m.host(s.data, surface_bytes(s)); u32 sw = s.format >> 20 & 3, b = surface_base(s.format);
     if (!b && !s.type && sw < 2) {

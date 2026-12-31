@@ -40,6 +40,7 @@ u32 surface_detail(u32 format);
 // Gives one level of one face, in that much detail. False if the format isn't handled.
 bool decode(const Memory& m, const Texture& t, u32 face, const Level& l, u32 n, u32 much, void* out); // n: which level
 
+static constexpr u32 RAW = 4; // the most detail there is: two words, just as they are
 struct Surface { u32 data = 0, format = 0, type = 0, width = 0, height = 0, stride = 0; bool curved = false; }; // stride in pixels; curved: colours are written as sRGB
 struct DepthSurface { u32 data = 0, format = 0, stride = 0; bool tiled = false, load = false, store = false; };
 bool depth_known(u32 format);
@@ -47,6 +48,7 @@ u32 depth_size(const DepthSurface& s, u32 w, u32 h);
 void load_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, float* out);
 void store_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, const float* in);
 bool surface_known(u32 format);
+u32 surface_pixel(u32 format);                    // bytes
 u32 surface_bytes(const Surface& s);
 void load_surface(const Memory& m, const Surface& s, u32 much, void* pixels);
 void store_surface(const Memory& m, const Surface& s, u32 much, const void* pixels);
