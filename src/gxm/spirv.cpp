@@ -206,6 +206,7 @@ static void fill_uniforms(Module& m, const gxp::Program& p) {
         for (auto& c : p.containers) {
             if (k.second < c.base || k.second >= c.base + c.size) continue;
             if (c.index == gxp::Program::DEFAULT_UNIFORMS) value = m.uniform_word(m.uniform_block(), k.second - c.base);
+            else if (c.index < gxp::Program::DEFAULT_UNIFORMS) { for (auto& b : p.blocks) if (b.index == c.index && b.reg == gxp::Program::NOWHERE) value = m.memory(m.const_u(b.at + (k.second - c.base) * 4)); }
             else if (c.index == gxp::Program::LITERALS) { for (auto& b : p.blocks) if (b.reg == k.second) value = m.const_u(b.at + u32(b.bias)); for (auto& l : p.literals) if (c.base + l.reg == k.second) value = m.const_u(l.value); }
         }
         m.store_var(var, value);

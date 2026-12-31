@@ -20,7 +20,7 @@ struct Input {
     u32 texture_regs = 0;                           // 4: 32-bit floats; 2: 16-bit floats; 1: one 32-bit float
 };
 struct Program {
-    static constexpr u32 DEFAULT_UNIFORMS = 14, LITERALS = 19, OWN_MEMORY = 18;
+    static constexpr u32 DEFAULT_UNIFORMS = 14, LITERALS = 19, OWN_MEMORY = 18, NOWHERE = 0xFFFF; // the last: for a buffer whose contents, not address, are in registers
     bool fragment; u32 size, flags; Bytes raw;      // (as it was given)
     bool reads_colour = false;                      // it starts with what's already in the picture there, in the output registers
     std::vector<Parameter> parameters; std::vector<Container> containers; std::vector<Literal> literals; std::vector<Input> inputs;
