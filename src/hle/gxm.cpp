@@ -17,8 +17,12 @@ static constexpr u32 BLOCKS = 14;
 struct Context {
     gxm::State state; u32 vp = 0, fp = 0, streams[16]{}, vertex_uniforms = 0, fragment_uniforms = 0, vertex_blocks[BLOCKS]{}, fragment_blocks[BLOCKS]{}; gxm::Texture textures[16], vertex_textures[16]; bool in_scene = false; u32 wider = 1, taller = 1; bool halved = false; // how many samples there are each way, where a picture keeps them all
     u32 draw_vp = 0; // for precomputed draws
+    // Those that only record: a list at a time, with the numbers for programs in memory that the program gives (vertices' and pixels')
+    bool records = false, recording = false; u32 commands = 0; struct Room { u32 at = 0, size = 0, used = 0; } room[2]; std::shared_ptr<std::vector<struct Recorded>> list;
     struct { u32 buffer = 0, stride = 0, index = 0; bool on = false, only_set = false; std::map<u32, bool> asked; } seen; // whether each thing drawn could be seen, or how much of it
 };
+struct Recorded { Context x; u32 prim, format, indices, count, instances; };
+struct CommandList { u32 context, commands; std::shared_ptr<std::vector<Recorded>> draws; };
 struct Flip { u32 old_sync, data; u64 drawn; }; // drawn: once the renderer's got this far
 struct Gxm {
     u32 max_pending = 1, data_size = 0, callback = 0; std::deque<Flip> flips; bool flipping = false; u32 flip_old = 0, thread = 0, uid = 0, data_slots = 0, slot = 0, code = 0;
@@ -26,12 +30,17 @@ struct Gxm {
     std::map<u32, Context> contexts; std::map<u32, gxm::VertexProgram> vps; std::map<u32, gxm::FragmentProgram> fps; std::map<u32, u32> programs; // patcher id -> program
     struct Target { u32 width, height, samples, block = 0; }; std::map<u32, Target> targets; std::map<u64, std::shared_ptr<gxp::Program>> parsed; std::map<u32, u32> user_data;
     std::unique_ptr<gxm::Renderer> renderer; bool tried = false; u32 notifications = 0;
+    std::map<u32, CommandList> lists; u32 next_list = 1;
     u32 ring = 0, ring_at = 0; static constexpr u32 RING = 0x400000;
     u32 handles = 0, next = 0; std::vector<u32> spare; // guest addresses that stand for our objects
     u32 handle(Env& e) {
         if (!spare.empty()) { u32 h = spare.back(); spare.pop_back(); return h; }
         if (!handles || next == 0x10000) { handles = e.mem.allocate(0x10000, "graphics handles", Memory::PHYCONT); next = 0; if (!handles) throw Error("out of memory for graphics objects"); }
         next += 64; return handles + next - 64;
+    }
+    u32 reserve(Context& x, u32 which, u32 bytes) {
+        if (auto& m = x.room[which]; x.records && m.at) { const u32 at = (m.used + 15) & ~15u; if (at + bytes <= m.size) { m.used = at + bytes; return m.at + at; } }
+        return reserve(bytes);
     }
     u32 reserve(u32 bytes) { bytes = (bytes + 63) & ~63u; if (bytes > RING) return 0; if (ring_at + bytes > RING) ring_at = 0; ring_at += bytes; return ring + ring_at - bytes; }
 };
@@ -184,6 +193,7 @@ static bool probing(Env& e) {
 static u32 name_of(Env& e, u32 prog) { u32 n = e.mem.read<u32>(prog + 8), sum = 2166136261u; const u8* p = e.mem.host(prog, n); for (u32 k = 0; k < n; k++) sum = (sum ^ p[k]) * 16777619u; return sum; }
 static void probe_draw(Env& e, const gxm::Draw& d) {
     const gxm::State& s = *d.state; const auto& f = *d.fp; FILE* o = probe.log;
+    for (auto& at : d.vp->attributes) { const u32 base = d.streams[at.stream]; fprintf(o, "    attribute reg %u stream %u offset %u format %u x%u stride %u index source %u:", at.reg, at.stream, at.offset, at.format, at.components, d.vp->streams[at.stream].stride, d.vp->streams[at.stream].source); for (u32 v = 0; v < 2; v++) { for (u32 k = 0; k < 4; k++) if (const u32 q = base + v * d.vp->streams[at.stream].stride + (at.offset & ~3u) + k * 4; e.mem.valid(q, 4)) fprintf(o, " %08x", e.mem.read<u32>(q)); fprintf(o, ";"); } fprintf(o, "\n"); }
     fprintf(o, "  draw %u x%u prim %x vp %08x fp %08x depth %x%s cull %x blend %d %u %u/%u %u mask %x stencil %x frag %d view %.1f %.1f %.1f %.1f %.3f %.3f clip %x %u,%u-%u,%u\n", d.count, d.instances, d.primitive >> 24, name_of(e, d.vp->header), name_of(e, f.header), s.depth_func >> 22, s.depth_write ? "w" : "", s.cull, f.blend, f.color_func, f.color_src, f.color_dst, f.alpha_func, f.mask, s.stencil[0].func >> 25, s.fragment_on, s.viewport[0], s.viewport[1], s.viewport[2], s.viewport[3], s.viewport[4], s.viewport[5], s.clip_mode >> 28, s.clip[0], s.clip[1], s.clip[2], s.clip[3]);
     auto list = [&](const char* what, const gxp::Program& p, const gxm::Texture* t) { std::set<u32> units; for (auto& i : p.inputs) if (i.coord >= 0) units.insert(i.unit); for (auto& r : p.reads) units.insert(r.unit); for (u32 u : units) if (u < 16) fprintf(o, "    %s %u: %08x %ux%u format %08x type %u mips %u wrap %u %u gamma %u\n", what, u, t[u].data(), t[u].width(), t[u].height(), t[u].format(), t[u].type(), t[u].mips(), t[u].u_mode(), t[u].v_mode(), t[u].w[0] >> 27 & 3); };
     if (u32 n = std::min(f.code->default_uniforms, 24u); n && d.fragment_uniforms) { fprintf(o, "    numbers"); for (u32 i = 0; i < n; i++) fprintf(o, " %g", double(e.mem.read<float>(d.fragment_uniforms + i * 4))); fprintf(o, "\n"); }
@@ -228,8 +238,14 @@ static u32 end_scene(Env& e, u32 c, Ptr<u32> vn, Ptr<u32> fn) {
     for (auto n : {vn, fn}) if (n && n.read(e)) { if (G.renderer) G.renderer->tell(n.read(e), n.read(e, 1)); else e.mem.write<u32>(n.read(e), n.read(e, 1)); }
     return 0;
 }
+static u32 draw_with(Env& e, Context& x, u32 prim, u32 format, u32 indices, u32 count, u32 instances);
 static u32 do_draw(Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count, u32 instances) {
-    Context& x = ctx(e, c); if (!x.in_scene) return NOT_IN_SCENE;
+    Context& x = ctx(e, c);
+    if (x.records) { if (!x.recording) return NOT_IN_SCENE; auto list = std::move(x.list); list->push_back({x, prim, format, indices, count, instances}); x.list = std::move(list); return 0; }
+    if (!x.in_scene) return NOT_IN_SCENE;
+    return draw_with(e, x, prim, format, indices, count, instances);
+}
+static u32 draw_with(Env& e, Context& x, u32 prim, u32 format, u32 indices, u32 count, u32 instances) {
     auto v = G.vps.find(x.draw_vp ? x.draw_vp : x.vp); auto f = G.fps.find(x.fp); if (v == G.vps.end() || f == G.fps.end()) return NO_PROGRAM;
     static const double blind = [] { const char* b = getenv("VITAMINK_BLIND"); return !b ? 0. : atof(b) <= 1 ? 1e9 : atof(b); }(); // for testing the rest at full speed, on a machine whose graphics are slow: draws nothing until then, or ever
     auto r = renderer(e); if (!r || !count || (blind > 0 && double(K.now()) / 1e6 < blind)) return 0;
@@ -241,6 +257,44 @@ static u32 do_draw(Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count, 
     std::copy(std::begin(x.streams), std::end(x.streams), d.streams); std::copy(std::begin(x.textures), std::end(x.textures), d.textures);
     if (probing(e)) probe_draw(e, d);
     r->draw(d); if (x.seen.on && x.seen.buffer) x.seen.asked[x.seen.index] = x.seen.only_set; return 0;
+}
+// ---- Lists: what's drawn on a context that only records, to be done later within a scene, as often as it's wanted
+static u32 create_recorder(Env& e, Ptr<u32> p, Ptr<u32> out) {
+    if (!p || !out) return BAD_POINTER;
+    u32 h = G.handle(e); Context& x = G.contexts[h] = {}; x.records = true; x.commands = p.read(e, 6); x.room[0] = {p.read(e, 8), p.read(e, 9), 0}; x.room[1] = {p.read(e, 10), p.read(e, 11), 0}; out.write(e, h); return 0;
+}
+static u32 begin_list(Env& e, u32 c) {
+    Context& x = ctx(e, c); if (!x.records) return BAD_VALUE;
+    if (x.recording) return IN_SCENE;
+    x.state = {}; x.vp = x.fp = x.vertex_uniforms = x.fragment_uniforms = 0; std::fill(std::begin(x.streams), std::end(x.streams), 0); x.seen = {}; // it starts afresh each time
+    x.state.viewport[0] = NAN; x.state.clip[2] = ~0u; // whatever isn't said is as it is where the list's carried out
+    x.recording = true; x.list = std::make_shared<std::vector<Recorded>>(); return 0;
+}
+static u32 end_list(Env& e, u32 c, Ptr<u32> out) {
+    Context& x = ctx(e, c); if (!x.records || !out) return BAD_POINTER;
+    if (!x.recording) return NOT_IN_SCENE;
+    x.recording = false; Gxm& g = G; const u32 id = g.next_list++; g.lists[id] = {c, x.commands, std::move(x.list)}; while (g.lists.size() > 4096) g.lists.erase(g.lists.begin());
+    for (u32 i = 0; i < 8; i++) out.write(e, i == 0 ? id : i == 1 ? 0x4C495354u : 0, i);
+    return 0;
+}
+static u32 carry_out(Env& e, u32 c, Ptr<u32> p) {
+    Context& x = ctx(e, c); if (!p) return BAD_POINTER;
+    if (!x.in_scene) return NOT_IN_SCENE;
+    auto it = G.lists.find(p.read(e)); if (it == G.lists.end() || p.read(e, 1) != 0x4C495354) return BAD_VALUE;
+    auto draws = it->second.draws;
+    for (const Recorded& r : *draws) {
+        Context y = r.x; y.in_scene = true; y.wider = x.wider; y.taller = x.taller; y.halved = x.halved; if (!y.seen.buffer) { y.seen.buffer = x.seen.buffer; y.seen.stride = x.seen.stride; }
+        if (std::isnan(y.state.viewport[0])) std::copy(std::begin(x.state.viewport), std::end(x.state.viewport), y.state.viewport);
+        if (y.state.clip[2] == ~0u) { y.state.clip_mode = x.state.clip_mode; std::copy(std::begin(x.state.clip), std::end(x.state.clip), y.state.clip); }
+        y.seen.asked.clear(); draw_with(e, y, r.prim, r.format, r.indices, r.count, r.instances); for (auto& [k, v] : y.seen.asked) x.seen.asked[k] = v;
+    }
+    return 0;
+}
+static u32 new_room(Env& e, u32 c, u32 which, u32 at, u32 size) {
+    Context& x = ctx(e, c); if (!x.records) return BAD_VALUE;
+    if (which < 2) { x.room[which] = {at, size, 0}; return 0; }
+    for (auto i = G.lists.begin(); i != G.lists.end();) if (at && i->second.commands == at) i = G.lists.erase(i); else ++i; // it's about to be recorded over
+    x.commands = at; return 0;
 }
 static u32 draw(Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count) { return do_draw(e, c, prim, format, indices, count, 1); }
 static void set_stencil(Env& e, u32 c, u32 back, u32 func, u32 fail, u32 depth_fail, u32 pass, u32 compare, u32 write) {
@@ -385,13 +439,17 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmBeginScene", begin_scene);
     h.add(X, "sceGxmEndScene", end_scene);
     h.add(X, "sceGxmDraw", draw);
+    h.add(X, "sceGxmCreateDeferredContext", create_recorder); h.add(X, "sceGxmBeginCommandList", begin_list); h.add(X, "sceGxmEndCommandList", end_list); h.add(X, "sceGxmExecuteCommandList", carry_out);
+    h.add(X, "sceGxmDestroyDeferredContext", +[](Env& e, u32 c) { if (!ctx(e, c).records) return u32(BAD_VALUE); G.contexts.erase(c); G.spare.push_back(c); return 0u; });
+    h.add(X, "sceGxmSetDeferredContextVertexBuffer", +[](Env& e, u32 c, u32 at, u32 n) { return new_room(e, c, 0, at, n); }); h.add(X, "sceGxmSetDeferredContextFragmentBuffer", +[](Env& e, u32 c, u32 at, u32 n) { return new_room(e, c, 1, at, n); }); h.add(X, "sceGxmSetDeferredContextVdmBuffer", +[](Env& e, u32 c, u32 at, u32 n) { return new_room(e, c, 2, at, n); });
+    h.add(X, "sceGxmGetDeferredContextVertexBuffer", +[](Env& e, u32 c, Ptr<u32> out) { auto& m = ctx(e, c).room[0]; out.write(e, m.at + m.used); return 0u; }); h.add(X, "sceGxmGetDeferredContextFragmentBuffer", +[](Env& e, u32 c, Ptr<u32> out) { auto& m = ctx(e, c).room[1]; out.write(e, m.at + m.used); return 0u; }); h.add(X, "sceGxmGetDeferredContextVdmBuffer", +[](Env& e, u32 c, Ptr<u32> out) { out.write(e, ctx(e, c).commands); return 0u; });
     h.add(X, "sceGxmDrawInstanced", +[](Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count, u32 wrap) { if (!wrap) return u32(BAD_VALUE); return do_draw(e, c, prim, format, indices, std::min(count, wrap), std::max(1u, count / wrap)); });
 
     // State
     h.add(X, "sceGxmSetVertexProgram", +[](Env& e, u32 c, u32 p) { ctx(e, c).vp = p; });
     h.add(X, "sceGxmSetFragmentProgram", +[](Env& e, u32 c, u32 p) { ctx(e, c).fp = p; });
-    h.add(X, "sceGxmReserveVertexDefaultUniformBuffer", +[](Env& e, u32 c, Ptr<u32> out) { Context& x = ctx(e, c); auto v = G.vps.find(x.vp); if (v == G.vps.end()) return u32(NO_PROGRAM); u32 a = G.reserve(v->second.code->default_uniforms * 4 + 16); x.vertex_uniforms = a; out.write(e, a); return a ? 0u : 0x805B000Bu; });
-    h.add(X, "sceGxmReserveFragmentDefaultUniformBuffer", +[](Env& e, u32 c, Ptr<u32> out) { Context& x = ctx(e, c); auto v = G.fps.find(x.fp); if (v == G.fps.end()) return u32(NO_PROGRAM); u32 a = G.reserve(v->second.code->default_uniforms * 4 + 16); x.fragment_uniforms = a; out.write(e, a); return a ? 0u : 0x805B000Bu; });
+    h.add(X, "sceGxmReserveVertexDefaultUniformBuffer", +[](Env& e, u32 c, Ptr<u32> out) { Context& x = ctx(e, c); auto v = G.vps.find(x.vp); if (v == G.vps.end()) return u32(NO_PROGRAM); u32 a = G.reserve(x, 0, v->second.code->default_uniforms * 4 + 16); x.vertex_uniforms = a; out.write(e, a); return a ? 0u : 0x805B000Bu; });
+    h.add(X, "sceGxmReserveFragmentDefaultUniformBuffer", +[](Env& e, u32 c, Ptr<u32> out) { Context& x = ctx(e, c); auto v = G.fps.find(x.fp); if (v == G.fps.end()) return u32(NO_PROGRAM); u32 a = G.reserve(x, 1, v->second.code->default_uniforms * 4 + 16); x.fragment_uniforms = a; out.write(e, a); return a ? 0u : 0x805B000Bu; });
     h.add(X, "sceGxmSetVertexDefaultUniformBuffer", +[](Env& e, u32 c, u32 p) { ctx(e, c).vertex_uniforms = p; return 0u; });
     h.add(X, "sceGxmSetFragmentDefaultUniformBuffer", +[](Env& e, u32 c, u32 p) { ctx(e, c).fragment_uniforms = p; return 0u; });
     h.add(X, "sceGxmSetUniformDataF", set_uniform);
@@ -453,6 +511,7 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmProgramFindParameterByName", find_param);
     h.add(X, "sceGxmProgramParameterGetIndex", +[](Env& e, u32 prog, u32 p) { return (p - param_at(e, prog, 0)) / 16; });
     h.add(X, "sceGxmProgramParameterGetCategory", +[](Env& e, u32 p) { return param_flags(e, p) & 15; });
+    h.add(X, "sceGxmProgramParameterIsRegFormat", +[](Env& e, u32, u32 p) -> u32 { const u32 t = param_flags(e, p) >> 4 & 15; return t >= 3 && t <= 8; }); // whether it takes the vertices' registers just as they are. (Programs then ask for format 10.)
     h.add(X, "sceGxmProgramParameterGetType", +[](Env& e, u32 p) { return param_flags(e, p) >> 4 & 15; });
     h.add(X, "sceGxmProgramParameterGetComponentCount", +[](Env& e, u32 p) { return param_flags(e, p) >> 8 & 15; });
     h.add(X, "sceGxmProgramParameterGetContainerIndex", +[](Env& e, u32 p) { return param_flags(e, p) >> 12; });
@@ -519,6 +578,7 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmTextureGetVAddrMode", +[](Env& e, Ptr<u32> p) { return tex(e, p).v_mode(); });
     h.add(X, "sceGxmTextureSetLodBias", +[](Env& e, Ptr<u32> p, u32 v) { if (tex(e, p).type() != T::LinearStrided) bits(e, p, 0, 21, 6, v); return 0u; });
     h.add(X, "sceGxmTextureGetMipFilter", +[](Env& e, Ptr<u32> p) { return tex(e, p).type() == T::LinearStrided ? 0u : p.read(e) & 0x200; });
+    h.add(X, "sceGxmTextureGetLodMin", +[](Env&, u32) { return 0u; }); // (none are left out)
     h.add(X, "sceGxmTextureGetLodBias", +[](Env& e, Ptr<u32> p) { return tex(e, p).type() == T::LinearStrided ? 0u : p.read(e) >> 21 & 63; });
     h.add(X, "sceGxmTextureGetGammaMode", +[](Env& e, Ptr<u32> p) { return p.read(e) & 0x18000000; });
     h.add(X, "sceGxmTextureSetGammaMode", +[](Env& e, Ptr<u32> p, u32 v) { bits(e, p, 0, 27, 2, v >> 27); return 0u; });

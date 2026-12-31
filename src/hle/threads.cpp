@@ -164,6 +164,11 @@ void register_threads(Hle& h) {
     h.add("859a24b1", "0c8a38e1", +[](Env& e, u32 s) -> u32 { K.exit_current(s, false); return 0; }); // the same two, where programs made with the first kits look for them
     h.add("859a24b1", "01414f0b", +[](Env& e) { return u32(K.current->priority); });
     h.add(T, "sceKernelExitDeleteThread", +[](Env& e, u32 s) -> u32 { K.exit_current(s, true); return 0; });
+    h.add(L, "sceKernelGetLwMutexInfo", +[](Env& e, Ptr<u32> w, Ptr<u32> out) -> u32 {
+        auto m = K.mutexes.find(w.read(e)); if (m == K.mutexes.end() || !m->second.light) return err::UNKNOWN_MUTEX_ID + 0x40;
+        if (!out) return err::ILLEGAL_SIZE;
+        std::memset(e.mem.host(out.addr + 4, 60), 0, 60); out.write(e, m->first, 1); std::memcpy(e.mem.host(out.addr + 8, 32), m->second.name.c_str(), std::min<size_t>(m->second.name.size(), 31));
+        out.write(e, m->second.recursive ? 2 : 0, 10); out.write(e, w.addr, 11); out.write(e, u32(m->second.count), 13); out.write(e, m->second.owner, 14); return 0; });
     h.add(T, "sceKernelChangeThreadPriority", set_priority);
     h.add(T, "sceKernelChangeThreadPriority2", +[](Env& e, u32 uid, u32 prio) -> u32 { Thread* t = uid ? K.thread(uid) : K.current; if (!t) return err::UNKNOWN_THREAD_ID; const u32 was = u32(t->priority); if (u32 bad = set_priority(e, uid, prio)) return bad; return was; });
     // Timers, as stopwatches: how long each has been going, in microseconds. (Nothing's set off when one gets anywhere yet.)

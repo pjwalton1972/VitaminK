@@ -51,7 +51,7 @@ bool read_track(Reader trak, u32 film_scale, Stream& s) {
         case four("mdia"): case four("minf"): case four("stbl"): case four("edts"): return r.boxes(box);
         case four("elst"): { u32 v = r.n(4) >> 24, k = r.n(4); for (u32 i = 0; i < k && r.at < r.end; i++) { u64 d = v ? r.n64() : r.n(4); i64 m = v ? i64(r.n64()) : i32(r.n(4)); r.n(4); if (m < 0) wait += i64(d); else { skip = m; break; } } return; }
         case four("mdhd"): { u32 v = r.n(4) >> 24; r.at += v ? 16 : 8; scale = std::max(1u, r.n(4)); length = v ? r.n64() : r.n(4); return; }
-        case four("hdlr"): r.n(4); r.n(4); kind = r.n(4); return;
+        case four("hdlr"): r.n(4); r.n(4); { const u32 k = r.n(4); if (k == four("vide") || k == four("soun")) kind = k; } return; // (others, for the older kind of file, can come later)
         case four("stsd"): r.n(4); r.n(4); r.boxes([&](u32 what, Reader e) {
             if (known) return;
             if (what == four("avc1") || what == four("avc3")) {

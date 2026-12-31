@@ -607,6 +607,7 @@ private:
 
     // ---- Shaders and pipelines
     static VkFormat attribute_format(u8 format, u32 n) {
+        if (format == 10 && n && n <= 4) { static const VkFormat raw[4] = {VK_FORMAT_R32_UINT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32G32B32_UINT, VK_FORMAT_R32G32B32A32_UINT}; return raw[n - 1]; }
         static const VkFormat f[10][4] = {
             {VK_FORMAT_R8_UINT, VK_FORMAT_R8G8_UINT, VK_FORMAT_R8G8B8A8_UINT, VK_FORMAT_R8G8B8A8_UINT}, {VK_FORMAT_R8_SINT, VK_FORMAT_R8G8_SINT, VK_FORMAT_R8G8B8A8_SINT, VK_FORMAT_R8G8B8A8_SINT},
             {VK_FORMAT_R16_UINT, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16G16B16A16_UINT, VK_FORMAT_R16G16B16A16_UINT}, {VK_FORMAT_R16_SINT, VK_FORMAT_R16G16_SINT, VK_FORMAT_R16G16B16A16_SINT, VK_FORMAT_R16G16B16A16_SINT},
@@ -735,9 +736,9 @@ private:
         const u64 s = key[2], f = key[3]; const u32 samples = u32(key[4] & 255), much = u32(key[4] >> 8 & 255); const bool fed = key[4] >> 16 & 1; const auto finish = spirv::Finish(key[4] >> 17 & 3); auto bits = [](u64 v, u32 at, u32 n) { return u32(v >> at & ((1u << n) - 1)); };
         std::vector<spirv::Attribute> at; std::vector<VkVertexInputAttributeDescription> va; std::vector<VkVertexInputBindingDescription> vb; std::set<u32> streams;
         for (auto& x : r.attributes) {
-            bool is_half = false; for (auto& p : r.vertex->parameters) if (p.category == gxp::Parameter::Attribute && p.resource == x.reg) is_half = p.type == 1;
+            bool is_half = false; u32 bytes = 0; for (auto& p : r.vertex->parameters) if (p.category == gxp::Parameter::Attribute && p.resource == x.reg) { is_half = p.type == 1; if ((p.type == 7 || p.type == 8) && x.format != 10) bytes = x.format == 4 ? 255 : x.format == 5 ? 127 : 1; }
             if (x.stream >= r.streams.size()) throw Error("vertex data from nowhere");
-            va.push_back({u32(at.size()), x.stream, attribute_format(x.format, x.components), x.offset}); at.push_back({x.reg, x.components, is_half, x.format < 4, (x.format & 1) != 0}); streams.insert(x.stream);
+            va.push_back({u32(at.size()), x.stream, attribute_format(x.format, x.components), x.offset}); at.push_back({x.reg, x.components, is_half, x.format < 4, (x.format & 1) != 0, x.format == 10, bytes}); streams.insert(x.stream);
         }
         for (u32 i : streams) vb.push_back({i, r.streams[i].stride, r.streams[i].source >= 2 ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX});
         VkPipelineShaderStageCreateInfo st[2]{};

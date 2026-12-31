@@ -14,7 +14,7 @@ namespace spirv {
 //   push constants     scale.xyzw, offset.xyzw, for turning clip space into Vulkan's
 constexpr u32 VARYINGS = 13, TEXTURES = 16;
 constexpr u32 VERTEX_MEMORY = 2 + TEXTURES, FRAGMENT_MEMORY = 3 + TEXTURES, VERTEX_TEXTURES = 4 + TEXTURES, PICTURE = 4 + 2 * TEXTURES, BINDINGS = PICTURE + 1; // where the programs find their uniform buffers
-struct Attribute { u32 reg, components; bool half; bool integer, is_signed; }; // what arrives: floats, or whole numbers to convert
+struct Attribute { u32 reg, components; bool half; bool integer, is_signed; bool raw = false; u32 bytes = 0; }; // raw: registers just as they are. bytes: goes in one register, as bytes, each first times this; // what arrives: floats, or whole numbers to convert
 
 std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& attributes);
 enum Finish : u32 { Plain, Curved, Positive, Raw }; // what's done to colours before they're written: made sRGB, kept from being negative, or given as the bits that they are

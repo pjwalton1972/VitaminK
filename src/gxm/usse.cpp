@@ -514,6 +514,7 @@ struct Translator {
         u32 hi = u32(w >> 32), kind = hi & 0xFFF00000;
         if (kind == 0xFA400000) return;                                    // the start of a part
         if (kind == 0xFA100000) { once = hi & 0x40000 ? 2 : 0; for (size_t i = 0; i < 4; i++) steps[i] = u8(w >> (i * 8)); listed = hi & 15; return; }
+        if (w == 0xFD10000000000000ull) return;                            // where indexed registers are counted from: from the first
         if (kind == 0xFB200000) return;                                    // hand over the vertex
         if ((hi & 0xFF300000) == 0xFC200000) {                             // a number that takes most of the instruction
             Operand d = dest7(h(1, 0), hb(19), f(27, 21), 1); if (d.bank == Bank::I) d.n *= 4; if (h(11, 9)) unknown("a number, sometimes"); put(d.bank, d.n, b.constant(f(20, 0) | h(8, 4) << 21 | h(17, 12) << 26)); return; }

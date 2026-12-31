@@ -243,6 +243,7 @@ std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& att
     auto used = m.regs(); u32 ivec4 = 0;
     for (u32 i = 0; i < attributes.size(); i++) {
         const Attribute& a = attributes[i]; u32 type = m.vec4_, comp = m.f32_;
+        if (a.raw) { comp = m.u32_; type = m.uvec4_; }
         if (a.integer) { comp = a.is_signed ? m.i32_ : m.u32_; if (a.is_signed && !ivec4) { ivec4 = m.id(); Module::emit(m.types_, TypeVector, {ivec4, comp, 4}); } type = a.is_signed ? ivec4 : m.uvec4_; }
         u32 all = 0, c[4];
         for (u32 k = 0; k < 4; k++) {
@@ -252,6 +253,10 @@ std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& att
             c[k] = m.op(CompositeExtract, comp, {all, k});
             if (a.integer) c[k] = m.op(a.is_signed ? ConvertSToF : ConvertUToF, m.f32_, {c[k]});
         }
+        if (a.raw) { for (u32 k = 0; k < a.components; k++) if (used.count({Bank::PA, a.reg + k})) m.store(Bank::PA, a.reg + k, c[k]); continue; }
+        if (a.bytes) { using U2 = usse::Builder::U2; u32 v = m.const_u(0); // rounded to the nearest, either side of nothing
+            for (u32 k = 0; k < a.components; k++) v = m.u2(U2::Or, v, m.u2(U2::Shl, m.u2(U2::And, m.to_int(m.f1(usse::Builder::F1::Round, m.op(FMul, m.f32_, {c[k], m.const_f(float(a.bytes))})), true), m.const_u(255)), m.const_u(k * 8)));
+            if (used.count({Bank::PA, a.reg})) m.store(Bank::PA, a.reg, v); continue; }
         for (u32 k = 0; k < (a.half ? 2u : 4u); k++) if (used.count({Bank::PA, a.reg + k})) m.store(Bank::PA, a.reg + k, a.half ? m.halves(c[k * 2], c[k * 2 + 1]) : m.as_bits(c[k]));
     }
     return m.finish();
