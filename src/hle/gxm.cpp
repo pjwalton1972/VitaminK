@@ -287,16 +287,15 @@ static void take_state(Env& e, Ptr<u32> s, gxm::Texture* textures, u32* buffers)
     u32 at = s.read(e, 2); for (u32 i : c->textures_used) { textures[i] = tex(e, {at}); at += 16; }
     std::fill(buffers, buffers + BLOCKS, 0); for (u32 i : c->buffers_used) { buffers[i] = e.mem.read<u32>(at); at += 4; }
 }
-// The list has only the buffers that the shader uses, in order of their numbers.
+// The lists have a place for each number, whether or not the shader uses it.
 static u32 set_all_blocks(Env& e, Ptr<u32> s, Ptr<u32> all) {
     auto c = pre_code(e, s.read(e)); if (!c) return NO_PROGRAM;
-    for (u32 i = 0; i < c->buffers_used.size(); i++) e.mem.write<u32>(s.read(e, 2) + u32(c->textures_used.size()) * 16 + i * 4, all.read(e, i));
+    for (u32 i = 0; i < c->buffers_used.size(); i++) e.mem.write<u32>(s.read(e, 2) + u32(c->textures_used.size()) * 16 + i * 4, all.read(e, c->buffers_used[i]));
     return 0;
 }
-// Taken to be in the same way as the buffers: only the textures that the shader has, in order. (Not yet seen on a real Vita.)
 static u32 set_all_textures(Env& e, Ptr<u32> s, u32 all) {
     auto c = pre_code(e, s.read(e)); if (!c) return NO_PROGRAM;
-    if (u32 n = u32(c->textures_used.size()) * 16) std::memcpy(e.mem.host(s.read(e, 2), n), e.mem.host(all, n), n);
+    for (u32 i = 0; i < c->textures_used.size(); i++) std::memcpy(e.mem.host(s.read(e, 2) + i * 16, 16), e.mem.host(all + c->textures_used[i] * 16, 16), 16);
     return 0;
 }
 
@@ -531,6 +530,7 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmPrecomputedDrawSetParams", +[](Env& e, Ptr<u32> s, u32 prim, u32 format, u32 idx, u32 n) { s.write(e, prim, 3); s.write(e, format, 4); s.write(e, idx, 5); s.write(e, n, 6); s.write(e, n, 7); });
     h.add(X, "sceGxmPrecomputedDrawSetParamsInstanced", +[](Env& e, Ptr<u32> s, u32 prim, u32 format, u32 idx, u32 n, u32 wrap) { s.write(e, prim, 3); s.write(e, format, 4); s.write(e, idx, 5); s.write(e, n, 6); s.write(e, wrap, 7); });
     h.add(X, "sceGxmPrecomputedVertexStateSetUniformBuffer sceGxmPrecomputedFragmentStateSetUniformBuffer", pre_buffer);
+    h.add("f76b66bd", "1625d348", pre_texture); // for a vertex program: it has no public name
     h.add(X, "sceGxmPrecomputedVertexStateSetAllUniformBuffers sceGxmPrecomputedFragmentStateSetAllUniformBuffers", set_all_blocks);
     h.add(X, "sceGxmSetVertexUniformBuffer", +[](Env& e, u32 c, u32 i, u32 p) { if (i >= BLOCKS) return u32(BAD_VALUE); ctx(e, c).vertex_blocks[i] = p; return 0u; });
     h.add(X, "sceGxmSetFragmentUniformBuffer", +[](Env& e, u32 c, u32 i, u32 p) { if (i >= BLOCKS) return u32(BAD_VALUE); ctx(e, c).fragment_blocks[i] = p; return 0u; });
