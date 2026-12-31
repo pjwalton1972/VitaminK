@@ -4,6 +4,7 @@
 // how a game calls them; times are in thousandths of a second throughout.
 #include "hle.h"
 #include "film.h"
+#include <chrono>
 #include <cstring>
 #include <deque>
 #define K e.kernel
@@ -12,9 +13,12 @@ namespace {
 constexpr u32 SVC_READ = Hle::INTERNAL + 4, PIECE = 0x40000, MP4_BAD = 0x80610901, VIDEO_BAD = 0x80620002, VIDEO_NONE = 0x8062000C, VIDEO_STREAM = 0x8062000D, AUDIO_BAD = 0x807F0002;
 struct Reel { std::unique_ptr<film::Pieces> film; bool on[2]{}; size_t next = 0, now = ~size_t(0); };
 struct Reading { u32 id = 0, back = 0, stack = 0, object = 0, open = 0, close = 0, read = 0, size = 0, path = 0, buffer = 0, stage = 0; u64 whole = 0; Bytes got; }; // a film that's coming in through the program's own functions
-struct Seeing { std::unique_ptr<film::Decoder> d; std::deque<film::Picture> ready; bool bad = false; };
-struct Hearing { std::unique_ptr<film::Decoder> d; film::Track track; std::vector<i16> left; };
-struct Reels { std::map<u32, Reel> reels; std::map<u32, Reading> readings; std::map<u32, Seeing> seeing; std::map<u32, Hearing> hearing; u32 code = 0; std::map<u32, std::pair<u32, u32>> pools; }; // readings: by thread
+// A device's own decoder works by itself, and holds a few pieces back before the first comes out: so many as it's been found to. Beyond that, what's
+// due is waited for, as a Vita's decoder would be, by the program's thread alone.
+struct Holding { int in = 0, most = 0; std::chrono::steady_clock::time_point until; bool due() const { return in > most; } void start(int ms) { until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms); } bool late() { if (std::chrono::steady_clock::now() < until) return false; most = std::min(in, 24); return true; } };
+struct Seeing { std::unique_ptr<film::Decoder> d; std::deque<film::Picture> ready; bool bad = false, last = false, over = false; Holding held; };
+struct Hearing { std::unique_ptr<film::Decoder> d; film::Track track; std::vector<i16> left; Holding held; };
+struct Reels { std::map<u32, Reel> reels; std::map<u32, Reading> readings; std::map<u32, Seeing> seeing; std::map<u32, Hearing> hearing; std::deque<Bytes> heard; u32 code = 0; std::map<u32, std::pair<u32, u32>> pools; }; // readings: by thread
 Reels& all(Env& e) { if (!e.reels) e.reels = std::make_shared<Reels>(); return *std::static_pointer_cast<Reels>(e.reels); }
 Reel* find(Env& e, u32 id) { auto it = all(e).reels.find(id); return it == all(e).reels.end() ? nullptr : &it->second; }
 
@@ -70,7 +74,8 @@ u32 next_piece(Env& e, u32 id, Ptr<u32> o) { // 0: there's one; more: that was t
 }
 u32 piece_data(Env& e, u32 id, u32 to) {
     Reel* r = find(e, id); if (!r || !to || r->now >= r->film->all().size()) return MP4_BAD;
-    const Bytes b = r->film->get(r->film->all()[r->now]); if (!b.empty()) std::memcpy(e.mem.host(to, u32(b.size())), b.data(), b.size());
+    const Bytes b = r->film->get(r->film->all()[r->now]); if (!b.empty() && !r->film->all()[r->now].video) { auto& h = all(e).heard; h.push_back(b); if (h.size() > 1024) h.pop_front(); }
+    if (!b.empty()) std::memcpy(e.mem.host(to, u32(b.size())), b.data(), b.size());
     return 0;
 }
 u32 jump(Env& e, u32 id, u64 ms) { // to the last picture at or before then that can be started from
@@ -85,7 +90,7 @@ film::Track look(const Bytes& b) {
     for (size_t k = 0; k < marks.size(); k++) { size_t from = marks[k], to = k + 1 < marks.size() ? marks[k + 1] - 3 : b.size(); while (to > from && !b[to - 1]) to--; const u32 kind = b[from] & 31; if (kind != 7 && kind != 8) continue; Bytes& o = kind == 7 ? t.sps : t.pps; o.insert(o.end(), {0, 0, 0, 1}); o.insert(o.end(), b.begin() + long(from), b.begin() + long(to)); }
     return t;
 }
-void take_pictures(Seeing& s) { for (;;) { film::Picture p; if (s.d->take(&p, nullptr) != film::Decoder::Something) return; s.ready.push_back(std::move(p)); } }
+void take_pictures(Seeing& s) { for (;;) { film::Picture p; const auto got = s.d->take(&p, nullptr); if (got == film::Decoder::End) s.over = true; if (got != film::Decoder::Something) return; s.held.in--; s.ready.push_back(std::move(p)); } }
 u32 give_picture(Env& e, Seeing& s, Ptr<u32> out) {
     out.write(e, 0); if (s.ready.empty() || !out.read(e, 1)) return 0;
     const Ptr<u32> list{out.read(e, 2)}, p{list.read(e)}; const film::Picture pic = std::move(s.ready.front()); s.ready.pop_front(); const u32 kind = p.read(e, 1), pitch = p.read(e, 2), w = p.read(e, 3), h = p.read(e, 4), at = p.read(e, 15); const size_t need = size_t(w) * h * 3 / 2;
@@ -101,21 +106,31 @@ u32 give_picture(Env& e, Seeing& s, Ptr<u32> out) {
     p.write(e, fw, 5); p.write(e, fh, 6); p.write(e, 0, 7); p.write(e, w - cw, 8); p.write(e, 0, 9); p.write(e, h - ch, 10);
     const u64 t = u64(std::max<i64>(0, pic.at_us)); p.write(e, u32(t >> 32), 23); p.write(e, u32(t), 24); out.write(e, 1); return 0; // (we don't look at the times, only give them back)
 }
+u32 wait_picture(Env& e, u32 id, Ptr<u32> out) {
+    K.poll_every(500, [&e, id, out](u32& r) {
+        auto it = all(e).seeing.find(id); if (it == all(e).seeing.end()) { r = VIDEO_NONE; return true; }
+        Seeing& s = it->second; try { take_pictures(s); } catch (const std::exception&) { s.bad = s.over = true; }
+        if (s.ready.empty() && !s.over && !s.held.late()) return false;
+        r = give_picture(e, s, out); return true; });
+    return 0;
+}
 u32 see(Env& e, Ptr<u32> c, Ptr<u32> au, Ptr<u32> out) {
     auto it = all(e).seeing.find(c.read(e)); if (it == all(e).seeing.end()) return VIDEO_NONE;
     Seeing& s = it->second; if (!au || !out) return VIDEO_BAD;
     const u32 at = au.read(e, 4), n = au.read(e, 5); if (!at || !n || n > 16u << 20) return VIDEO_STREAM;
     const u8* p = e.mem.host(at, n); const Bytes b(p, p + n); const i64 t = i64(u64(au.read(e)) << 32 | au.read(e, 1));
     try {
-        if (!s.d) { film::Track k = look(b); if (k.sps.empty() || !film::picture_size(k.sps, k.width, k.height)) { out.write(e, 0); return VIDEO_STREAM; } s.d = film::make_decoder(k); }
+        if (!s.d) { film::Track k = look(b); if (k.sps.empty() || !film::picture_size(k.sps, k.width, k.height)) { out.write(e, 0); return VIDEO_STREAM; } s.d = film::make_decoder_apart(k); }
         for (int tries = 0; !s.d->send(b, t); tries++) { take_pictures(s); if (tries > 200) return 0x8062000A; }
-        take_pictures(s);
+        s.held.in++; take_pictures(s);
     } catch (const std::exception& x) { if (!s.bad) e.problem(std::string("A film stopped: ") + x.what() + "."); s.bad = true; out.write(e, 0); return VIDEO_STREAM; }
+    if (s.ready.empty() && s.held.due()) { s.held.start(40); return wait_picture(e, c.read(e), out); }
     return give_picture(e, s, out);
 }
 u32 see_last(Env& e, Ptr<u32> c, Ptr<u32> out) {
     auto it = all(e).seeing.find(c.read(e)); if (it == all(e).seeing.end()) return VIDEO_NONE;
-    Seeing& s = it->second; try { if (s.d && s.ready.empty()) { s.d->send({}, 0); for (int i = 0; i < 20 && s.ready.empty(); i++) take_pictures(s); } } catch (const std::exception&) {}
+    Seeing& s = it->second; try { if (s.d && !s.last) s.last = s.d->send({}, 0); if (s.d && s.ready.empty()) take_pictures(s); } catch (const std::exception&) { s.over = true; }
+    if (s.d && s.ready.empty() && !s.over) { s.held.start(200); return wait_picture(e, c.read(e), out); }
     return give_picture(e, s, out);
 }
 
@@ -126,20 +141,31 @@ u32 hear_start(Env& e, Ptr<u32> c, u32 kind) {
     const Ptr<u32> i{c.read(e, 9)}; if (!i) return AUDIO_BAD;
     Hearing h; h.track.channels = std::clamp(i.read(e, 2), 1u, 2u); h.track.rate = i.read(e, 3); static const u32 rates[] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000}; u32 r = 0; while (r < 12 && rates[r] != h.track.rate) r++; if (r == 12) return AUDIO_BAD;
     const u32 v = 2u << 11 | r << 7 | h.track.channels << 3; h.track.config = {u8(v >> 8), u8(v)};
-    try { h.d = film::make_decoder(h.track); } catch (const std::exception& x) { e.problem(std::string("Sound couldn't be decoded: ") + x.what() + "."); return AUDIO_BAD; }
+    try { h.d = film::make_decoder_apart(h.track); } catch (const std::exception& x) { e.problem(std::string("Sound couldn't be decoded: ") + x.what() + "."); return AUDIO_BAD; }
     const u32 id = K.new_uid(); all(e).hearing[id] = std::move(h); c.write(e, id, 1); c.write(e, 1536, 4); c.write(e, 1024 * 2 * h.track.channels, 7); return 0;
+}
+void take_sound(Hearing& h) { for (;;) { film::Sound s; if (h.d->take(nullptr, &s) != film::Decoder::Something) return; h.held.in--; h.left.insert(h.left.end(), s.data.begin(), s.data.end()); } }
+void give_sound(Env& e, Hearing& h, u32 to, u32 want) {
+    i16* o = reinterpret_cast<i16*>(e.mem.host(to, want * 2)); const size_t n = std::min<size_t>(want, h.left.size()); std::memcpy(o, h.left.data(), n * 2); std::memset(o + n, 0, (want - n) * 2); h.left.erase(h.left.begin(), h.left.begin() + long(n));
 }
 u32 hear(Env& e, Ptr<u32> c) {
     auto it = all(e).hearing.find(c.read(e, 1)); if (it == all(e).hearing.end()) return AUDIO_BAD;
     Hearing& h = it->second; const u32 from = c.read(e, 2), to = c.read(e, 5), most = c.read(e, 4) ? std::min(c.read(e, 4), 8192u) : 1536, want = 1024 * h.track.channels; if (!from || !to) return AUDIO_BAD;
-    // Its own size isn't said, only the most that it can be: what's after it in the buffer is taken for nothing by the decoder.
-    const u8* p = e.mem.host(from, most); const Bytes b(p, p + most);
-    try {
-        for (int tries = 0; !h.d->send(b, 0) && tries < 100; tries++) {}
-        for (int tries = 0; tries < 20 && h.left.size() < want; tries++) { film::Sound s; if (h.d->take(nullptr, &s) == film::Decoder::Something) h.left.insert(h.left.end(), s.data.begin(), s.data.end()); }
-    } catch (const std::exception&) { return AUDIO_BAD; }
-    i16* o = reinterpret_cast<i16*>(e.mem.host(to, want * 2)); const size_t n = std::min<size_t>(want, h.left.size()); std::memcpy(o, h.left.data(), n * 2); std::memset(o + n, 0, (want - n) * 2); h.left.erase(h.left.begin(), h.left.begin() + long(n));
-    c.write(e, most, 3); c.write(e, want * 2, 6); return 0;
+    // Its own size isn't said, only the most that it can be. A device's decoder may take what's after it in the buffer for more sound, so if it's
+    // one that we handed over ourselves not long ago, we go by that.
+    const u8* p = e.mem.host(from, most); u32 size = most; const auto& known = all(e).heard; for (auto k = known.rbegin(); k != known.rend(); ++k) if (k->size() <= most && !std::memcmp(k->data(), p, k->size())) { size = u32(k->size()); break; }
+    const Bytes b(p, p + size); c.write(e, size, 3); c.write(e, want * 2, 6);
+    try { for (int tries = 0; !h.d->send(b, 0) && tries < 100; tries++) take_sound(h); h.held.in++; take_sound(h); } catch (const std::exception&) { return AUDIO_BAD; }
+    if (h.left.size() < want && h.held.due()) {
+        h.held.start(40); const u32 id = c.read(e, 1);
+        K.poll_every(500, [&e, id, to, want](u32& r) {
+            auto it = all(e).hearing.find(id); r = 0; if (it == all(e).hearing.end()) { r = AUDIO_BAD; return true; }
+            Hearing& h = it->second; try { take_sound(h); } catch (const std::exception&) { r = AUDIO_BAD; return true; }
+            if (h.left.size() < want && !h.held.late()) return false;
+            give_sound(e, h, to, want); return true; });
+        return 0;
+    }
+    give_sound(e, h, to, want); return 0;
 }
 }
 

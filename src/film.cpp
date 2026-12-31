@@ -3,7 +3,11 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <chrono>
 #include <cstring>
+#include <deque>
+#include <tuple>
+#include <unistd.h>
 #include <deque>
 #include <mutex>
 #include <set>
@@ -216,9 +220,9 @@ public:
         std::memcpy(p_->data + head, d.data(), d.size()); int r = l_->send(ctx_, p_); l_->unref(p_); if (r == -EAGAIN) return false;
         times_.insert(at); return true;
     }
-    Got take(Picture* p, Sound* s) override {
-        int r = l_->receive(ctx_, f_); if (r == -EAGAIN) return Nothing;
-        if (r < 0) return End;
+    Got take(Picture* p, Sound* s, u32) override {
+        int r = l_->receive(ctx_, f_); if (r == -541478725) return End;
+        if (r < 0) return Nothing; // (so far, or a piece that couldn't be decoded)
         i64 at = last_; if (!times_.empty()) { at = *times_.begin(); times_.erase(times_.begin()); } last_ = at; // they come out in the order they're shown
         if (t_.video) {
             const u32 w = t_.width, h = t_.height; if (u32(f_->width) < w || u32(f_->height) < h || (f_->format != 0 && f_->format != 12)) throw Error("this film's pictures are of a kind we don't handle");
@@ -234,6 +238,26 @@ public:
     }
 private:
     Track t_; Lib* l_; void* ctx_ = nullptr; Packet* p_; Frame* f_; u32 kind_ = 2, rate_ = 3, chans_ = 2; std::multiset<i64> times_; i64 last_ = 0;
+};
+// For trying things as they are on a phone, whose decoders work by themselves, take a while, hold only so much, and find more sound in what's left over after a piece (VITAMINK_LATE=thousandths of a second for each piece)
+class Late final : public Decoder {
+public:
+    Late(std::unique_ptr<Decoder> d, u32 ms) : d_(std::move(d)), each_(ms) {}
+    bool send(const Bytes& b, i64 at) override { move_on(); if (in_.size() >= 4) { usleep(2000); move_on(); if (in_.size() >= 4) return false; } in_.push_back({b, at}); if (in_.size() == 1) due_ = std::max(due_, now() + each_ * 1000); return true; }
+    Got take(Picture* p, Sound* s, u32 wait) override {
+        const i64 until = now() + wait; for (move_on(); out_.empty() && now() < until; move_on()) usleep(200);
+        if (out_.empty()) return Nothing;
+        auto [got, a, b] = std::move(out_.front()); out_.pop_front(); if (p) *p = std::move(a); if (s) *s = std::move(b); return got;
+    }
+private:
+    static i64 now() { return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+    void move_on() {
+        while (!in_.empty() && out_.size() < 4 && now() >= due_) {
+            if (!d_->send(in_.front().first, in_.front().second)) return;
+            const size_t size = in_.front().first.size(); in_.pop_front(); due_ = std::max(due_, now() - 20000) + each_ * 1000; for (;;) { Picture p; Sound s; const Got g = d_->take(&p, &s); if (g == Nothing) break; const bool sound = !s.data.empty(); out_.emplace_back(g, std::move(p), std::move(s)); if (sound && size >= 1536) out_.push_back(out_.back()); if (g == End) break; }
+        }
+    }
+    std::unique_ptr<Decoder> d_; i64 each_, due_ = 0; std::deque<std::pair<Bytes, i64>> in_; std::deque<std::tuple<Got, Picture, Sound>> out_;
 };
 #else
 // ---- Android's own decoders
@@ -252,10 +276,10 @@ public:
         size_t room = 0; u8* to = AMediaCodec_getInputBuffer(c_, size_t(i), &room); if (!to || d.size() > room) throw Error("a piece of the film is too big for this device's decoder");
         std::memcpy(to, d.data(), d.size()); AMediaCodec_queueInputBuffer(c_, size_t(i), 0, d.size(), u64(std::max<i64>(at, 0)), d.empty() ? AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM : 0); if (d.empty()) last_ = true; return true;
     }
-    Got take(Picture* p, Sound* s) override {
+    Got take(Picture* p, Sound* s, u32 wait) override {
         if (over_) return End;
-        AMediaCodecBufferInfo b; ssize_t i = AMediaCodec_dequeueOutputBuffer(c_, &b, last_ ? 10000 : 0);
-        if (i == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) { shape(); return take(p, s); }
+        AMediaCodecBufferInfo b; ssize_t i = AMediaCodec_dequeueOutputBuffer(c_, &b, last_ ? 10000 : wait);
+        if (i == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) { shape(); return take(p, s, wait); }
         if (i < 0) return Nothing;
         bool end = b.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM, any = b.size > 0; size_t room = 0; const u8* from = AMediaCodec_getOutputBuffer(c_, size_t(i), &room); std::string bad;
         if (any && from) {
@@ -314,7 +338,42 @@ std::unique_ptr<Decoder> make_decoder(const Track& t) {
 #ifdef __ANDROID__
     return std::make_unique<Device>(t);
 #else
-    return std::make_unique<Ffmpeg>(t);
+    std::unique_ptr<Decoder> d = std::make_unique<Ffmpeg>(t); if (const char* ms = getenv("VITAMINK_LATE")) return std::make_unique<Late>(std::move(d), u32(atoi(ms)));
+    return d;
 #endif
+}
+// Feeds a decoder and empties it on a thread of its own.
+class Apart final : public Decoder {
+public:
+    explicit Apart(std::unique_ptr<Decoder> d) : d_(std::move(d)), thread_([this] { run(); }) {}
+    ~Apart() override { { std::lock_guard g(lock_); quit_ = true; } more_.notify_all(); thread_.join(); }
+    bool send(const Bytes& b, i64 at) override { std::lock_guard g(lock_); check(); if (in_.size() >= 32) return false; in_.push_back({b, at}); more_.notify_all(); return true; }
+    Got take(Picture* p, Sound* s, u32 wait) override {
+        std::unique_lock g(lock_); if (out_.empty() && wait) got_.wait_for(g, std::chrono::microseconds(wait), [&] { return !out_.empty() || !why_.empty(); });
+        if (out_.empty()) { check(); return Nothing; }
+        if (out_.front().got == End) return End;
+        Item i = std::move(out_.front()); out_.pop_front(); more_.notify_all(); if (p) *p = std::move(i.p); if (s) *s = std::move(i.s); return i.got;
+    }
+private:
+    struct Item { Got got; Picture p; Sound s; };
+    void check() { if (!why_.empty()) throw Error(why_); }
+    void run() {
+        std::unique_lock g(lock_); bool busy = false; // busy: something's been put in that may still come out
+        try {
+            while (!quit_) {
+                if (in_.empty() || out_.size() >= 16) { if (busy && out_.size() < 16) more_.wait_for(g, std::chrono::milliseconds(1)); else more_.wait(g, [&] { return quit_ || (!in_.empty() && out_.size() < 16) || (busy && out_.size() < 16); }); }
+                if (quit_) return;
+                if (!in_.empty()) { auto b = std::move(in_.front()); in_.pop_front(); g.unlock(); const bool ok = d_->send(b.first, b.second); g.lock(); if (ok) busy = true; else { in_.push_front(std::move(b)); if (out_.empty()) more_.wait_for(g, std::chrono::milliseconds(1)); } }
+                while (out_.size() < 16 && !quit_) { Item i{}; g.unlock(); i.got = d_->take(&i.p, &i.s, 0); g.lock(); if (i.got == Nothing) break; const bool end = i.got == End; out_.push_back(std::move(i)); got_.notify_all(); if (end) return; }
+            }
+        } catch (const std::exception& e) { if (!g.owns_lock()) g.lock(); why_ = e.what(); if (why_.empty()) why_ = "it couldn't be decoded"; got_.notify_all(); }
+    }
+    std::unique_ptr<Decoder> d_; std::mutex lock_; std::condition_variable more_, got_; std::deque<std::pair<Bytes, i64>> in_; std::deque<Item> out_; std::string why_; bool quit_ = false; std::thread thread_;
+};
+std::unique_ptr<Decoder> make_decoder_apart(const Track& t) {
+#ifndef __ANDROID__
+    if (!getenv("VITAMINK_LATE")) return make_decoder(t); // (FFmpeg answers straight away)
+#endif
+    return std::make_unique<Apart>(make_decoder(t));
 }
 }

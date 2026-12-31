@@ -31,9 +31,10 @@ public:
     virtual ~Decoder() = default;
     virtual bool send(const Bytes& data, i64 at_us) = 0;   // false: it's full, so take something out first. Nothing in `data`: that was the last.
     enum Got { Nothing, Something, End };
-    virtual Got take(Picture* p, Sound* s) = 0;
+    virtual Got take(Picture* p, Sound* s, u32 wait_us = 0) = 0; // (a device's own decoders work by themselves, so there may be nothing just yet)
 };
 std::unique_ptr<Decoder> make_decoder(const Track& t);     // throws Error
+std::unique_ptr<Decoder> make_decoder_apart(const Track& t); // the same, with a thread of its own where decoding takes time, so that nothing here waits
 
 // A film's streams piece by piece, as they're stored, for programs that do the rest themselves.
 struct Piece { bool video = false, key = false; i64 at_us = 0; u64 pos = 0; u32 size = 0; };
