@@ -290,11 +290,13 @@ void store_surface(const Memory& m, const Surface& s, u32 much, const void* what
 // ---- Distances: 32-bit floats, 24 bits with the stencil above them, or 16 bits
 static u32 depth_px(u32 f) { return f == 0x02444000 ? 2 : f == 0x44000 || f == 0x66000 || f == 0xCC000 || f == 0xEE000 || f == 0x01266000 ? 4 : 0; }
 bool depth_known(u32 f) { return depth_px(f) != 0; }
-u32 depth_size(const DepthSurface& s, u32, u32 h) { return (s.tiled ? (s.stride + 31) / 32 * ((h + 31) / 32) * 1024 : s.stride * h) * depth_px(s.format); }
+// Programs put the next thing straight after the rows that they asked for. Tiles are 32 high, so the last ones can reach into that, but
+// only with dots that programs don't use: those are left alone.
+u32 depth_size(const DepthSurface& s, u32, u32 h) { return s.stride * h * depth_px(s.format); }
 template <class F> static void each_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, F f) {
     u32 px = depth_px(s.format), across = (s.stride + 31) / 32; w = std::min(w, s.stride);
-    u8* p = m.host(s.data, s.tiled ? across * ((h + 31) / 32) * 1024 * px : s.stride * h * px);
-    for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) f(p + (s.tiled ? (y / 32 * across + x / 32) * 1024 + (y & 31) * 32 + (x & 31) : y * s.stride + x) * px, y, x);
+    const u32 all = s.stride * h; u8* p = m.host(s.data, all * px);
+    for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) if (const u32 at = s.tiled ? (y / 32 * across + x / 32) * 1024 + (y & 31) * 32 + (x & 31) : y * s.stride + x; at < all) f(p + at * px, y, x);
 }
 void load_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, float* out) {
     std::fill(out, out + size_t(w) * h, 1.f);
@@ -308,7 +310,7 @@ void store_depth(const Memory& m, const DepthSurface& s, u32 w, u32 h, const flo
         const u32 px = depth_px(s.format);
         const u32 across = (s.stride + 31) / 32, wide = std::min(w, s.stride), step = s.tiled ? 32 : std::max(1u, wide); u8* p = m.host(s.data, depth_size(s, w, h));
         for (u32 y = 0; y < h; y++) for (u32 x = 0; x < wide; x += step) {
-            u8* to = p + size_t(s.tiled ? (y / 32 * across + x / 32) * 1024 + (y & 31) * 32 : y * s.stride) * px; const float* from = in + size_t(y) * w + x; const u32 n = std::min(step, wide - x);
+            const u32 at = s.tiled ? (y / 32 * across + x / 32) * 1024 + (y & 31) * 32 : y * s.stride; const float* from = in + size_t(y) * w + x; const u32 n = std::min(step, wide - x); if (at + n > s.stride * h) continue; u8* to = p + size_t(at) * px;
             if (px == 4) std::memcpy(to, from, n * 4); else for (u32 i = 0; i < n; i++) { u16 v = u16(i32(from[i] * 65535.f + .5f)); std::memcpy(to + i * 2, &v, 2); }
         }
         return;

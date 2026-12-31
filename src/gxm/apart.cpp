@@ -53,6 +53,7 @@ public:
     u64 asked() const override { return in_.load(std::memory_order_relaxed); }
     u64 finished() const override { return out_.load(std::memory_order_acquire); }
     void settle() override {
+        push(Tell, Range{0, 0, 0, 0, 0}); // (that brings in what's still on its way)
         const u64 to = in_; if (out_ >= to || std::this_thread::get_id() == id_) return;
         wake(); std::unique_lock g(lock_); done_.wait(g, [&] { return out_.load() >= to; });
     }

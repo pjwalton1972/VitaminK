@@ -366,7 +366,7 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmMapMemory", +[](Env& e, u32 p, u32 n, u32) { return e.mem.valid(p, n) ? 0u : u32(BAD_POINTER); });
     h.add(X, "sceGxmUnmapMemory sceGxmUnmapVertexUsseMemory sceGxmUnmapFragmentUsseMemory", +[](Env&, u32) { return 0u; });
     h.add(X, "sceGxmMapVertexUsseMemory sceGxmMapFragmentUsseMemory", +[](Env& e, u32 p, u32 n, Ptr<u32> off) { if (!e.mem.valid(p, n)) return u32(BAD_POINTER); if (off) off.write(e, 0x1000); return 0u; });
-    h.add(X, "sceGxmFinish", +[](Env& e, u32) { gxm::Renderer* d = e.gxm ? G.renderer.get() : nullptr; if (!d) return; const u64 to = d->asked(); if (d->finished() < to) K.poll_every(200, [d, to](u32&) { return d->finished() >= to; }); });
+    h.add(X, "sceGxmFinish", +[](Env& e, u32) { gxm::Renderer* d = e.gxm ? G.renderer.get() : nullptr; if (!d) return; d->tell(0, 0); const u64 to = d->asked(); if (d->finished() < to) K.poll_every(200, [d, to](u32&) { return d->finished() >= to; }); });
     h.add(X, "sceGxmNotificationWait", +[](Env& e, Ptr<u32> n) -> u32 {
         const u32 at = n.read(e), want = n.read(e, 1); gxm::Renderer* d = e.gxm ? G.renderer.get() : nullptr; if (!d || !e.mem.valid(at, 4) || e.mem.read<u32>(at) == want) return 0;
         const u64 to = d->asked(); if (d->finished() >= to) return 0; // (nothing's coming that would change it)

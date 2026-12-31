@@ -49,7 +49,7 @@ class Vulkan final : public Renderer {
     };
     struct Rough { Image smooth, before; u64 used = 0; };  // for smoothed edges: every sample, and what was there before
     struct Shown { VkCommandBuffer cmd{}; VkFence fence{}; Buffer to; u32 w = 0, h = 0; u64 n = 0; bool busy = false; };
-    struct Batch { VkCommandPool pool{}; std::vector<VkCommandBuffer> cmds; size_t used = 0; std::vector<Buffer> chunks; size_t chunk = 0; std::vector<VkDescriptorPool> pools; size_t pool_i = 0; VkFence fence{}; bool busy = false; u32 scenes = 0; std::vector<std::function<void()>> rubbish; };
+    struct Batch { VkCommandPool pool{}; std::vector<VkCommandBuffer> cmds; size_t used = 0; std::vector<Buffer> chunks; size_t chunk = 0; std::vector<VkDescriptorPool> pools; size_t pool_i = 0; VkFence fence{}; bool busy = false; u32 scenes = 0; std::vector<std::function<void()>> rubbish, after; }; // after: for as soon as it's been drawn
     static constexpr u32 BATCHES = 3; struct Seen { VkImageView v{}; bool blunt = false, cube = false; };
     struct Cached { Image im; bool blunt = false; u64 hash = 0, checked = 0, used = 0; u32 w = 0, h = 0; bool cube = false, bad = false; bool made = false; };
     static constexpr VkFormat FORMAT[5] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_UINT}; static constexpr u32 PIXEL[5] = {4, 8, 16, 4, 8}; // by how much detail they have. The fourth is for textures of one float; the last is RAW
@@ -118,7 +118,7 @@ public:
         if (keep_) { deep_->newer = true; deep_->changed = scene_n_; if (!mem_.guard(deep_->s.data, deep_->bytes())) settle(*deep_); }
         if (canvas_) { // those that would lose colours in the Vita's memory have to be read back from it
             Canvas& v = *canvas_; v.newer = true; v.changed = scene_n_; const u32 kind = v.s.format & 0xF1800000;
-            if ((kind != 0 && kind != 0x01000000 && kind != 0x11000000 && kind != 0x21000000 && kind != 0x41000000 && kind != 0x80800000 && kind != 0x10800000) || !mem_.guard(v.s.data, surface_bytes(v.s))) settle(v);
+            if ((kind != 0 && kind != 0x01000000 && kind != 0x11000000 && kind != 0x21000000 && kind != 0x41000000 && kind != 0x80800000 && kind != 0x10800000) || !mem_.guard(v.s.data, surface_bytes(v.s))) { if (kind == 0 && !v.much && surface_bytes(v.s) <= 0x4000) follow(v); else settle(v); }
         }
         if (flush_soon_) flush();
     }
@@ -127,7 +127,8 @@ public:
         std::string s = fmt("%llu scenes, %llu draws, %llu textures brought in, %llu pictures sent back; waited %.1f ms for the graphics processor, and %.1f ms making programs for it", since(0), since(1), since(2), since(3), double(since(4)) / 1000, double(since(5)) / 1000);
         std::copy(now, now + 6, then_); return s;
     }
-    void tell(u32 addr, u32 value) override { if (mem_.valid(addr, 4)) { std::atomic_thread_fence(std::memory_order_release); std::memcpy(mem_.host(addr, 4), &value, 4); } }
+    void tell(u32 addr, u32 value) override { caught_up(); if (mem_.valid(addr, 4)) { std::atomic_thread_fence(std::memory_order_release); std::memcpy(mem_.host(addr, 4), &value, 4); } }
+    void settle() override { caught_up(); }
     bool showing() const override { return showing_; }
     void show(u32 base, u32 w, u32 h, u32 pitch) override {
         auto it = canvases_.find(base); bool ok = it != canvases_.end() && it->second.newer && (it->second.s.format & 0xF1B00000) == 0 && !it->second.s.type && it->second.s.stride == pitch && it->second.s.width >= w && it->second.s.height >= h;
@@ -319,7 +320,7 @@ private:
     // Space for this scene's vertices, uniforms and pictures
     Buffer& take(VkDeviceSize n, VkDeviceSize align, VkDeviceSize& off) {
         Batch& bt = batch(); auto& chunks_ = bt.chunks; for (;; bt.chunk++) {
-            if (bt.chunk == chunks_.size()) chunks_.push_back(buffer(std::max(n, CHUNK), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT));
+            if (bt.chunk == chunks_.size()) chunks_.push_back(buffer(std::max(n, CHUNK), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT));
             Buffer& c = chunks_[bt.chunk]; off = (c.used + align - 1) / align * align;
             if (off + n <= c.size) { c.used = off + n; return c; }
         }
@@ -386,10 +387,12 @@ private:
     void flush() {
         flush_soon_ = false; Batch& b = batch(); if (!b.used) return;
         if (scene_n_ > last_made_ + 300 && last_made_ > last_stored_) { last_stored_ = last_made_; { std::lock_guard g(work_lock_); store_soon_ = true; } work_more_.notify_all(); } // when it's been quiet for a while
-        submit(b.fence); b.busy = true; now_ = (now_ + 1) % BATCHES; Batch& n = batch(); if (n.busy) finish(n.fence);
+        submit(b.fence); b.busy = true; for (Batch& o : batches_) if (o.busy && !o.after.empty() && vkGetFenceStatus(dev_, o.fence) == VK_SUCCESS) followed(o);
+        now_ = (now_ + 1) % BATCHES; Batch& n = batch(); if (n.busy) finish(n.fence);
         n.busy = false; clean(n);
     }
     void clean(Batch& b) {
+        followed(b);
         for (auto& f : b.rubbish) f();
         b.rubbish.clear(); vkResetCommandPool(dev_, b.pool, 0); b.used = 0; b.scenes = 0; for (auto p : b.pools) vkResetDescriptorPool(dev_, p, 0);
         b.pool_i = 0; for (Buffer& c : b.chunks) c.used = 0;
@@ -435,6 +438,19 @@ private:
         check(vkCreateFramebuffer(dev_, &fi, nullptr, &f), "make a framebuffer"); return f;
     }
     // Puts a picture in the Vita's memory, where something's about to look at it.
+    // Pictures too small for a guard: they go to the Vita's memory by themselves, once they've been drawn. Programs that read one (how
+    // bright it all is, say) do so a frame or two later, so nobody has to wait; those that ask whether it's finished do.
+    void follow(Canvas& c) {
+        const u32 w = c.s.width, h = c.s.height; VkDeviceSize off; Buffer& to = take(VkDeviceSize(w) * h * 4, 16, off); VkCommandBuffer b = command();
+        turn(b, c.im.i, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); VkBufferImageCopy r{}; r.bufferOffset = off; r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; r.imageExtent = {w, h, 1}; vkCmdCopyImageToBuffer(b, c.im.i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.b, 1, &r);
+        VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT}; vkCmdPipelineBarrier(b, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr); turn(b, c.im.i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        check(vkEndCommandBuffer(b), "finish"); ready_.push_back(b); followers_++;
+        batch().after.push_back([this, s = c.s, much = c.much, from = to.p + off, n = c.changed] {
+            followers_--; const u32 size = surface_bytes(s); auto it = canvases_.find(s.data); if (it == canvases_.end() || !same(it->second.s, s) || !mem_.valid(s.data, size)) return;
+            store_surface(mem_, s, much, from); if (Canvas& c = it->second; c.newer && c.changed == n) { c.newer = false; c.sum = sum_of(s.data, size); } });
+    }
+    void caught_up() { if (!followers_) return; at_once([](VkCommandBuffer) {}); for (Batch& b : batches_) followed(b); }
+    void followed(Batch& b) { auto list = std::move(b.after); b.after.clear(); for (auto& f : list) f(); }
     void settle(Canvas& c) {
         if (!c.newer) return;
         c.newer = false; mem_.unguard(c.s.data); const VkDeviceSize n = VkDeviceSize(c.s.width) * c.s.height * PIXEL[c.much]; if (back_.size < n) { free(back_); back_ = buffer(n, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_HOST_CACHED_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT); }
@@ -836,7 +852,7 @@ private:
     Memory& mem_; std::function<void(const std::string&)> problem_; std::set<std::string> told_; std::string name_; void* lib_ = nullptr;
     VkInstance inst_{}; VkPhysicalDevice phy_{}; VkDevice dev_{}; VkQueue queue_{}; VkCommandPool pool_{}; VkCommandBuffer cmd_[2]{}; static constexpr u32 FED = 12; VkRenderPass pass_[5][16]{}; VkDescriptorSetLayout set_layout_{}; VkPipelineLayout layout_{};
     VkPhysicalDeviceMemoryProperties memory_{}; VkFormat depth_format_{}; VkDeviceSize ubo_align_ = 256; u32 ubo_max_ = 16384; float max_bias_ = 2; u32 samples_ok_ = 1; bool each_ok_ = false; bool mirror_once_ = false, more_features_ = false; VkPipeline copy_[3][2]{}; u32 much_ = 0; bool filters32_ = false, filters1_ = false, blends32_ = false; VkSampler plain_{}; bool lines_ = false; VkPipeline far_[3]{}; VkRenderPass unused_{}; u32 far_ok_ = 0;
-    std::deque<Canvas> idle_; Buffer relay_; u32 passed_on_ = 0; std::map<VkFormat, VkRenderPass> fill_passes_; VkPipeline split_[6]{};
+    u32 followers_ = 0; std::deque<Canvas> idle_; Buffer relay_; u32 passed_on_ = 0; std::map<VkFormat, VkRenderPass> fill_passes_; VkPipeline split_[6]{};
     std::map<u32, Canvas> canvases_; std::map<std::array<u32, 4>, Deep> deeps_; std::map<std::array<u32, 4>, Rough> roughs_; std::map<std::array<u64, 3>, VkFramebuffer> frames_; std::map<std::array<u32, 4>, Cached> textures_; std::map<u64, VkSampler> samplers_; struct KeyHash { size_t operator()(const std::array<u64, 5>& k) const { u64 h = 0; for (u64 x : k) h = (h ^ x) * 0x9E3779B97F4A7C15ull, h ^= h >> 29; return size_t(h); } };
     std::unordered_map<Key, VkPipeline, KeyHash> pipelines_; std::unordered_set<Key, KeyHash> expected_; // the drawing thread's, and the program's thread's
     std::mutex work_lock_; std::condition_variable work_more_, work_done_; std::map<Key, Work> works_; std::map<u64, Module> modules_; std::deque<Work*> now_queue_, later_queue_; std::vector<std::thread> hands_; std::set<u64> listed_; size_t list_size_ = 0; bool quit_ = false, store_soon_ = false; std::atomic<u64> made_{0}, kept_{0}; u64 last_stored_ = 0;
