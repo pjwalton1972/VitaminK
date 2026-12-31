@@ -400,7 +400,7 @@ struct Translator {
     Tested tested(u32 kind, u32 op, const Operand& s1, const Operand& s2, u32 ch) {
         using U2 = Builder::U2; u32 sign = h(11, 10), zero = h(9, 8); if (sign == 3 || zero == 3 || (!sign && !zero)) unknown("a test of nothing");
         if (kind == FLOATS) {
-            bool half = !hb(15); V x = source_mod(read(s1, ch, half), false, hb(18)), y = read(s2, 0, half), n = num(0), r;
+            bool half = !hb(15); V x = source_mod(read(s1, ch, half), false, hb(18)), y = read(s2, hb(14) ? 0 : ch, half), n = num(0), r; // (or the second's first channel against each)
             switch (op) { case 2: r = b.f2(F2::Add, x, y); break; case 14: r = b.f2(F2::Add, x, b.f1(F1::Neg, y)); break; case 13: r = b.f2(F2::Mul, x, y); break; case 9: r = b.f2(F2::Min, x, y); break; case 10: r = b.f2(F2::Max, x, y); break; default: unknown("a test of this kind"); }
             return {sign ? b.compare(sign == 1 ? Cmp::Lt : Cmp::Ge, r, n) : 0, zero ? b.compare(zero == 1 ? Cmp::Eq : Cmp::Ne, r, n) : 0, b.as_bits(r)};
         }
@@ -431,7 +431,7 @@ struct Translator {
     // ---- 0x78: the same, but the answer goes to a register, for each channel: every bit of a byte or of a register if so, and 0 if not; or 1.0 and 0.0
     void test_mask() {
         predicate3(h(26, 24));
-        u32 kind = f(19, 18), op = f(17, 14), type = h(5, 4), unit = kind == FLOATS ? 2 : 1; bool four = hb(14); if (type == 3 || (four && kind != FLOATS) || (kind == FLOATS && !hb(15))) unknown("a mask of this kind");
+        u32 kind = f(19, 18), op = f(17, 14), type = h(5, 4), unit = kind == FLOATS ? 2 : 1; bool four = kind == FLOATS; if (type == 3 || (kind == FLOATS && !hb(15))) unknown("a mask of this kind");
         Operand s1 = source7(f(31, 30), hb(17), f(13, 7), unit), s2 = source7(f(29, 28), hb(16), f(6, 0), unit), d = dest7(h(1, 0), hb(19), f(27, 21), unit); for (Operand* o : {&s1, &s2}) if (kind != FLOATS && o->bank == Bank::I) o->n *= 4;
         if (d.bank == Bank::I) d.n *= 4;
         V got[4], none = b.constant(0); for (u32 c = 0; c < (four ? 4u : 1u); c++) got[c] = either(tested(kind, op, s1, s2, c));

@@ -55,7 +55,7 @@ Program parse(const u8* d, size_t size) {
             u32 tc = a & 15, var = a >> 12 & 15;
             if (var != 15) { in.varying = int(var); in.varying_half = (a >> 28 & 3) == 2; in.varying_regs = (s >> 4 & 3) + 1; }
             if (tc != 15) {
-                in.coord = int(tc); in.unit = w(at + 4); in.cube = (a >> 8 & 3) == 3;
+                in.coord = int(tc); in.unit = w(at + 4); in.cube = (a >> 8 & 3) == 3; in.divided = (a >> 8 & 3) == 2;
                 switch (s >> 6 & 3) { case 0: in.texture_regs = 1; break; case 1: in.texture_regs = 2; break; default: in.texture_regs = 4; }
             }
             p.inputs.push_back(in);

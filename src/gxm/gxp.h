@@ -16,7 +16,7 @@ struct Literal { u32 reg, value; };
 struct Input {
     int varying = -1;                               // 0-9 texture coordinate, 10-11 colour, 12 fog, 13 the place in the picture, or none
     u32 varying_regs = 0; bool varying_half = false;
-    int coord = -1; u32 unit = 0; bool cube = false; // a texture read with this texture coordinate, or none
+    int coord = -1; u32 unit = 0; bool cube = false, divided = false; // a texture read with this texture coordinate, or none (divided: by its last component, first)
     u32 texture_regs = 0;                           // 4: 32-bit floats; 2: 16-bit floats; 1: one 32-bit float
 };
 struct Program {

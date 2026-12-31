@@ -233,7 +233,7 @@ std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& att
     u32 zero = m.const_f(0.f), one = m.const_f(1.f);
     for (u32 l = 0; l < VARYINGS; l++) {
         int at = l < 2 ? p.out.color[l] : l == 2 ? p.out.fog : p.out.coord[l - 3], n = l < 2 ? 4 : l == 2 ? 1 : p.out.coord_n[l - 3];
-        u32 c[4]; for (int i = 0; i < 4; i++) c[i] = at >= 0 && i < n ? out(at, u32(i)) : i == 3 ? one : zero;
+        u32 c[4]; for (int i = 0; i < 4; i++) c[i] = at >= 0 && i < n ? out(at, u32(i)) : i == 3 ? (at >= 0 && n == 3 ? c[2] : one) : zero; // (the last of three is repeated, for those that divide by it)
         m.store_var(m.location(Output, m.vec4_, l), m.make4(c[0], c[1], c[2], c[3]));
     }
     // The beginning, now that it's known which registers matter
@@ -293,6 +293,7 @@ std::vector<u32> fragment(const gxp::Program& p, bool picture) {
         if (i.varying >= 0) place(varying(i.varying), i.varying_regs, i.varying_half);
         if (i.coord >= 0) {
             u32 v = varying(i.coord), x = m.component(v, 0), y = m.component(v, 1);
+            if (i.divided) { u32 w = m.component(v, 3); x = m.op(FDiv, m.f32_, {x, w}); y = m.op(FDiv, m.f32_, {y, w}); }
             u32 t = m.texture(i.unit, i.cube, i.cube ? m.op(CompositeConstruct, m.vec3_, {x, y, m.component(v, 2)}) : m.op(CompositeConstruct, m.vec2_, {x, y}));
             place(t, i.texture_regs, i.texture_regs == 2); // (in one register: a plain number, such as a depth)
         }
