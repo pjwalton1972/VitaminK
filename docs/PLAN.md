@@ -67,7 +67,9 @@ The third commercial game (God of War Collection) is three programs: a launcher,
 
 The fourth (Uncharted: Golden Abyss) was made with the first development kit, whose programs have a fixed place in memory, an earlier file library, and shaders that are put together a little differently. It works out its light after drawing: a first pass packs each dot's colour and direction into two words, and each lamp then reads those and adds itself to what's there. So programs can read the picture that they're drawing on (a Vulkan input attachment, kept in order by the rasterization-order extension or by barriers), pictures of whole words are kept as whole words and split by a small shader of our own, and textures can be part of a picture that's been drawn. All that stays in the graphics processor. Colours can be kept as sRGB. Small cube textures have no gaps between their faces. Things learnt from its files: a buffer whose contents start in registers, halves in tests (bit 47 says that they're whole), and lists of bones longer than the shader says.
 
-Not done yet for it: visibility tests always say "seen", the camera's JPEGs, sound filters, and Near.
+Its sound filters and the camera's JPEGs (`src/jpeg.cpp`, our own reader and writer) are in, and it saves and carries on from a save. Not done yet for it: visibility tests always say "seen", and Near.
+
+The fifth (Ys: Memories of Celceta) shares its work out with Sony's libult, whose light threads stand on fibres: ones without a stack borrow their thread's, and begin again each time they're switched to. It reads the picture that it's drawing on as 8-bit colour, has pictures halved as they're stored, and reads how bright a tiny copy is to set the exposure. Echoes are laid out but not made yet.
 
 Touch gestures (`src/hle/gestures.cpp`) have no public description. Their events are laid out as a game was seen to read them; how far a finger moves before it's a drag, and how long a tap can last, are our judgement until `tests/gestures` has been run on a real Vita.
 
@@ -116,5 +118,6 @@ All built from source with vitasdk, and run through `vitamink`.
 | Celeste Classic (SDL2) | Plays, with sound |
 | ElevenMPV (vita2d, FreeType) | Plays FLAC, MP3, Ogg, Opus and WAV |
 | The Legend of Heroes: Trails of Cold Steel (a game from a card, decrypted on its owner's Vita) | Title, menu, New Game and the opening scenes, drawn as they should be with focus blur, shadows and glow, and with music, voices and effects. Its films play too. Played only as far as the first few minutes, on a computer; not yet on a phone |
-| Uncharted: Golden Abyss (likewise) | Title, New Game, the opening scene and the first climb, lit as on the Vita. Played only as far as that |
+| Uncharted: Golden Abyss (likewise) | Title, New Game, the opening scene and the first climb, lit as on the Vita. The checkpoint there loads again |
+| Ys: Memories of Celceta (likewise) | Title, New Game, the prologue and the first scenes in town, at 30 frames a second |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |
