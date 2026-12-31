@@ -136,6 +136,7 @@ u32 Linker::variable(const Import& i) {
     u32& at = variables_[key(i.library, i.nid)]; if (at) return at;
     at = mem.allocate(0x1000, "system variable"); if (!at) throw Error("no room for the system's variables");
     if (i.nid == 0x93B8AA67) mem.write<u32>(at, 0x5AFE57AC); // __stack_chk_guard: any number will do
+    else if (i.nid == 0x936A5F31) mem.write<u32>(at, at + 0x100); // ScePerf: points to whether the developers' profiler is listening. It isn't
     else logf(Log::Warn, "%s: variable %08x isn't known, so it's left at 0", i.library_name.c_str(), i.nid);
     return at;
 }

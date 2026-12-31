@@ -17,15 +17,17 @@ void put_away(Env& e, Saved& s, u32 out) { s.r = e.cpu.regs(); s.vfp = e.cpu.vfp
 // Each of these returns what's to go in r0. The call then ends with "bx lr", which is what carries on wherever it's got to.
 u32 bring_back(Env& e, Saved& s, u32 value) { u32 pc = e.cpu.regs()[15]; e.cpu.regs() = s.r; e.cpu.regs()[15] = pc; e.cpu.vfp() = s.vfp; if (s.out) e.mem.write<u32>(s.out, value); return 0; }
 u32 enter(Env& e, u32 id, u32 arg) {
-    Fiber& f = fibers(e).all[id]; fibers(e).threads[K.current->uid].current = id; f.running = true;
-    if (f.started) return bring_back(e, f.at, arg);
-    f.started = true; auto& r = e.cpu.regs(); r[13] = (f.stack + f.size) & ~7u; r[14] = f.entry; r[1] = arg; r[11] = 0; return f.arg;
+    // One without a stack uses that of the thread it's on, from where the thread left off. It has nowhere to keep its place, so it
+    // begins again each time. (libult has one for each of its workers: whatever finishes goes back to it to find more to do.)
+    Fiber& f = fibers(e).all[id]; Thread_& t = fibers(e).threads[K.current->uid]; t.current = id; f.running = true;
+    if (f.started && f.stack) return bring_back(e, f.at, arg);
+    f.started = true; auto& r = e.cpu.regs(); r[13] = (f.stack ? f.stack + f.size : t.at.r[13]) & ~7u; r[14] = f.entry; r[1] = arg; r[11] = 0; return f.arg;
 }
 u32 check(Env& e, u32 id) {
     if (!id) return IS_NULL;
     if (id & 7) return BAD_ALIGNMENT;
     auto it = fibers(e).all.find(id); if (it == fibers(e).all.end()) return INVALID;
-    return it->second.running || !it->second.stack ? u32(BAD_STATE) : 0u;
+    return it->second.running ? u32(BAD_STATE) : 0u;
 }
 u32 run(Env& e, u32 id, u32 arg, u32 out) {
     if (u32 bad = check(e, id)) return bad;
