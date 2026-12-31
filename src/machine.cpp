@@ -38,7 +38,7 @@ void Machine::bring_own(Module& m, std::vector<Module*>& loaded) {
         logf(Log::Info, "using the program's own %s", f->second.c_str());
     }
 }
-void Machine::load(const std::string& given) {
+void Machine::load(const std::string& given, const std::string& program, const std::vector<std::string>& args) {
     std::string path = given; namespace fs = std::filesystem;
     title = fs::path(path).stem().string();
     if (std::error_code ec; fs::is_directory(path, ec)) { // a game, as it is on the Vita: app/ID, with patch/ID beside it if it has one
@@ -51,8 +51,8 @@ void Machine::load(const std::string& given) {
             for (auto x = fs::recursive_directory_iterator(f, fs::directory_options::skip_permission_denied, ec); !ec && x != fs::recursive_directory_iterator() && n < 80; x.increment(ec)) { std::error_code e2; if (x.depth() > 1) { x.disable_recursion_pending(); continue; } n++; bool dir = x->is_directory(e2); logf(Log::Info, "  %s%s", fs::relative(x->path(), f, e2).string().c_str(), dir ? "/" : fmt("  %llu", (unsigned long long)x->file_size(e2)).c_str()); }
         }
         for (auto& f : vfs.folders) for (auto& x : fs::directory_iterator(f, ec)) if (x.path().extension() == ".psarc") if (std::string bad = check_archive(x.path().string()); !bad.empty()) env.problem(fmt("%s %s.", x.path().filename().c_str(), bad.c_str()));
-        path.clear(); for (auto& f : vfs.folders) if (fs::exists(f / "eboot.bin", ec)) { path = (f / "eboot.bin").string(); break; }
-        if (path.empty()) throw Error("there's no eboot.bin in that folder");
+        path.clear(); path = vfs.in_app(program).string();
+        if (path.empty()) throw Error("there's no " + program + " in that folder");
     }
     Bytes d = read_file(path);
     if (rd<u16>(d, 0) == 0x4B50) {
@@ -62,7 +62,7 @@ void Machine::load(const std::string& given) {
             if (sfo.count("TITLE")) title = sfo["TITLE"];
             vfs.title_id = sfo["TITLE_ID"];
         }
-        d = vfs.package->read("eboot.bin");
+        d = vfs.package->read(program);
     }
     Module& m = linker.load(parse_executable(d));
     std::vector<Module*> also; bring_own(m, also); if (real_modules) for (auto& w : linker.wants(m)) bring(w, also);
@@ -82,7 +82,8 @@ void Machine::load(const std::string& given) {
     if (!t) throw Error(fmt("couldn't start the main thread (%08x)", error));
     // Libraries are started before the program is, one after another, each on a thread of its own that ends when it's done.
     if (vfs.folders.empty()) also.clear(); // (Sony's font libraries do without)
-    std::function<void()> next = [this, t] { kernel.start_thread(*t, 0, 0); };
+    u32 given_at = 0, given_size = 0; { std::string all; for (auto& a : args) all += a + '\0'; if (given_size = u32(all.size()); given_size) { given_at = mem.allocate(given_size, "arguments"); if (!given_at) throw Error("there's no room for the arguments"); std::memcpy(mem.host(given_at, given_size), all.data(), given_size); } }
+    std::function<void()> next = [this, t, given_size, given_at] { kernel.start_thread(*t, given_size, given_at); };
     for (size_t i = also.size(); i--;) if (Module* x = also[i]; x->start) next = [this, x, next] {
         u32 error = 0; Thread* s = kernel.create_thread(x->name, x->start, 160, 0x10000, 0, 0, error); if (!s) throw Error("couldn't start " + x->name);
         s->delete_on_exit = true; s->then = next; kernel.start_thread(*s, 0, 0);

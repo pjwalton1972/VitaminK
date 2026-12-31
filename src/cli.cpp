@@ -107,9 +107,11 @@ int main(int argc, char** argv) try {
         if (!shot.empty()) if (FILE* o = fopen(shot.c_str(), "wb")) { fprintf(o, "P6 %u %u 255\n", last.width, last.height); for (u32 p : last.pixels) { const u8 c[3] = {u8(p), u8(p >> 8), u8(p >> 16)}; fwrite(c, 1, 3, o); } fclose(o); } // (a .ppm)
         return 0;
     }
-    Machine m(data);
+    std::string program = "eboot.bin"; std::vector<std::string> args; std::vector<i16> sound; double before = 0, next_shot = every; // (one program can hand over to another)
+again:
+    auto mp = std::make_unique<Machine>(data); Machine& m = *mp;
     m.kernel.real_time = real;
-    m.real_modules = !ours; m.load(path);
+    m.real_modules = !ours; m.load(path, program, args);
     if (info) {
         printf("%s\n", m.title.c_str()); int missing = 0;
         for (auto& i : m.linker.imports) { bool ok = m.hle.implemented(i.library, i.nid); missing += !ok; printf("  %s %s\n", ok ? "  " : "no", m.hle.name(i.library, i.nid).c_str()); }
@@ -122,17 +124,18 @@ int main(int argc, char** argv) try {
         else if (typed.empty()) answer_dialog(m.env, d.id, 0, "");
         else { std::string t = typed.front(); typed.erase(typed.begin()); answer_dialog(m.env, d.id, 1, t); }
     };
-    std::vector<i16> sound; u64 heard = 0; double next_shot = every;
+    u64 heard = 0;
     m.kernel.each_round = [&] {
         if (!wav.empty()) for (u64 due = m.kernel.now() * 48 / 1000; heard + 480 <= due; heard += 480) {
             float b[960]; m.env.mixer.pull(b, 480); for (float x : b) sound.push_back(i16(x * 32767));
         }
-        double t = double(m.kernel.now()) / 1e6;
+        double t = before + double(m.kernel.now()) / 1e6;
         while (!script.empty() && script.begin()->first <= t) { script.begin()->second(m.env.input); script.erase(script.begin()); }
         if (every > 0 && !shot.empty() && t >= next_shot) { std::string stem = shot.substr(0, shot.rfind('.')); try { write_png(m.env, stem + fmt("-%03d.png", int(next_shot))); } catch (const Error&) {} next_shot += every; } // (nothing to see yet is fine)
         return t < seconds;
     };
     m.run();
+    if (m.kernel.stop == Kernel::Stop::Exit && !m.env.next.empty()) { before += double(m.kernel.now()) / 1e6; program = m.env.next; args = m.env.next_args; for (auto& [n, c] : m.hle.missing) logf(Log::Warn, "not implemented: %s, called %llu times", n.c_str(), (unsigned long long)c); mp.reset(); goto again; }
     if (!wav.empty()) write_wav(wav, sound);
     if (!shot.empty()) write_png(m.env, shot);
     for (auto& [n, c] : m.hle.missing) logf(Log::Warn, "not implemented: %s, called %llu times", n.c_str(), (unsigned long long)c);

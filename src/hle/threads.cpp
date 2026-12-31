@@ -220,6 +220,8 @@ void register_threads(Hle& h) {
     h.add(L, "sceKernelWaitSema sceKernelWaitSemaCB", +[](Env& e, u32 id, i32 n, u32 t) { return take_sema(e, id, n, t, false); });
     h.add(T, "sceKernelPollSema", +[](Env& e, u32 id, i32 n) { return take_sema(e, id, n, 0, true); });
     h.add(T, "sceKernelSignalSema", signal_sema);
+    h.add(T, "sceKernelOpenSema", +[](Env& e, Str n) -> u32 { const std::string s = n.get(e); for (auto& [id, x] : K.semas) if (x.name == s) return id; return err::UNKNOWN_SEMA_ID; });
+    h.add(T, "sceKernelCloseSema", +[](Env& e, u32 id) -> u32 { return K.semas.count(id) ? 0u : u32(err::UNKNOWN_SEMA_ID); });
     h.add(T, "sceKernelDeleteSema", +[](Env& e, u32 id) -> u32 { if (!K.semas.erase(id)) return err::UNKNOWN_SEMA_ID; K.wake_deleted(id); return 0; });
 
     h.add(L, "sceKernelCreateEventFlag", +[](Env& e, Str n, u32, u32 bits, u32) { u32 id = K.new_uid(); K.flags[id] = {n.get(e), bits}; return id; });

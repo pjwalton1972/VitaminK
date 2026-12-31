@@ -7,7 +7,7 @@
 class Machine {
 public:
     explicit Machine(std::string data_dir = "");
-    void load(const std::string& path);      // .vpk, .self or .velf
+    void load(const std::string& path, const std::string& program = "eboot.bin", const std::vector<std::string>& args = {}); // .vpk, .self, .velf or a game's folder; and which program in it
     void run();                              // until the program ends or each_frame says stop
     std::string title;
     bool real_modules = true;                // use Sony's own, where the user's brought them in from their Vita

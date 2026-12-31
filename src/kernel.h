@@ -36,6 +36,8 @@ struct Thread {
     u32 wait_uid = 0; u64 wait_seq = 0, deadline = 0; u32 timeout_ptr = 0;
     std::function<bool(u32& result)> poll;
     std::function<void()> on_timeout;
+    // Given a light lock, but not run since: until it does run, whoever asks for the lock first has it, and this goes back to how it was waiting.
+    u32 given = 0; struct Before { u32 uid, timeout_ptr; u64 seq, deadline; std::function<bool(u32&)> poll; std::function<void()> on_timeout; } before{};
     bool signalled = false; int signals = 0; // (the second is for sceKernelSendSignal)
     bool overlays_off = false;            // see fios.cpp
     std::function<void()> then;           // when it ends
@@ -69,6 +71,7 @@ public:
     void poll_every(u64 us, std::function<bool(u32& result)> poll); // for things outside, which can't wake us
     void wake(u32 uid);                 // the object changed: let its waiters have another look
     void wake_deleted(u32 uid, u32 why = err::WAIT_DELETE);
+    void offer(Thread& t, u32 uid, u32 result, Thread::Before&& before);
     void rewait(Thread& t, u32 uid, std::function<bool(u32&)> poll);
 
     // Mutexes, shared by the ordinary and light ones, and used by conditions

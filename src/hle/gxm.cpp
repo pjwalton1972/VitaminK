@@ -272,9 +272,59 @@ static u32 set_all_textures(Env& e, Ptr<u32> s, u32 all) {
     return 0;
 }
 
+// Copying pictures about without drawing. It's done here and now, once everything asked for before it has been drawn.
+struct Plane { u32 format, layout, base; i32 x, y, stride; };
+static u32 plane_bits(u32 f) { switch (f >> 16) { case 0: return 8; case 1: case 2: case 3: case 4: case 7: case 8: case 9: case 10: case 15: return 16; case 5: return 24; case 6: case 13: case 17: return 32; case 18: return 64; case 19: return 128; } return 0; }
+static u32 plane_at(const Plane& p, u32 bytes, u32 x, u32 y) {
+    if (p.layout == 0x00400000) { const u32 w = u32(std::abs(p.stride)) / bytes; return p.base + ((y / 32 * (w / 32) + x / 32) * 1024 + (y % 32) * 32 + x % 32) * bytes; }
+    if (p.layout == 0x00800000) { u32 w = u32(std::abs(p.stride)) / bytes, n = 0; while (w > 1) w >>= 1, n++; u32 m = 0; for (u32 i = 0; i < 16; i++) m |= (y >> i & 1) << (i * 2) | (x >> i & 1) << (i * 2 + 1); (void)n; return p.base + m * bytes; }
+    return u32(i32(p.base) + i32(y) * p.stride) + x * bytes;
+}
+static u32 plane_colour(u32 f, const u8* d) { // as R, G, B, A bytes
+    u16 h; u32 v; auto x5 = [](u32 c) { return c << 3 | c >> 2; }; auto x6 = [](u32 c) { return c << 2 | c >> 4; };
+    switch (f >> 16) {
+    case 0: return d[0] | 0xFF000000; case 4: return d[0] | u32(d[1]) << 8 | 0xFF000000; case 5: return d[0] | u32(d[1]) << 8 | u32(d[2]) << 16 | 0xFF000000;
+    case 1: std::memcpy(&h, d, 2); return (h & 15) * 17u | (h >> 4 & 15) * 17u << 8 | (h >> 8 & 15) * 17u << 16 | u32(h >> 12) * 17 << 24;
+    case 2: std::memcpy(&h, d, 2); return x5(h & 31) | x5(h >> 5 & 31) << 8 | x5(h >> 10 & 31) << 16 | (h >> 15 ? 0xFF000000 : 0);
+    case 3: std::memcpy(&h, d, 2); return x5(h & 31) | x6(h >> 5 & 63) << 8 | x5(h >> 11) << 16 | 0xFF000000;
+    case 13: std::memcpy(&v, d, 4); return (v >> 2 & 255) | (v >> 12 & 255) << 8 | (v >> 22 & 255) << 16 | (v >> 30) * 85 << 24;
+    default: std::memcpy(&v, d, 4); return v; }
+}
+static void plane_put(u32 f, u8* d, u32 c) {
+    const u32 r = c & 255, g = c >> 8 & 255, b = c >> 16 & 255, a = c >> 24; u16 h; u32 v;
+    switch (f >> 16) {
+    case 0: d[0] = u8(r); return; case 4: d[0] = u8(r); d[1] = u8(g); return; case 5: d[0] = u8(r); d[1] = u8(g); d[2] = u8(b); return;
+    case 1: h = u16(r >> 4 | (g >> 4) << 4 | (b >> 4) << 8 | (a >> 4) << 12); std::memcpy(d, &h, 2); return;
+    case 2: h = u16(r >> 3 | (g >> 3) << 5 | (b >> 3) << 10 | (a >> 7) << 15); std::memcpy(d, &h, 2); return;
+    case 3: h = u16(r >> 3 | (g >> 2) << 5 | (b >> 3) << 11); std::memcpy(d, &h, 2); return;
+    case 13: v = r * 1023 / 255 | (g * 1023 / 255) << 10 | (b * 1023 / 255) << 20 | (a >> 6) << 30; std::memcpy(d, &v, 4); return;
+    default: std::memcpy(d, &c, 4); }
+}
+static u32 plane_copy(Env& e, u32 w, u32 h, const Plane& s, const Plane& d, u32 half, u32 key, u32 key_mask, u32 key_mode, u32 note) {
+    const u32 sb = plane_bits(s.format) / 8, db = plane_bits(d.format) / 8; auto known = [](u32 f) { f >>= 16; return f <= 6 || f == 13; };
+    if (!sb || !db || w > 4096 || h > 4096 || (s.format != d.format && !(known(s.format) && known(d.format))) || (half && !known(s.format))) { e.problem(fmt("a picture couldn't be copied (from %08x to %08x)", s.format, d.format)); return 0; }
+    if (e.gxm && G.renderer) G.renderer->settle();
+    for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) {
+        u8* to = e.mem.host(plane_at(d, db, u32(d.x) + x, u32(d.y) + y), db);
+        if (half) { u32 sum[4]{}; for (u32 k = 0; k < 4; k++) { u32 c = plane_colour(s.format, e.mem.host(plane_at(s, sb, u32(s.x) + x * 2 + (k & 1), u32(s.y) + y * 2 + (k >> 1)), sb)); for (u32 i = 0; i < 4; i++) sum[i] += c >> (i * 8) & 255; } u32 c = 0; for (u32 i = 0; i < 4; i++) c |= (sum[i] + 2) / 4 << (i * 8); plane_put(d.format, to, c); continue; }
+        const u8* from = e.mem.host(plane_at(s, sb, u32(s.x) + x, u32(s.y) + y), sb);
+        if (key_mode) { u32 v = 0; std::memcpy(&v, from, std::min(sb, 4u)); if (((v & key_mask) == (key & key_mask)) != (key_mode == 1)) continue; }
+        if (s.format == d.format) std::memmove(to, from, sb); else plane_put(d.format, to, plane_colour(s.format, from));
+    }
+    if (note) e.mem.write<u32>(e.mem.read<u32>(note), e.mem.read<u32>(note + 4));
+    return 0;
+}
+
 void register_gxm(Hle& h) {
     const char* X = "SceGxm";
     h.add_internal(SVC_NEXT_FLIP, next_flip);
+    h.add(X, "sceGxmTransferCopy", +[](Env& e, u32 w, u32 h, u32 key, u32 mask, Args a) -> u32 {
+        u32 v[16]; for (u32& x : v) x = a.word(); // mode; from: format, layout, address, x, y, stride; to: the same; sync object, flags, notification
+        return plane_copy(e, w, h, {v[1], v[2], v[3], i32(v[4]), i32(v[5]), i32(v[6])}, {v[7], v[8], v[9], i32(v[10]), i32(v[11]), i32(v[12])}, false, key, mask, v[0], v[15]); });
+    h.add(X, "sceGxmTransferDownscale", +[](Env& e, u32 f, u32 at, u32 x, u32 y, Args a) -> u32 {
+        u32 v[11]; for (u32& q : v) q = a.word(); // width, height, stride; to: format, address, x, y, stride; sync object, flags, notification
+        return plane_copy(e, v[0] / 2, v[1] / 2, {f, 0, at, i32(x), i32(y), i32(v[2])}, {v[3], 0, v[4], i32(v[5]), i32(v[6]), i32(v[7])}, true, 0, 0, 0, v[10]); });
+    h.add(X, "sceGxmTextureSetLodMin", +[](Env&, u32, u32) { return 0u; }); // (the smallest of its sizes to use: none are left out)
     h.add(X, "sceGxmInitialize", initialise);
     h.add(X, "sceGxmTerminate", terminate);
     h.add(X, "sceGxmDisplayQueueAddEntry", add_flip);

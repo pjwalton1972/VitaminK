@@ -49,6 +49,7 @@ static u32 space_resize(Env& e, u32 id, u32 p, u32 align, u32 n) {
 }
 
 void register_system(Hle& h) {
+    spaces.clear(); // (another program's)
     const char *L = "SceLibKernel", *M = "SceSysmem", *P = "SceProcessmgr";
     h.add(M, "sceKernelAllocMemBlock", alloc_block);
     h.add(M, "sceKernelFreeMemBlock", +[](Env& e, u32 id) -> u32 {
@@ -59,6 +60,10 @@ void register_system(Hle& h) {
         p.write(e, it->second.base); return 0; });
     h.add(M, "sceKernelFindMemBlockByAddr", +[](Env& e, u32 a, u32) -> u32 {
         for (auto& [id, b] : K.blocks) if (a - b.base < b.size) return id;
+        return err::ILLEGAL_BLOCK_ID; });
+    h.add(M, "sceKernelGetMemBlockInfoByAddr", +[](Env& e, u32 a, Ptr<u32> o) -> u32 {
+        if (!o) return err::ILLEGAL_SIZE;
+        for (auto& [id, b] : K.blocks) if (a - b.base < b.size) { const u32 v[6] = {24, b.base, b.size, (b.type >> 4 & 15) == 8 ? 0x80u : 0xD0u, 6, b.type}; for (u32 i = 0; i < 6; i++) o.write(e, v[i], i); return 0; }
         return err::ILLEGAL_BLOCK_ID; });
     // What an ordinary program is allowed on the real thing, less what it has.
     h.add(M, "sceKernelGetFreeMemorySize", +[](Env& e, Ptr<u32> p) -> u32 {

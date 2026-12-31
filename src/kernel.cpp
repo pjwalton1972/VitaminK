@@ -93,8 +93,14 @@ void Kernel::wait(u32 uid, std::function<bool(u32&)> poll, u32 timeout_ptr, std:
 }
 void Kernel::rewait(Thread& t, u32 uid, std::function<bool(u32&)> poll) {
     t.wait_uid = uid; t.poll = std::move(poll); t.on_timeout = {}; t.deadline = FOREVER; t.timeout_ptr = 0;
-    u32 r = 0;
-    if (t.poll(r)) ready(t, r); else park(t);
+    u32 r = 0; Thread::Before b{uid, 0, ++seq_, FOREVER, t.poll, {}};
+    if (t.poll(r)) offer(t, uid, r, std::move(b)); else park(t);
+}
+// Light locks are only marked as free when they're let go: it isn't settled whose they are until somebody runs and takes them.
+// Handing them straight to whoever waited longest can lock up programs that take two of them in different orders.
+void Kernel::offer(Thread& t, u32 uid, u32 result, Thread::Before&& b) {
+    ready(t, result);
+    if (auto it = mutexes.find(uid); &t != current && it != mutexes.end() && it->second.light && it->second.owner == t.uid) { t.given = uid; t.before = std::move(b); }
 }
 void Kernel::sleep_until(u64 us, u32 result) {
     Thread& t = *current;
@@ -119,10 +125,10 @@ static std::vector<Thread*> waiters(std::map<u32, std::unique_ptr<Thread>>& ts, 
 }
 void Kernel::wake(u32 uid) {
     for (Thread* t : waiters(threads, uid)) {
-        u32 r = 0;
+        u32 r = 0; Thread::Before b{uid, t->timeout_ptr, t->wait_seq, t->deadline, t->poll, t->on_timeout};
         if (t->poll && t->poll(r)) {
             if (t->timeout_ptr) { u64 n = now(); mem.write<u32>(t->timeout_ptr, u32(t->deadline > n ? t->deadline - n : 0)); }
-            ready(*t, r);
+            offer(*t, uid, r, std::move(b));
         }
     }
 }
@@ -149,6 +155,10 @@ u32 Kernel::lock(u32 uid, int n, u32 timeout_ptr, bool try_only, bool light) {
         m.count += n; return 0;
     }
     if (!m.owner) { m.owner = me; m.count = n; return 0; }
+    if (Thread* t = light ? thread(m.owner) : nullptr; t && t->given == uid && t->state == TState::Ready) { // not taken up yet, so it's still anyone's
+        auto b = std::move(t->before); t->given = 0; t->before = {}; t->state = TState::Waiting; t->wait_uid = b.uid; t->timeout_ptr = b.timeout_ptr; t->wait_seq = b.seq; t->deadline = b.deadline; t->poll = std::move(b.poll); t->on_timeout = std::move(b.on_timeout);
+        m.owner = me; m.count = n; return 0;
+    }
     if (try_only) return err::MUTEX_FAILED_TO_OWN + k;
     wait(uid, [&m, me, n](u32&) { if (m.owner) return false; m.owner = me; m.count = n; return true; }, timeout_ptr);
     return 0;
@@ -214,7 +224,7 @@ void Kernel::run() {
             Thread* t = pick(core, taken);
             if (!t) continue;
             taken.push_back(t);
-            t->last_run = round; current = t;
+            t->last_run = round; current = t; if (t->given) { t->given = 0; t->before = {}; }
             u64 used = cpu.run(t->ctx, SLICE);
             current = nullptr; t->clocks += used; longest = std::max(longest, used);
             if (t->state == TState::Dormant && t->delete_on_exit) { taken.pop_back(); delete_thread(t->uid); }

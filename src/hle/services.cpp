@@ -25,6 +25,12 @@ void register_services(Hle& h) {
     // Only system programs may ask this, and some libraries use it to tell whether they're in one.
     h.add("SceAppMgrUser", "sceAppMgrGetBudgetInfo", +[](Env&) { return 0x80800003u; });
     h.add("SceAppMgrUser", "sceAppMgrReceiveEventNum", +[](Env& e, Ptr<u32> n) { if (n) n.write(e, 0); return 0u; });
+    h.add("SceAppMgrUser", "sceAppMgrLoadExec", +[](Env& e, Str path, Ptr<u32> args, u32) -> u32 { // doesn't return, if it's there
+        std::string p = path.get(e); if (size_t i = p.find(':'); i != p.npos) { if (p.compare(0, 5, "app0:")) return 0x80802013; p.erase(0, i + 1); }
+        while (!p.empty() && p[0] == '/') p.erase(0, 1);
+        if (p.empty() || p.find("..") != p.npos || !e.vfs.in_app_exists(p)) return 0x80010002;
+        e.next = p; e.next_args.clear(); if (args) for (u32 i = 0; i < 64; i++) { u32 a = args.read(e, i); if (!a) break; e.next_args.push_back(e.mem.cstr(a)); }
+        logf(Log::Info, "handing over to %s, with %zu arguments", p.c_str(), e.next_args.size()); e.kernel.exit_code = 0; e.kernel.stop = Kernel::Stop::Exit; e.cpu.stop(); return 0; });
     h.add("SceAppMgr", "sceAppMgrAcquireBgmPort sceAppMgrReleaseBgmPort", +[](Env&) { return 0u; });
     h.add("SceAppMgrUser", "sceAppMgrAppParamGetString", +[](Env& e, u32, u32 id, u32 p, u32 n) -> u32 {
         std::string s = id == 9 ? "" : id == 12 ? e.vfs.title_id : ""; if (s.empty() || s.size() >= n) return 0x80800003; std::memcpy(e.mem.host(p, n), s.c_str(), s.size() + 1); return 0; });

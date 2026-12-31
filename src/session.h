@@ -21,7 +21,7 @@ public:
     bool next_frame(Frame& out, int wait_ms);   // false if there's nothing new
 
     State state() const { return state_; }
-    std::string title() const { return machine_->title; }
+    std::string title() const { return title_; }
     std::string ending();                       // how it ended, for people
     std::string printed();                      // the end of what it's printed
     std::vector<std::string> missing();         // functions it wanted that we don't have
@@ -34,8 +34,8 @@ public:
     // Called on the machine's thread: once at the start with 0, then with each frame's work, in microseconds.
     std::function<void(u64)> on_work;
 private:
-    void run(); bool round();
-    std::unique_ptr<Machine> machine_;
+    void run(); bool round(); void hand_over();
+    std::unique_ptr<Machine> machine_; std::string path_, data_, title_; std::mutex sound_lock_;
     std::mutex lock_; std::condition_variable changed_, drawn_;
     Input input_; bool paused_ = false, quit_ = false, fresh_ = false;
     Frame frame_; std::string ending_, printed_; std::vector<std::string> missing_, problems_; Dialog dialog_; struct Answer { u64 id; int button; std::string text; }; std::vector<Answer> answers_; std::string page_;

@@ -13,8 +13,8 @@
 
 namespace {
 enum : u32 { BAD_PARAM = 0x804A0002, BAD_ALIGNMENT = 0x804A0003, NO_ASSETS = 0x804A0006, NOT_AVAILABLE = 0x804A0007, LOCKED = 0x804A0008, WRONG_SYSTEM = 0x804A000B, BAD_HANDLE = 0x804A000C, BAD_SIZE = 0x804A000D, NO_PATCH = 0x804A000E, WRONG_PARAMS = 0x804A000F, BAD_STATE = 0x804A0010 };
-enum Kind : u32 { Wave, Atrac9, SimpleWave, SimpleAtrac9, Mix, Master, Reverb, Other };
-constexpr u32 PCM_PARAMS = 0x5CE6, ATRAC9_PARAMS = 0x5CAA, REVERB_PARAMS = 0x5CE7; // the low halves of 0x0101....
+enum Kind : u32 { Wave, Atrac9, SimpleWave, SimpleAtrac9, Scream, ScreamAtrac9, Mix, Master, Reverb, Other };
+constexpr u32 PCM_PARAMS = 0x5CE6, ATRAC9_PARAMS = 0x5CAA, REVERB_PARAMS = 0x5CE7, ENVELOPE_PARAMS = 0x5CE3, DISTORTION_PARAMS = 0x5CE2, FILTER_PARAMS = 0x5CE4, EQ_PARAMS = 0x5CEC, SEND_PARAMS = 0x5CE5; // the low halves of 0x0101....
 constexpr u32 MODULES = 12, MODULE_ROOM = 0x100, VOICE_ROOM = 0x40 + MODULES * MODULE_ROOM, RACK_ROOM = 0x100;
 constexpr u32 DEFINITION = 0x4E470000, SVC_NEXT = Hle::INTERNAL + 2;
 constexpr int MAX_GRAIN = 512;
@@ -41,7 +41,8 @@ struct Player {
     int buffer = 0; u32 at = 0; int loops = 0; bool done = false, fresh = true; double phase = 0;
     std::vector<float> ready; size_t used = 0;          // stereo, at the sound's own rate
     int history[2][4]{}; Atrac atrac; std::vector<i16> pcm;
-    void reset() { buffer = 0; at = 0; loops = 0; done = false; fresh = true; phase = 0; ready.clear(); used = 0; std::memset(history, 0, sizeof history); atrac.close(); }
+    u32 eaten = 0, made = 0; int point = 0; float into = 0, level = 1, fell_from = -1, fell = 0; // bytes used and samples made; where its envelope is, and its release
+    void reset() { eaten = made = 0; point = 0; into = 0; level = 1; fell_from = -1; fell = 0; buffer = 0; at = 0; loops = 0; done = false; fresh = true; phase = 0; ready.clear(); used = 0; std::memset(history, 0, sizeof history); atrac.close(); }
 };
 
 // A room, described the way that I3DL2 and EAX do it: levels in hundredths of a decibel, times in seconds.
@@ -97,6 +98,7 @@ struct Ngs {
     std::map<u32, System> systems; std::map<u32, Rack> racks; std::map<u32, Voice*> voices; std::map<u32, std::unique_ptr<Patch>> patches;
     std::map<u32, std::deque<Call>> calls; u32 code = 0, infos = 0, next_info = 0, next_patch = 0x4E500001;
 };
+u32 player_of(const Voice& v) { for (u32 m = 0; m < MODULES; m++) if (v.modules[m].id == PCM_PARAMS || v.modules[m].id == ATRAC9_PARAMS) return m; return 0; } // which part makes the sound
 Ngs& ngs(Env& e) { if (!e.ngs) e.ngs = std::make_shared<Ngs>(); return *std::static_pointer_cast<Ngs>(e.ngs); }
 Voice* voice(Env& e, u32 h) { auto& v = ngs(e).voices; auto it = v.find(h); return it == v.end() ? nullptr : it->second; }
 Patch* patch(Env& e, u32 h) { auto& v = ngs(e).patches; auto it = v.find(h); return it == v.end() ? nullptr : it->second.get(); }
@@ -141,19 +143,19 @@ bool more(Env& e, Voice& v, u32 p, bool at9) {
                 in.resize(size_t(frames) * 2); for (int i = 0; i < frames; i++) { in[size_t(i) * 2] = raw[size_t(i * channels + left)]; in[size_t(i) * 2 + 1] = raw[size_t(i * channels + right)]; }
             }
         }
-        if (piece) { s.at += piece; s.ready.insert(s.ready.end(), in.begin(), in.end()); if (frames) return true; continue; }
+        if (piece) { s.at += piece; s.eaten += piece; s.ready.insert(s.ready.end(), in.begin(), in.end()); if (frames) return true; continue; }
         // The end of this buffer: play it again, or go on to the next.
         s.at = 0;
         if (data && bytes && (repeat < 0 || s.loops < repeat)) { s.loops++; continue; }
         s.loops = 0;
-        if (next < 0 || !data || !bytes) { s.done = true; queue(e, v, 0, 0, 0, 0); return false; } // (what the reasons are called isn't known: 0 is taken to be the end, and 1 a change of buffer)
-        s.buffer = next; queue(e, v, 0, 1, u32(next), data); return false; // the program will want to refill the last one before the next grain
+        if (next < 0 || !data || !bytes) { s.done = true; queue(e, v, player_of(v), 0, 0, 0); return false; } // (what the reasons are called isn't known: 0 is taken to be the end, and 1 a change of buffer)
+        s.buffer = next; queue(e, v, player_of(v), 1, u32(next), data); return false; // the program will want to refill the last one before the next grain
     }
     return false;
 }
 void play(Env& e, Voice& v, int n) {
-    Player& s = v.player; const bool at9 = v.modules[0].id == ATRAC9_PARAMS; u32 p = v.params(0); v.sound.fill(0);
-    if (!at9 && v.modules[0].id != PCM_PARAMS) return;
+    const u32 part = player_of(v); Player& s = v.player; const bool at9 = v.modules[part].id == ATRAC9_PARAMS; u32 p = v.params(part); v.sound.fill(0);
+    if (!at9 && v.modules[part].id != PCM_PARAMS) return;
     double step = double(e.mem.read<float>(p + (at9 ? 72 : 56))) * double(e.mem.read<float>(p + (at9 ? 76 : 60))) / 48000; if (!(step > 0) || step > 64) step = 1;
     // A buffer that runs out part-way through a grain is followed straight away by the next one, so they need to be filled ahead of time, as they are on the Vita.
     for (int i = 0; i < n; i++) {
@@ -166,11 +168,31 @@ void play(Env& e, Voice& v, int n) {
     }
 }
 
+u32 module_of(const Voice& v, u32 id) { for (u32 m = 0; m < MODULES; m++) if (v.modules[m].id == id) return v.modules[m].bypass == 2 ? ~0u : m; return ~0u; }
+// Up to four points, each with a level and how long it takes to get to the next, then how long to fade once the key's let go.
+void envelope(Env& e, Voice& v, u32 m, int n) {
+    Player& s = v.player; const u32 p = v.params(m) + 8; const int points = std::clamp(e.mem.read<i32>(p + 52), 0, 4), from = e.mem.read<i32>(p + 56), to = e.mem.read<i32>(p + 60);
+    auto ms = [&](int i) { return e.mem.read<u32>(p + u32(i) * 12); }; auto level = [&](int i) { return e.mem.read<float>(p + u32(i) * 12 + 4); };
+    if (!points) return;
+    const float out = float(std::min<u32>(e.mem.read<u32>(p + 48), 60000)) * 48;
+    for (int i = 0; i < n; i++) {
+        if (v.key_off) {
+            if (s.fell_from < 0) s.fell_from = s.level;
+            s.level = out > 0 ? s.fell_from * std::max(0.f, 1 - s.fell / out) : 0; s.fell++;
+            if (s.level <= 0) { std::fill(v.sound.begin() + i * 2, v.sound.begin() + n * 2, 0.f); v.active = v.key_off = false; if (v.finished) ngs(e).calls[K.current->uid].push_back({v.finished, {v.handle, v.rack, 0, 0, 0, 0, v.finished_user}}); return; }
+        } else {
+            for (int guard = 0; s.point + 1 < points && guard < 8; guard++) { const float len = float(std::min<u32>(ms(s.point), 600000)) * 48; if (s.into < len) break; s.into -= len; s.point = to >= 0 && s.point + 1 >= to && from >= 0 && from < to ? from : s.point + 1; }
+            const float a = level(s.point); if (s.point + 1 < points) { const float len = float(std::min<u32>(ms(s.point), 600000)) * 48; s.level = a + (level(s.point + 1) - a) * std::min(1.f, s.into / std::max(len, 1.f)); s.into++; } else s.level = a;
+        }
+        v.sound[size_t(i) * 2] *= s.level; v.sound[size_t(i) * 2 + 1] *= s.level;
+    }
+}
+
 void make(Env& e, Voice& v, u64 count, int n) {
     if (v.made == count || v.making) return;
     v.making = true;
     if (!v.active || v.paused) v.sound.fill(0);
-    else if (v.kind <= SimpleAtrac9) play(e, v, n);
+    else if (v.kind <= ScreamAtrac9) { play(e, v, n); v.player.made += u32(n); if (const u32 m = module_of(v, ENVELOPE_PARAMS); m != ~0u && v.active) envelope(e, v, m, n); }
     else {
         Grain sum{};
         for (Patch* p : v.inputs) {
@@ -216,8 +238,8 @@ void unpatch(Env& e, Patch* p) {
 void unpatch_all(Env& e, Voice& v) { while (!v.inputs.empty()) unpatch(e, v.inputs.back()); for (auto& o : v.outputs) for (Patch*& p : o) if (p) unpatch(e, p); }
 // For the log: a program that stops a long sound before its end, as when a speech is skipped.
 void note_cut(Env& e, Voice& v) {
-    if (!v.active || v.kind > SimpleAtrac9 || v.modules[0].id != PCM_PARAMS) return;
-    u32 p = v.params(0), b = p + 8 + u32(v.player.buffer & 3) * 12, bytes = e.mem.read<u32>(b + 4); if (e.mem.read<i16>(b + 8) || !e.mem.read<u8>(p + 79) || bytes < 20000 || v.player.at >= bytes) return;
+    if (!v.active || v.kind > ScreamAtrac9 || v.modules[player_of(v)].id != PCM_PARAMS) return;
+    u32 p = v.params(player_of(v)), b = p + 8 + u32(v.player.buffer & 3) * 12, bytes = e.mem.read<u32>(b + 4); if (e.mem.read<i16>(b + 8) || !e.mem.read<u8>(p + 79) || bytes < 20000 || v.player.at >= bytes) return;
     const float each = 16.f * float(std::clamp<int>(e.mem.read<u8>(p + 76), 1, 2)) * e.mem.read<float>(p + 56) / 28; if (each > 0) logf(Log::Info, "sound: the program stopped one after %.1f of its %.1f seconds", double(float(v.player.at) / each), double(float(bytes) / each));
 }
 void stop(Voice& v) { v.active = v.paused = v.key_off = false; v.player.reset(); }
@@ -230,7 +252,7 @@ u32 rack_init(Env& e, u32 system, u32 room, u32 d, Ptr<u32> out) {
     u32 base = e.mem.read<u32>(room); if (!base || base & 15) return BAD_ALIGNMENT;
     if (e.mem.read<u32>(room + 4) < rack_size(e, d)) return BAD_SIZE;
     Rack& r = g.racks[base]; r = {}; r.handle = base; r.system = system; r.user = e.mem.read<u32>(d + 20); std::memset(e.mem.host(base, rack_size(e, d)), 0, rack_size(e, d));
-    Kind kind = Kind(e.mem.read<u32>(d) & 255); u32 slots = std::clamp<u32>(e.mem.read<u32>(d + 16), 0, 64), outputs = kind == Wave || kind == Atrac9 ? 4 : kind == SimpleWave || kind == SimpleAtrac9 ? 2 : kind == Master ? 0 : 1;
+    Kind kind = Kind(e.mem.read<u32>(d) & 255); u32 slots = std::clamp<u32>(e.mem.read<u32>(d + 16), 0, 64), outputs = kind == Wave || kind == Atrac9 || kind == Scream || kind == ScreamAtrac9 ? 4 : kind == SimpleWave || kind == SimpleAtrac9 ? 2 : kind == Master ? 0 : 1;
     if (kind == Other) e.problem("sound: an effect that isn't done yet, so it's left out");
     for (u32 i = 0, n = e.mem.read<u32>(d + 4); i < n; i++) {
         auto v = std::make_unique<Voice>(); v->handle = base + RACK_ROOM + i * VOICE_ROOM; v->rack = base; v->kind = kind; v->channels = e.mem.read<i32>(d + 8); v->outputs.assign(outputs, std::vector<Patch*>(slots, nullptr));
@@ -252,11 +274,11 @@ u32 join(Env& e, Ptr<u32> q, Ptr<u32> out) {
     auto p = std::make_unique<Patch>(); p->handle = g.next_patch++; p->from = a; p->output = o; p->slot = s; p->to = b; p->input = in;
     slots[s] = p.get(); b->inputs.push_back(p.get()); out.write(e, p->handle); g.patches[p->handle] = std::move(p); return 0;
 }
-u32 params_size(u32 id) { return id == PCM_PARAMS ? 84 : id == ATRAC9_PARAMS ? 96 : id == REVERB_PARAMS ? 76 : MODULE_ROOM; }
+u32 params_size(u32 id) { return id == PCM_PARAMS ? 84 : id == ATRAC9_PARAMS ? 96 : id == REVERB_PARAMS ? 76 : id == ENVELOPE_PARAMS || id == EQ_PARAMS ? 72 : id == DISTORTION_PARAMS ? 32 : id == FILTER_PARAMS ? 24 : id == SEND_PARAMS ? 16 : MODULE_ROOM; }
 void use_params(Env& e, Voice& v, u32 m, u32 id) {
     Module& x = v.modules[m]; if (x.id == (id & 0xFFFF)) return;
     x.id = id & 0xFFFF; u32 at = v.params(m); std::memset(e.mem.host(at, MODULE_ROOM), 0, MODULE_ROOM); e.mem.write<u32>(at, id); e.mem.write<u32>(at + 4, params_size(x.id));
-    if (x.id != PCM_PARAMS && x.id != ATRAC9_PARAMS && x.id != REVERB_PARAMS) e.problem(fmt("sound: part %u of a voice has settings (%08x) that aren't done yet", m, id));
+    if (params_size(x.id) == MODULE_ROOM) e.problem(fmt("sound: part %u of a voice has settings (%08x) that aren't done yet", m, id));
 }
 u32 lock(Env& e, u32 h, u32 m, u32 id, Ptr<u32> out) {
     Voice* v = voice(e, h); if (!v) return BAD_HANDLE;
@@ -270,7 +292,13 @@ u32 set_block(Env& e, u32 h, u32 p, u32 size, Ptr<u32> errors) {
     u32 bad = 0, r = 0;
     for (u32 end = p + size; p + 16 <= end;) {
         u32 m = e.mem.read<u32>(p), id = e.mem.read<u32>(p + 8), n = e.mem.read<u32>(p + 12); if (n < 8 || p + 8 + n > end) { bad++; r = BAD_SIZE; break; }
-        if (m >= MODULES || n > MODULE_ROOM) { bad++; r = BAD_PARAM; } else { use_params(e, *v, m, id); std::memcpy(e.mem.host(v->params(m), n), e.mem.host(p + 8, n), n); }
+        if (m >= MODULES || n > MODULE_ROOM) { bad++; r = BAD_PARAM; } else { use_params(e, *v, m, id); std::memcpy(e.mem.host(v->params(m), n), e.mem.host(p + 8, n), n);
+            const u32 kind = id & 0xFFFF; bool used = false; // these are given with every voice, but mostly turned off
+            if (kind == EQ_PARAMS && n >= 72) for (u32 i = 0; i < 4; i++) used |= e.mem.read<u32>(p + 16 + i * 16) != 0;
+            if (kind == FILTER_PARAMS && n >= 24) used = e.mem.read<u32>(p + 16) != 0;
+            if (kind == DISTORTION_PARAMS && n >= 32) for (u32 i = 0; i < 5; i++) used |= e.mem.read<u32>(p + 16 + i * 4) != 0;
+            if (used && v->modules[m].bypass != 2) e.problem(kind == DISTORTION_PARAMS ? "sound: distortion isn't done yet, so it's left out" : "sound: filters aren't done yet, so they're left out");
+        }
         p += 8 + n;
     }
     if (errors) errors.write(e, bad);
@@ -292,6 +320,9 @@ u32 state(Env& e, u32 h, u32 m, u32 out, u32 size) {
         for (int i = 0; i < s.grain; i++) for (int c = 0; c < v->channels; c++) { i16 x = i16(std::clamp(v->sound[size_t(i * 2 + c)] * 32768.f, -32768.f, 32767.f)); std::memcpy(d + (i * v->channels + c) * 2, &x, 2); }
         return 0;
     }
+    if (v->kind <= ScreamAtrac9 && m == player_of(*v) && size >= 24) { // how far it's got: place in the buffer, which buffer, bytes used, samples made; and those two again, ever
+        const Player& s = v->player; const u32 q[6] = {s.at, u32(std::max(s.buffer, 0)), s.eaten, s.made, s.made, s.eaten}; std::memcpy(d, q, 24); return 0;
+    }
     e.problem(fmt("sound: a program asked how part %u of a voice is getting on, and was told nothing", m)); return 0;
 }
 }
@@ -300,10 +331,10 @@ void register_ngs(Hle& h) {
     const char* L = "SceNgs"; h.add_internal(SVC_NEXT, next_call);
     auto def = [&](const char* name, Kind k) {
         static const std::map<Kind, u32 (*)(Env&)> GIVE = {{Wave, +[](Env&) { return DEFINITION | Wave; }}, {Atrac9, +[](Env&) { return DEFINITION | Atrac9; }}, {SimpleWave, +[](Env&) { return DEFINITION | SimpleWave; }}, {SimpleAtrac9, +[](Env&) { return DEFINITION | SimpleAtrac9; }},
-            {Mix, +[](Env&) { return DEFINITION | Mix; }}, {Master, +[](Env&) { return DEFINITION | Master; }}, {Reverb, +[](Env&) { return DEFINITION | Reverb; }}, {Other, +[](Env&) { return DEFINITION | Other; }}};
+            {Mix, +[](Env&) { return DEFINITION | Mix; }}, {Master, +[](Env&) { return DEFINITION | Master; }}, {Reverb, +[](Env&) { return DEFINITION | Reverb; }}, {Other, +[](Env&) { return DEFINITION | Other; }}, {Scream, +[](Env&) { return DEFINITION | Scream; }}, {ScreamAtrac9, +[](Env&) { return DEFINITION | ScreamAtrac9; }}};
         h.add(L, name, GIVE.at(k));
     };
-    def("sceNgsVoiceDefGetTemplate1", Wave); def("sceNgsVoiceDefGetAtrac9Voice", Atrac9); def("sceNgsVoiceDefGetSimpleVoice", SimpleWave); def("sceNgsVoiceDefGetSimpleAtrac9Voice", SimpleAtrac9); def("sceNgsVoiceDefGetMixerBuss", Mix); def("sceNgsVoiceDefGetMasterBuss", Master); def("sceNgsVoiceDefGetReverbBuss", Reverb);
+    def("sceNgsVoiceDefGetTemplate1", Wave); def("sceNgsVoiceDefGetAtrac9Voice", Atrac9); def("sceNgsVoiceDefGetSimpleVoice", SimpleWave); def("sceNgsVoiceDefGetSimpleAtrac9Voice", SimpleAtrac9); def("sceNgsVoiceDefGetScreamVoice", Scream); def("sceNgsVoiceDefGetScreamAtrac9Voice", ScreamAtrac9); def("sceNgsVoiceDefGetMixerBuss", Mix); def("sceNgsVoiceDefGetMasterBuss", Master); def("sceNgsVoiceDefGetReverbBuss", Reverb);
     def("sceNgsVoiceDefGetCompressorBuss sceNgsVoiceDefGetCompressorSideChainBuss sceNgsVoiceDefGetDelayBuss sceNgsVoiceDefGetDistortionBuss sceNgsVoiceDefGetEnvelopeBuss sceNgsVoiceDefGetEqBuss sceNgsVoiceDefGetPauserBuss sceNgsVoiceDefGetPitchShiftBuss", Other);
     h.add(L, "sceNgsSystemGetRequiredMemorySize", +[](Env&e, Ptr<u32> p, Ptr<u32> n) -> u32 { if (!p || !n) return BAD_PARAM; n.write(e, 0x1000); return 0; });
     h.add(L, "sceNgsSystemInit", +[](Env& e, u32 m, u32 size, Ptr<i32> p, Ptr<u32> out) -> u32 {
@@ -339,14 +370,14 @@ void register_ngs(Hle& h) {
         return flags & 2 ? preset(e, *v, p) : 0; });
     h.add(L, "sceNgsVoicePlay", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (v->active) return BAD_STATE; v->player.reset(); v->active = true; v->updates = 0; return 0; });
     h.add(L, "sceNgsVoiceKill", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; note_cut(e, *v); stop(*v); return 0; });
-    // With no envelope there's nothing to fade, so a key that's let go stops its sound.
-    h.add(L, "sceNgsVoiceKeyOff", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (!v->active) return BAD_STATE; v->key_off = true; if (v->kind <= SimpleAtrac9) v->player.done = true; return 0; });
+    // A key that's let go fades as its envelope says. With none, it stops.
+    h.add(L, "sceNgsVoiceKeyOff", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (!v->active) return BAD_STATE; v->key_off = true; if (v->kind <= ScreamAtrac9 && module_of(*v, ENVELOPE_PARAMS) == ~0u) v->player.done = true; return 0; });
     h.add(L, "sceNgsVoicePause", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; v->paused = true; return 0; });
     h.add(L, "sceNgsVoiceResume", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; v->paused = false; return 0; });
     h.add(L, "sceNgsVoiceGetInfo", +[](Env& e, u32 h, Ptr<u32> o) -> u32 {
         Voice* v = voice(e, h); if (!v) return BAD_HANDLE;
         if (!o) return BAD_PARAM;
-        u32 q[6] = {(v->key_off ? 0x40u : v->active ? 1u : 0u) | (v->paused ? 0x20u : 0u), v->kind == Mix || v->kind == Master ? 2u : v->kind == Reverb ? 3u : MODULES, v->kind <= SimpleAtrac9 ? 0u : 1u, u32(v->outputs.size()), v->outputs.empty() ? 0 : u32(v->outputs[0].size()), v->updates};
+        u32 q[6] = {(v->key_off ? 0x40u : v->active ? 1u : 0u) | (v->paused ? 0x20u : 0u), v->kind == Mix || v->kind == Master ? 2u : v->kind == Reverb ? 3u : MODULES, v->kind <= ScreamAtrac9 ? 0u : 1u, u32(v->outputs.size()), v->outputs.empty() ? 0 : u32(v->outputs[0].size()), v->updates};
         for (u32 i = 0; i < 6; i++) o.write(e, q[i], i);
         return 0; });
     h.add(L, "sceNgsVoiceLockParams", lock);

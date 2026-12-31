@@ -25,7 +25,7 @@ public:
     u32 mkdir(const std::string& path); u32 remove(const std::string& path, bool dir); u32 rename(const std::string& a, const std::string& b);
     struct Where { bool ok = false, app = false, system = false; std::string dev, rel; std::filesystem::path host; };
     Where resolve(const std::string& path) const;
-private:
     std::filesystem::path in_app(const std::string& rel) const; // nothing if it isn't there
+    bool in_app_exists(const std::string& rel) const { return package ? package->has(rel) : !in_app(rel).empty(); }
 };
 constexpr u32 io_error(int e) { return 0x80010000u | u32(e); }

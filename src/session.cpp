@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "session.h"
+#include <mutex>
 #include <algorithm>
 #include <chrono>
 #include <utility>
@@ -8,10 +9,10 @@ static std::string sound_trouble(Mixer& m) { auto [dry, lost] = m.trouble(); ret
 
 static u64 us() { using namespace std::chrono; return u64(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count()); }
 
-Session::Session(const std::string& path, const std::string& data_dir, std::function<void(u64)> work) : on_work(std::move(work)), machine_(std::make_unique<Machine>(data_dir)) {
+Session::Session(const std::string& path, const std::string& data_dir, std::function<void(u64)> work) : on_work(std::move(work)), machine_(std::make_unique<Machine>(data_dir)), path_(path), data_(data_dir) {
     machine_->kernel.real_time = true;
     machine_->env.echo = false;
-    machine_->load(path);
+    machine_->load(path); title_ = machine_->title;
     machine_->kernel.each_round = [this] { return round(); };
     thread_ = std::thread([this] { run(); });
 }
@@ -20,11 +21,19 @@ Session::~Session() {
     changed_.notify_all(); drawn_.notify_all();
     thread_.join();
 }
+// One program can ask for another to be run in its place. It gets a machine to itself, as it would on the Vita.
+void Session::hand_over() {
+    const std::string next = machine_->env.next; const auto args = machine_->env.next_args;
+    std::scoped_lock g(lock_, sound_lock_); std::string printed = machine_->env.output; machine_.reset(); // (the old one goes first: there's only room for one)
+    machine_ = std::make_unique<Machine>(data_); machine_->kernel.real_time = true; machine_->env.echo = false; machine_->env.output = printed;
+    answers_.clear(); dialog_ = {}; last_vblank_ = second_ = flips_ = 0; paced_at_ = idle_then_ = 0; stuck_flips_ = 0; stuck_ = 0; missing_.clear();
+    machine_->load(path_, next, args); machine_->kernel.each_round = [this] { return round(); };
+}
 void Session::run() {
     std::string end; State s = State::Failed;
     try {
         if (on_work) on_work(0);
-        machine_->run();
+        for (machine_->run(); machine_->kernel.stop == Kernel::Stop::Exit && !machine_->env.next.empty(); machine_->run()) hand_over();
         auto& k = machine_->kernel;
         switch (k.stop) {
         case Kernel::Stop::Exit: s = State::Ended; end = k.exit_code ? fmt("It finished, with code %d.", int(k.exit_code)) : "It finished."; break;
@@ -104,7 +113,7 @@ std::vector<std::string> Session::problems() {
 void Session::pause(bool on) { { std::lock_guard g(lock_); paused_ = on; } changed_.notify_all(); }
 void Session::buttons(u32 b, u8 lx, u8 ly, u8 rx, u8 ry) { std::lock_guard g(lock_); input_.buttons = b; input_.lx = lx; input_.ly = ly; input_.rx = rx; input_.ry = ry; }
 void Session::touch(int panel, std::vector<Input::Touch> f) { std::lock_guard g(lock_); input_.touch[panel & 1] = std::move(f); }
-void Session::sound(float* out, u32 n) { machine_->env.mixer.pull(out, n); }
+void Session::sound(float* out, u32 n) { std::lock_guard g(sound_lock_); if (machine_) machine_->env.mixer.pull(out, n); else std::fill(out, out + n * 2, 0.f); }
 bool Session::next_frame(Frame& out, int wait) {
     std::unique_lock g(lock_);
     drawn_.wait_for(g, std::chrono::milliseconds(wait), [&] { return fresh_ || quit_; });
