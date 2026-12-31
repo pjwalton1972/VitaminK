@@ -79,7 +79,7 @@ void look_at(Piece& p) {
 std::map<std::string, std::string> sfo_of(const fs::path& p) { try { return parse_sfo(read_file(p.string())); } catch (const std::exception&) { return {}; } }
 
 // Works out which game each piece belongs to, and where in it.
-struct Plan { std::string id; bool several = false, unsure = false, extras = false; };
+struct Plan { std::string id; bool several = false, unsure = false; };
 Plan sort_out(std::vector<Piece>& all, const std::string& hint, const std::string& given) {
     Plan plan; std::set<std::string> ids; std::map<std::string, std::string> roots; // a folder with a program or a description in it -> "app" or "patch"
     std::map<std::string, std::string> root_id;
@@ -91,7 +91,7 @@ Plan sort_out(std::vector<Piece>& all, const std::string& hint, const std::strin
     for (Piece& p : all) if (p.rel.empty()) for (size_t i = 0; i + 1 < p.at.size(); i++) if (is_id(p.at[i])) {
         std::string before = i ? lower(p.at[i - 1]) : ""; p.kind = before == "addcont" ? "addcont" : before.find("patch") != before.npos ? "patch" : "app"; size_t from = i + 1;
         if (from + 1 < p.at.size() && upper(p.at[from]) == upper(p.at[i])) from++; // (one inside another of the same name)
-        p.rel = join(p.at, from); ids.insert(upper(p.at[i])); if (p.kind == "addcont") plan.extras = true; break; }
+        p.rel = join(p.at, from); ids.insert(upper(p.at[i])); break; }
     for (Piece& p : all) if (p.rel.empty()) {
         std::string l = lower(join(p.at)); size_t cut = 0; bool sfo = false;
         if (lower(p.at.back()) == "eboot.bin") cut = 1; else if (l == "sce_sys/param.sfo" || ends(l, "/sce_sys/param.sfo")) cut = 2, sfo = true; else if (p.at.size() > 1 && lower(p.at[p.at.size() - 2]) == "sce_module") cut = 2;
@@ -159,17 +159,15 @@ Added add_game(const std::string& from, const std::string& data, const std::stri
             // Where a folder's data is still locked, so is all the rest of it, whether or not we can tell by looking
             std::map<std::string, std::array<size_t, 2>> data_state; for (auto& p : all) if (!p.program && p.state) data_state[p.kind][p.state == Piece::Locked]++;
             moved = false; fs::remove(home / "fetched.txt", e); e.clear(); std::vector<std::string> lost; std::set<std::string> want = wanted(home, r.id); size_t added = 0; bool data_shut = false;
-            for (auto& p : all) { if (p.program || p.kind == "addcont") continue; auto s = data_state[p.kind]; const auto& a = data_state["app"]; if (p.state == Piece::Locked || (s[1] && !s[0]) || (!s[1] && !s[0] && a[1] && !a[0])) { p.state = Piece::Locked; data_shut = true; } }
+            for (auto& p : all) { if (p.program) continue; auto s = data_state[p.kind]; const auto& a = data_state["app"]; if (p.state == Piece::Locked || (s[1] && !s[0]) || (!s[1] && !s[0] && a[1] && !a[0])) { p.state = Piece::Locked; data_shut = true; } }
             for (auto& p : all) {
-                if (p.kind == "addcont") continue;
-                const fs::path to = home / p.kind / r.id / p.rel; if (p.state == Piece::Locked) { if (std::error_code y; p.program && lower(p.rel) != "sce_sys/about/right.suprx" && !fs::exists(to, y)) want.insert(p.kind + "/" + p.rel); continue; }
+                const fs::path to = (p.kind == "addcont" ? home / "ux0/addcont" : home / p.kind) / r.id / p.rel; if (p.state == Piece::Locked) { if (std::error_code y; p.program && lower(p.rel) != "sce_sys/about/right.suprx" && !fs::exists(to, y)) want.insert(p.kind + "/" + p.rel); continue; }
                 std::error_code x; fs::create_directories(to.parent_path(), x); x.clear(); fs::rename(p.file, to, x); if (x) lost.push_back(p.rel); else added++;
             }
             if (added) say(added == 1 ? "1 file was added." : std::to_string(added) + " files were added.");
             if (data_shut) say("Its data files are still encrypted, so they were left out. On the Vita, they have to be copied from VitaShell's \"Open decrypted\", not straight out of the game's folder.");
             keep_wanted(home, r.id, want);
             if (!lost.empty()) say("Couldn't be put in place: " + names(lost) + ".");
-            if (plan.extras) say("Its extra content (addcont) was left out, as VitaminK can't use that yet.");
             clear();
         }
         // Is it all there? Loading it, without running it, tells.

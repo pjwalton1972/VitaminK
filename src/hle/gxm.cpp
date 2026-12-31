@@ -522,6 +522,9 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmProgramGetParameterCount", +[](Env& e, u32 p) { return e.mem.read<u32>(p + 0x24); });
     h.add(X, "sceGxmProgramGetParameter", +[](Env& e, u32 p, u32 i) { return i < e.mem.read<u32>(p + 0x24) ? param_at(e, p, i) : 0u; });
     h.add(X, "sceGxmProgramFindParameterByName", find_param);
+    h.add(X, "sceGxmProgramFindParameterBySemantic _sceGxmProgramFindParameterBySemantic", +[](Env& e, u32 prog, u32 what, u32 index) {
+        for (u32 i = 0, n = e.mem.read<u32>(prog + 0x24); i < n; i++) if (u32 p = param_at(e, prog, i); e.mem.read<u8>(p + 6) == what && (e.mem.read<u8>(p + 7) & 15) == index) return p;
+        return 0u; });
     h.add(X, "sceGxmProgramParameterGetIndex", +[](Env& e, u32 prog, u32 p) { return (p - param_at(e, prog, 0)) / 16; });
     h.add(X, "sceGxmProgramParameterGetCategory", +[](Env& e, u32 p) { return param_flags(e, p) & 15; });
     h.add(X, "sceGxmProgramParameterIsRegFormat", +[](Env& e, u32, u32 p) -> u32 { const u32 t = param_flags(e, p) >> 4 & 15; return t >= 3 && t <= 8; }); // whether it takes the vertices' registers just as they are. (Programs then ask for format 10.)

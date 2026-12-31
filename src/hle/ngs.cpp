@@ -5,6 +5,7 @@
 // from how a game fills them in.
 #include "hle.h"
 #include "compressor.h"
+#include "echo.h"
 #include "filter.h"
 #include "libatrac9.h"
 #include <algorithm>
@@ -89,7 +90,7 @@ struct Patch { u32 handle = 0; Voice* from = nullptr; u32 output = 0, slot = 0; 
 struct Rack;
 struct Voice {
     u32 handle = 0, rack = 0; Kind kind = Other; int channels = 2; bool active = false, paused = false, key_off = false; u32 updates = 0, finished = 0, finished_user = 0;
-    Module modules[MODULES]; Player player; Room room; Compressor squash; Filter bands[4], filter; std::vector<std::vector<Patch*>> outputs; std::vector<Patch*> inputs;
+    Module modules[MODULES]; Player player; Room room; Compressor squash; Echo echo[2]; Filter bands[4], filter; std::vector<std::vector<Patch*>> outputs; std::vector<Patch*> inputs;
     Grain sound{}; u64 made = 0; bool making = false;
     u32 params(u32 m) const { return handle + 0x40 + m * MODULE_ROOM; }
 };
@@ -228,10 +229,10 @@ void make(Env& e, Voice& v, u64 count, int n) {
             const u32 q = v.params(part) + 8; auto f = [&](u32 i) { return e.mem.read<float>(q + i * 4); };
             v.squash.run({f(0), f(1), f(2), f(3), f(4), f(7), e.mem.read<u32>(q + 20) != 0, e.mem.read<u32>(q + 24) != 0}, sum.data(), aside ? key.data() : sum.data(), n);
         }
-        // Echoes: 128 bytes for each channel, with how much of the plain sound and of the echoes, then four echoes of 28 bytes. Only the plain sound's done yet.
+        // Echoes: 128 bytes for each channel, with how much of the plain sound and of the echoes, then four echoes of 28 bytes.
         if (v.kind == Other && v.modules[1].id == ECHO_PARAMS && v.modules[1].bypass != 2) for (u32 c = 0; c < 2; c++) {
-            const float dry = e.mem.read<float>(v.params(1) + 8 + c * 128), wet = e.mem.read<float>(v.params(1) + 12 + c * 128); if (wet != 0) e.problem("sound: echoes aren't done yet, so they're left out");
-            for (int i = 0; i < n; i++) sum[size_t(i * 2) + c] *= dry;
+            const u32 q = v.params(1) + 8 + c * 128; auto f = [&](u32 i) { return e.mem.read<float>(q + i * 4); }; Echo::Tap taps[4]; for (u32 k = 0; k < 4; k++) taps[k] = {f(2 + k * 7), f(3 + k * 7), f(4 + k * 7), f(6 + k * 7)};
+            v.echo[c].run(taps, f(0), f(1), sum.data() + c, n);
         }
         if (v.kind == Equal || v.kind == Distort) colour(e, v, sum, n);
         v.sound = sum;
@@ -271,7 +272,7 @@ void note_cut(Env& e, Voice& v) {
     u32 p = v.params(player_of(v)), b = p + 8 + u32(v.player.buffer & 3) * 12, bytes = e.mem.read<u32>(b + 4); if (e.mem.read<i16>(b + 8) || !e.mem.read<u8>(p + 79) || bytes < 20000 || v.player.at >= bytes) return;
     const float each = 16.f * float(std::clamp<int>(e.mem.read<u8>(p + 76), 1, 2)) * e.mem.read<float>(p + 56) / 28; if (each > 0) logf(Log::Info, "sound: the program stopped one after %.1f of its %.1f seconds", double(float(v.player.at) / each), double(float(bytes) / each));
 }
-void stop(Voice& v) { v.active = v.paused = v.key_off = false; v.player.reset(); v.squash = {}; for (Filter& f : v.bands) f = {}; v.filter = {}; }
+void stop(Voice& v) { v.active = v.paused = v.key_off = false; v.player.reset(); v.squash = {}; for (Echo& x : v.echo) x = {}; for (Filter& f : v.bands) f = {}; v.filter = {}; }
 
 u32 rack_size(Env& e, u32 d) { return RACK_ROOM + e.mem.read<u32>(d + 4) * VOICE_ROOM; }
 bool good_rack(Env& e, u32 d) { i32 n = e.mem.read<i32>(d + 4), c = e.mem.read<i32>(d + 8); return (e.mem.read<u32>(d) & 0xFFFF0000) == DEFINITION && n > 0 && n <= 256 && c >= 1 && c <= 2; }
@@ -346,6 +347,7 @@ u32 state(Env& e, u32 h, u32 m, u32 out, u32 size) {
     if (v->kind <= ScreamAtrac9 && m == player_of(*v) && size >= 24) { // how far it's got: place in the buffer, which buffer, bytes used, samples made; and those two again, ever
         const Player& s = v->player; const u32 q[6] = {s.at, u32(std::max(s.buffer, 0)), s.eaten, s.made, s.made, s.eaten}; std::memcpy(d, q, 24); return 0;
     }
+    if ((v->kind == Squash || v->kind == SquashByAnother) && v->modules[m].id == COMPRESSOR_PARAMS && size >= 16) { std::memcpy(d, v->squash.loudest, 8); std::memcpy(d + 8, v->squash.came, 8); return 0; } // how loud it is, left and right (programs draw meters with those), and, at a guess, how loud it was
     e.problem(fmt("sound: a program asked how part %u of a voice is getting on, and was told nothing", m)); return 0;
 }
 }
@@ -413,6 +415,16 @@ void register_ngs(Hle& h) {
     h.add(L, "sceNgsVoiceGetStateData", state);
     h.add(L, "sceNgsVoiceSetModuleCallback", +[](Env& e, u32 h, u32 m, u32 cb, u32 user) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (m >= MODULES) return BAD_PARAM; v->modules[m].callback = cb; v->modules[m].user = user; return 0; });
     // Which bytes of an ATRAC9 sound hold these samples, and how many samples around them aren't wanted. The top bit of the start asks for a frame before it.
+    // Ready-made settings for the reverb and the echoes. The Vita's own aren't known, so these are ours, as near as can be guessed.
+    h.add(L, "sceNgsModuleGetNumPresets", +[](Env& e, u32 s, u32 id, Ptr<u32> n) -> u32 { if (!ngs(e).systems.count(s)) return BAD_HANDLE; if (!n) return BAD_PARAM; id &= 0xFFFF; n.write(e, id == REVERB_PARAMS ? u32(std::size(READY_ROOMS)) : id == ECHO_PARAMS ? u32(std::size(READY_ECHOES)) : 0); return 0; });
+    h.add(L, "sceNgsModuleGetPreset", +[](Env& e, u32 s, u32 id, u32 i, Ptr<u32> room) -> u32 {
+        if (!ngs(e).systems.count(s)) return BAD_HANDLE;
+        id &= 0xFFFF; if (!room || !room.read(e) || (id != REVERB_PARAMS && id != ECHO_PARAMS) || i >= (id == REVERB_PARAMS ? std::size(READY_ROOMS) : std::size(READY_ECHOES))) return BAD_PARAM;
+        const u32 n = id == REVERB_PARAMS ? 76 : 128; if (room.read(e, 1) < n) return BAD_SIZE;
+        const u32 at = room.read(e); std::memset(e.mem.host(at, n), 0, n); e.mem.write<u32>(at, 0x01010000 | id); e.mem.write<u32>(at + 4, n); auto put = [&](u32 k, float v) { e.mem.write<float>(at + 8 + k * 4, v); };
+        if (id == REVERB_PARAMS) { for (u32 k = 0; k < 8; k++) put(k, READY_ROOMS[i][k]); put(8, 100); put(9, 100); put(10, 5000); put(16, 0); }
+        else { const ReadyEcho& x = READY_ECHOES[i]; put(0, x.dry); put(1, x.wet); for (u32 k = 0; k < 4; k++) { put(6 + k * 7, 23500); if (k < 2 && x.taps[k].ms > 0) { put(2 + k * 7, x.taps[k].ms); put(3 + k * 7, x.taps[k].level); put(4 + k * 7, x.taps[k].back); put(6 + k * 7, x.taps[k].cut); } } }
+        return 0; });
     h.add(L, "sceNgsAT9GetSectionDetails", +[](Env& e, u32 start, i32 count, u32 config, Ptr<u32> out) -> u32 {
         if (!out) return BAD_PARAM;
         for (u32 i = 0; i < 4; i++) out.write(e, 0, i);

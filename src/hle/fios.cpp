@@ -21,6 +21,12 @@ bool within(const std::string& path, const std::string& folder, std::string& res
     rest = path.substr(folder.size()); if (rest.empty() || folder.empty() || folder.back() == ':') return true;
     return rest[0] == '/';
 }
+u32 info(Env& e, u32 pid, u32 id, u32 p) {
+    auto it = all(e).find(id); if (it == all(e).end()) return NOT_FOUND;
+    auto& o = it->second; u8* d = e.mem.host(p, SIZE); std::memset(d, 0, SIZE); d[0] = o.type; d[1] = o.order;
+    e.mem.write<u16>(p + 2, u16(o.dst.size())); e.mem.write<u16>(p + 4, u16(o.src.size())); e.mem.write<u32>(p + 8, pid); e.mem.write<u32>(p + 12, id);
+    std::memcpy(d + DST, o.dst.data(), o.dst.size()); std::memcpy(d + SRC, o.src.data(), o.src.size()); return 0;
+}
 u32 resolve(Env& e, bool writing, const std::string& in, u32 out, u32 room, u32 low, u32 high) {
     std::vector<const Overlay*> list; for (auto& [id, o] : all(e)) if (o.order >= low && o.order <= high) list.push_back(&o);
     std::stable_sort(list.begin(), list.end(), [](auto* a, auto* b) { return a->order < b->order; });
@@ -43,11 +49,13 @@ void register_fios(Hle& h) {
     both("AddForProcess", +[](Env& e, u32, u32 p, Ptr<u32> id) { u32 n = K.new_uid(); all(e)[n] = take(e, p); if (id) id.write(e, n); return 0u; });
     both("ModifyForProcess", +[](Env& e, u32, u32 id, u32 p) -> u32 { if (!all(e).count(id)) return NOT_FOUND; all(e)[id] = take(e, p); return 0; });
     both("RemoveForProcess", +[](Env& e, u32, u32 id) { return all(e).erase(id) ? 0u : NOT_FOUND; });
-    both("GetInfoForProcess", +[](Env& e, u32 pid, u32 id, u32 p) -> u32 {
-        auto it = all(e).find(id); if (it == all(e).end()) return NOT_FOUND;
-        auto& o = it->second; u8* d = e.mem.host(p, SIZE); std::memset(d, 0, SIZE); d[0] = o.type; d[1] = o.order;
-        e.mem.write<u16>(p + 2, u16(o.dst.size())); e.mem.write<u16>(p + 4, u16(o.src.size())); e.mem.write<u32>(p + 8, pid); e.mem.write<u32>(p + 12, id);
-        std::memcpy(d + DST, o.dst.data(), o.dst.size()); std::memcpy(d + SRC, o.src.data(), o.src.size()); return 0; });
+    both("GetInfoForProcess", info);
+    h.add(V, "_sceFiosKernelOverlayAdd", +[](Env& e, u32 p, Ptr<u32> id) { u32 n = K.new_uid(); all(e)[n] = take(e, p); if (id) id.write(e, n); return 0u; });
+    h.add(V, "_sceFiosKernelOverlayModify", +[](Env& e, u32 id, u32 p) -> u32 { if (!all(e).count(id)) return NOT_FOUND; all(e)[id] = take(e, p); return 0; });
+    h.add(V, "_sceFiosKernelOverlayRemove", +[](Env& e, u32 id) { return all(e).erase(id) ? 0u : NOT_FOUND; });
+    h.add(V, "_sceFiosKernelOverlayGetInfo", +[](Env& e, u32 id, u32 p) { return info(e, 0, id, p); });
+    // Folders seen through the overlays: a Vita says itself that these aren't done.
+    h.add(V, "_sceFiosKernelOverlayDHOpenSync _sceFiosKernelOverlayDHCloseSync _sceFiosKernelOverlayDHReadSync _sceFiosKernelOverlayDHStatSync _sceFiosKernelOverlayDHSyncSync _sceFiosKernelOverlayDHChstatSync", +[](Env&, u32) { return 0x8001005Fu; });
     h.add(U, "sceFiosOverlayGetList02", +[](Env& e, u32, u32 low, u32 high, Ptr<u32> ids, u32 room, Ptr<u32> n) {
         u32 k = 0; for (auto& [id, o] : all(e)) if (o.order >= (low & 255) && o.order <= (high & 255)) { if (ids && k < room) ids.write(e, id, k); k++; }
         if (n) n.write(e, k);

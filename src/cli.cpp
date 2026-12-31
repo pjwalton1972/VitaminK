@@ -52,18 +52,20 @@ static int usage() {
         "  --press T:BITS   hold these buttons (hex) from T seconds; repeatable\n"
         "  --touch T:X,Y    hold a finger on the front panel from T seconds, or with -1,-1 lift it; repeatable\n"
         "  --stick T:X,Y    push the left stick from T seconds: 0 to 255 each way, 128 in the middle; repeatable\n"
+        "  --look T:X,Y     the same for the right stick; --back T:X,Y, a finger on the back panel; --tilt T:X,Y,Z, which way is down (0,0,-1 lying flat)\n"
         "  --type TEXT      answer the keyboard with this; repeatable, used in turn (otherwise it's cancelled)\n"
         "  --answer N       answer message boxes with button N, counting from 1; repeatable (otherwise the first)\n"
         "  --wav F          save the sound\n"
         "  --real-time      use the real clock instead of simulated time\n"
         "  --play           run as the app does, in real time, and report the speed each second\n"
         "  --ours           use our own libraries even where Sony's have been brought in\n"
+        "  --program F      start this program of the game's, rather than eboot.bin\n"
         "  --info           list the program's imports and stop\n"
         "  -v, -vv          say more\n");
     return 2;
 }
 int main(int argc, char** argv) try {
-    std::string path, shot, data, wav, import, adding, game, vita; double every = 0, seconds = 60; std::vector<std::string> typed; std::vector<int> answers; bool info = false, ours = false, real = false, play = false;
+    std::string first = "eboot.bin", path, shot, data, wav, import, adding, game, vita; double every = 0, seconds = 60; std::vector<std::string> typed; std::vector<int> answers; bool info = false, ours = false, real = false, play = false;
     std::multimap<double, std::function<void(Input&)>> script;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i]; auto val = [&]() -> std::string { if (i + 1 >= argc) throw Error(a + " needs a value"); return argv[++i]; };
@@ -78,13 +80,16 @@ int main(int argc, char** argv) try {
         else if (a == "--game") game = val();
         else if (a == "--press") { std::string v = val(); u32 b = u32(std::stoul(v.substr(v.find(':') + 1), nullptr, 16)); script.emplace(std::stod(v), [b](Input& i) { i.buttons = b; }); }
         else if (a == "--touch") { double t; int x, y; if (sscanf(val().c_str(), "%lf:%d,%d", &t, &x, &y) != 3) return usage(); script.emplace(t, [x, y](Input& i) { i.touch[0].clear(); if (x >= 0) i.touch[0] = {{0, i16(x), i16(y)}}; }); }
+        else if (a == "--back") { double t; int x, y; if (sscanf(val().c_str(), "%lf:%d,%d", &t, &x, &y) != 3) return usage(); script.emplace(t, [x, y](Input& i) { i.touch[1].clear(); if (x >= 0) i.touch[1] = {{0, i16(x), i16(y)}}; }); }
+        else if (a == "--look") { double t; int x, y; if (sscanf(val().c_str(), "%lf:%d,%d", &t, &x, &y) != 3) return usage(); script.emplace(t, [x, y](Input& i) { i.rx = u8(x); i.ry = u8(y); }); }
+        else if (a == "--tilt") { double t; float x, y, z; if (sscanf(val().c_str(), "%lf:%f,%f,%f", &t, &x, &y, &z) != 4) return usage(); script.emplace(t, [x, y, z](Input& i) { i.accel[0] = x; i.accel[1] = y; i.accel[2] = z; }); }
         else if (a == "--stick") { double t; int x, y; if (sscanf(val().c_str(), "%lf:%d,%d", &t, &x, &y) != 3) return usage(); script.emplace(t, [x, y](Input& i) { i.lx = u8(x); i.ly = u8(y); }); }
         else if (a == "--type") typed.push_back(val());
         else if (a == "--answer") answers.push_back(std::stoi(val()));
         else if (a == "--real-time") real = true;
         else if (a == "--play") play = true;
         else if (a == "--ours") ours = true;
-        else if (a == "--info") info = true;
+        else if (a == "--info") info = true; else if (a == "--program") first = val();
         else if (a == "-v") g_log_level = Log::Info;
         else if (a == "-vv") g_log_level = Log::Trace;
         else if (a[0] == '-') return usage();
@@ -109,7 +114,7 @@ int main(int argc, char** argv) try {
         if (!shot.empty()) if (FILE* o = fopen(shot.c_str(), "wb")) { fprintf(o, "P6 %u %u 255\n", last.width, last.height); for (u32 p : last.pixels) { const u8 c[3] = {u8(p), u8(p >> 8), u8(p >> 16)}; fwrite(c, 1, 3, o); } fclose(o); } // (a .ppm)
         return 0;
     }
-    std::string program = "eboot.bin"; std::vector<std::string> args; std::vector<i16> sound; double before = 0, next_shot = every; // (one program can hand over to another)
+    std::string program = first; std::vector<std::string> args; std::vector<i16> sound; double before = 0, next_shot = every; // (one program can hand over to another)
 again:
     auto mp = std::make_unique<Machine>(data); Machine& m = *mp;
     m.kernel.real_time = real;

@@ -136,6 +136,7 @@ void register_dialogs(Hle& h) {
     for (const char* n : {"Saturation", "Brightness", "Contrast", "Sharpness", "Reverse", "Effect", "EV", "Zoom", "AntiFlicker", "ISO", "Gain", "WhiteBalance", "Backlight", "Nightmode", "ExposureCeiling", "AutoControlHold", "ImageQuality", "NoiseReduction", "SharpnessOff"})
         h.add(P, (std::string("sceCameraGet") + n + " sceCameraSet" + n).c_str(), +[](Env&) { return 0x802E0004u; });
     h.add(P, "sceCameraOpen", +[](Env&) { return 0x802E0010u; });
+    h.add(P, "sceCameraGetDeviceLocation", +[](Env&, u32, u32) { return 0x802E0004u; });
     h.add(P, "sceCameraClose sceCameraStart sceCameraStop sceCameraRead", +[](Env&) { return 0x802E0004u; });
     h.add(P, "sceCameraIsActive", +[](Env&) { return 0u; });
 

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Built with vitasdk, separately from the emulator.
+cmake_minimum_required(VERSION 3.16)
+if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+  set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "")
+endif()
+project(services C CXX)
+include("${VITASDK}/share/vita.cmake" REQUIRED)
+add_executable(services main.cpp)
+target_link_libraries(services SceAppUtil_stub SceTouch_stub SceLibKernel_stub)
+vita_create_self(eboot.bin services)
+add_executable(library library/main.c)
+target_link_libraries(library SceLibKernel_stub SceKernelThreadMgr_stub gcc)
+target_link_options(library PRIVATE -nostdlib)
+vita_create_self(library.suprx library CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/library/exports.yml)

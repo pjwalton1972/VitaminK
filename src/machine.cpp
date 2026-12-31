@@ -11,6 +11,12 @@ Machine::Machine(std::string data_dir) {
     cpu.on_svc = [this](u32 n) {
         if (n == Kernel::SVC_THREAD_RETURN) kernel.exit_current(cpu.regs()[0], false); else hle.call(n);
     };
+    env.load_module = [this](const std::string& path, std::vector<Module*>& before, u32& error) -> Module* {
+        std::shared_ptr<Vfs::File> file; if ((error = vfs.open(path, 1, file))) return nullptr;
+        Bytes d; if (file->f) { fseeko(file->f, 0, SEEK_END); d.resize(size_t(ftello(file->f))); fseeko(file->f, 0, SEEK_SET); if (fread(d.data(), 1, d.size(), file->f) != d.size()) { error = 0x80010005; return nullptr; } } else d = file->bytes;
+        try { Module& m = linker.load(parse_executable(d)); bring_own(m, before); for (Module* x : before) linker.link(*x); linker.link(m); logf(Log::Info, "loaded %s, from %s", m.name.c_str(), path.c_str()); return &m; }
+        catch (const std::exception& x) { env.problem("A library couldn't be loaded, " + path + ": " + x.what() + "."); error = 0x8002D01E; return nullptr; }
+    };
     cpu.on_fault = [this](u32 pc, const std::string& what) { kernel.fault(what, pc); };
 }
 // Sony's own module for a library, if it's there with all that it needs. The rest is ours.

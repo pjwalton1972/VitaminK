@@ -100,6 +100,16 @@ void register_system(Hle& h) {
     h.add(L, "__stack_chk_fail", +[](Env&) -> u32 { throw Error("the program has written over its own stack"); });
     h.add(L, "__sce_aeabi_idiv0 __sce_aeabi_ldiv0", +[](Env& e) { return e.cpu.regs()[0]; });
     h.add(L, "sceKernelCallModuleExit", +[](Env&) { return 0u; });
+    // A library that the program loads as it goes. It's started on a thread of its own, after any that it needs, and the program waits for that.
+    h.add(L, "sceKernelLoadStartModule", +[](Env& e, Str path, u32 size, u32 args, u32, u32, Ptr<u32> status) -> u32 {
+        std::vector<Module*> before; u32 error = 0; Module* m = e.load_module ? e.load_module(path.get(e), before, error) : nullptr; if (!m) return error ? error : 0x80010002;
+        const u32 uid = m->uid = K.new_uid(); auto done = std::make_shared<bool>(false); if (status) status.write(e, 0);
+        std::function<void()> next = [&k = K, uid, done] { *done = true; k.wake(uid); };
+        before.insert(before.begin(), m); // (the last of them is started first)
+        for (Module* x : before) if (x->start) next = [&e, x, next, own = x == m, size, args] { u32 bad = 0; Thread* t = K.create_thread(x->name, x->start, 160, 0x10000, 0, 0, bad); if (!t) { next(); return; } t->delete_on_exit = true; t->then = next; K.start_thread(*t, own ? size : 0, own ? args : 0); };
+        next(); if (!*done) K.wait(uid, [done, uid](u32& r) { r = uid; return *done; });
+        return uid; });
+    h.add(L, "sceKernelStopUnloadModule", +[](Env&, u32, u32, u32, u32, u32, Ptr<u32>) { return 0u; }); // it stays where it is
     h.add(L, "sceKernelGetModuleInfoByAddr", +[](Env& e, u32 a, Ptr<u32> o) -> u32 {
         for (auto& m : K.linker.modules) for (auto& s : m->segs) if (a - s.base < s.size) {
             if (!o) return err::ILLEGAL_SIZE;
@@ -112,6 +122,7 @@ void register_system(Hle& h) {
         return 0x8002D081; });
     h.add("SceDbg", "sceDbgAssertionHandler", +[](Env& e, Str file, u32 line, u32, Str component, Str text, Args a) { e.print(fmt("%s:%u: %s: %s\n", file.get(e).c_str(), line, component.get(e).c_str(), guest_format(e, text.get(e), a).c_str())); return 0u; });
     h.add("SceCoredump", "sceCoredumpRegisterCoredumpHandler sceCoredumpUnregisterCoredumpHandler", +[](Env&) { return 0u; }); // there are no reports of crashes to add to
+    h.add("SceCoredumpNounlink", "sceCoredumpWriteUserData", +[](Env&, u32, u32) { return 0u; });
     h.add("SceAppMgr", "sceAppMgrIsGameProgram", +[](Env&) { return 1u; });
     h.add("49f67fcf", "d7f0f610 f9c0f5da", +[](Env&, u32, u32, u32) { return 0u; }); // libult tells the debugger about its objects
     h.add("SceUlobjMgr", "_sceUlobjMgrRegisterLibultProtocolRevision", +[](Env&, u32) { return 0u; });

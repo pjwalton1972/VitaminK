@@ -1,0 +1,12 @@
+language 0
+enter 0
+name 0 1
+extra content 0
+content that isn't there 1
+in it: TESTCONTENT00001
+it says hello there
+safe memory 32 32 kept apart
+too far 1
+library 1 status 0 told 1234
+no such library 1
+touch 1

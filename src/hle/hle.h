@@ -42,6 +42,10 @@ struct Env {
     bool echo = true;
     std::shared_ptr<Gxm> gxm; std::shared_ptr<void> gestures, net, fonts, overlays, ngs, saves, trophies, films, reels, fibers;
     Dialog dialog; std::function<void(const Dialog&)> on_dialog;
+    int language = -1;                 // as SceSystemParam counts them, or -1 to go by where the game's from
+    char region() const { const char c = vfs.title_id.size() == 9 && !vfs.title_id.compare(0, 3, "PCS") ? vfs.title_id[3] : 'B'; return c == 'C' || c == 'G' ? 'J' : c == 'A' || c == 'E' ? 'U' : c == 'D' || c == 'H' ? 'A' : 'E'; } // Japan, America, the rest of Asia, or Europe
+    u32 speaks() const { const char r = region(); return language >= 0 ? u32(language) : r == 'J' ? 0 : r == 'U' ? 1 : r == 'A' ? 10 : 18; }
+    std::function<Module*(const std::string& path, std::vector<Module*>& before, u32& error)> load_module; // a library, while the program's running, and any that it needs first
     std::string open_page;             // a web address the program wants shown
     std::map<std::string, u64> problems; // things that couldn't be done properly, for people to read
     std::mutex problem_lock;             // (drawing has a thread of its own)
@@ -118,4 +122,4 @@ private:
 std::string guest_format(Env& e, const std::string& f, Args a); // printf, reading guest arguments
 
 void register_reels(Hle&); void register_pictures(Hle&); void register_threads(Hle&); void register_system(Hle&); void register_io(Hle&); void register_devices(Hle&); void register_rtc(Hle&); void register_http(Hle&); void register_fios(Hle&); void register_ngs(Hle&); void register_saves(Hle&); void register_np(Hle&); void register_films(Hle&); void register_gestures(Hle&); void register_fibers(Hle&);
-void register_audio(Hle&); void register_services(Hle&); void register_gxm(Hle&); void register_dialogs(Hle&); void register_net(Hle&); void register_fonts(Hle&);
+void register_online(Hle&); void register_audio(Hle&); void register_services(Hle&); void register_gxm(Hle&); void register_dialogs(Hle&); void register_net(Hle&); void register_fonts(Hle&);

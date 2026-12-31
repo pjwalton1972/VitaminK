@@ -46,6 +46,7 @@ Vfs::Where Vfs::resolve(const std::string& path) const {
     static const char* devs[] = {"ux0", "ur0", "uma0", "imc0", "savedata0", "cache0", "sa0", "vs0"};
     for (auto d : devs) if (w.dev == d) { w.ok = !data.empty(); w.host = w.rel.empty() ? data / w.dev : data / w.dev / w.rel; }
     if (w.ok && w.dev == "savedata0" && !folders.empty()) { fs::path own = data / "ux0/user/00/savedata" / title_id; std::error_code ec; fs::create_directories(own, ec); w.host = w.rel.empty() ? own : own / w.rel; return w; } // where the Vita keeps a game's own
+    if (w.dev == "addcont0" && !data.empty()) { const fs::path own = data / "ux0/addcont" / title_id; std::error_code ec; w.ok = fs::is_directory(own, ec); w.host = w.rel.empty() ? own : own / w.rel; w.system = true; return w; } // what's been bought separately, if there's any
     w.system = w.dev == "sa0" || w.dev == "vs0";
     std::error_code ec;
     if (w.ok && w.dev == "ux0") fs::create_directories(data / "ux0/data", ec); // every Vita has one

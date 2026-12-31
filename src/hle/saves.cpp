@@ -44,6 +44,8 @@ u32 save(Env& e, Ptr<u32> slot, u32 files, u32 n, u32, Ptr<u32> need) {
     if (slot && slot.read(e, 1)) write_slot(e, slot.read(e), slot.read(e, 1), u32((total + 1023) / 1024));
     return 0;
 }
+constexpr const char* SAFE = "savedata0:sce_sys/safemem.dat";
+Bytes safe(Env& e) { Bytes d; auto w = e.vfs.resolve(SAFE); std::error_code ec; if (w.ok && fs::exists(w.host, ec)) d = read_file(w.host.string()); d.resize(0x10000); return d; }
 u32 remove(Env& e, Ptr<u32> slot, u32 files, u32 n, u32) {
     if (n > 64) return BAD_PARAM;
     std::error_code ec;
@@ -139,8 +141,15 @@ void register_saves(Hle& h) {
     h.add(U, "sceAppUtilSaveDataSlotSetParam", +[](Env& e, u32 id, u32 p, u32) -> u32 { if (!p) return BAD_PARAM; Bytes d; if (!read_slot(e, id, d)) return NO_SLOT; write_slot(e, id, p, 0); return 0; });
     h.add(U, "sceAppUtilSaveDataSlotCreate", +[](Env& e, u32 id, u32 p, u32) -> u32 { if (!p) return BAD_PARAM; Bytes d; if (read_slot(e, id, d)) return SLOT_EXISTS; write_slot(e, id, p, 0); return 0; });
     h.add(U, "sceAppUtilSaveDataSlotDelete", +[](Env& e, u32 id, u32) -> u32 { std::error_code ec; return fs::remove(slot_file(e, id), ec) ? 0 : u32(NO_SLOT); });
-    // Things that were bought separately aren't looked for yet, and there's no shop.
-    h.add(U, "sceAppUtilDrmOpen", +[](Env&, u32, u32) { return u32(NO_PACK); }); h.add(U, "sceAppUtilDrmClose sceAppUtilStoreBrowse", +[](Env&, u32, u32) { return 0u; });
+    // Things that were bought separately: a folder for each, in addcont0:. There's no shop.
+    h.add(U, "sceAppUtilDrmOpen", +[](Env& e, u32 name, u32) -> u32 { FileInfo i; return name && !e.vfs.stat("addcont0:" + e.mem.cstr(name, 16), i) && i.dir ? 0 : u32(NO_PACK); });
+    h.add(U, "sceAppUtilAddcontMount", +[](Env& e, u32, u32) -> u32 { FileInfo i; return e.vfs.stat("addcont0:", i) ? u32(NO_PACK) : 0; }); h.add(U, "sceAppUtilAddcontUmount", +[](Env&, u32) { return 0u; });
+    // Another game's saves, which these ask for by its name. (How isn't known, so there are never any.)
+    h.add(U, "sceAppUtilSaveDataMount", +[](Env&, u32, u32) { return u32(NO_SLOT); }); h.add(U, "sceAppUtilSaveDataUmount", +[](Env&, u32) { return 0u; });
+    // 64 KB that's kept apart from the saves
+    h.add(U, "sceAppUtilSaveSafeMemory", +[](Env& e, u32 p, u32 n, u64 at) -> u32 { if (!p || at > 0x10000 || n > 0x10000 - at) return BAD_PARAM; Bytes d = safe(e); std::memcpy(d.data() + at, e.mem.host(p, n), n); auto w = e.vfs.resolve(SAFE); std::error_code ec; fs::create_directories(w.host.parent_path(), ec); FILE* f = w.ok ? fopen(w.host.c_str(), "wb") : nullptr; if (!f) return 0x80010005; const bool ok = fwrite(d.data(), 1, d.size(), f) == d.size(); return !fclose(f) && ok ? n : 0x80010005; });
+    h.add(U, "sceAppUtilLoadSafeMemory", +[](Env& e, u32 p, u32 n, u64 at) -> u32 { if (!p || at > 0x10000 || n > 0x10000 - at) return BAD_PARAM; Bytes d = safe(e); std::memcpy(e.mem.host(p, n), d.data() + at, n); return n; });
+    h.add(U, "sceAppUtilDrmClose sceAppUtilStoreBrowse", +[](Env&, u32, u32) { return 0u; });
 
     h.add(C, "sceSaveDataDialogInit", init); h.add(C, "sceSaveDataDialogContinue", go_on); h.add(C, "sceSaveDataDialogFinish", finish); h.add(C, "sceSaveDataDialogGetResult", result);
     h.add(C, "sceSaveDataDialogGetStatus", +[](Env& e) { Save& s = state(e); return s.finished ? 2u : s.open ? 1u : 0u; });

@@ -17,11 +17,17 @@ void register_services(Hle& h) {
     h.add(U, "sceAppUtilInit sceAppUtilShutdown", +[](Env&) { return 0u; });
     h.add(U, "sceAppUtilSystemParamGetInt", +[](Env& e, u32 id, Ptr<u32> v) -> u32 {
         switch (id) {
-        case 1: v.write(e, 18); return 0;                              // language: British English
-        case 2: v.write(e, 1); return 0;                               // X is Enter
-        case 4: v.write(e, 1); return 0; case 5: v.write(e, 1); return 0; // day-month-year, 24-hour
+        // As a Vita from where the game was sold would have them.
+        case 1: v.write(e, e.speaks()); return 0;                      // language
+        case 2: v.write(e, e.region() == 'J' || e.region() == 'A' ? 0 : 1); return 0; // which button is Enter: O in Asia, X everywhere else
+        case 4: v.write(e, e.region() == 'U' ? 2 : e.region() == 'E' ? 1 : 0); return 0; case 5: v.write(e, e.region() != 'U'); return 0; // month, day or year first; 24-hour
         case 6: v.write(e, 0); return 0; case 7: v.write(e, 0); return 0; // time zone, summer time
         default: return 0x80100600; } });
+    h.add(U, "sceAppUtilSystemParamGetString", +[](Env& e, u32 id, u32 p, u32 n) -> u32 { static const char NAME[] = "VitaminK"; if (id != 3 || !p || n < sizeof NAME) return 0x80100600; std::memcpy(e.mem.host(p, sizeof NAME), NAME, sizeof NAME); return 0; });
+    // Nothing starts the program in a special way, or changes the bar at the top of the screen.
+    h.add(U, "sceAppUtilReceiveAppEvent sceAppUtilAppEventParseLiveArea", +[](Env&, u32, u32) { return 0x80100600u; });
+    h.add("SceAppMgr", "sceAppMgrSetInfobarState", +[](Env&, u32, u32, u32) { return 0u; });
+    h.add("cae9ace6", "023eaa62", +[](Env&) { return 0u; }); // (it has no name that's known, and nothing's been seen to call it)
     // Only system programs may ask this, and some libraries use it to tell whether they're in one.
     h.add("SceAppMgrUser", "sceAppMgrGetBudgetInfo", +[](Env&) { return 0x80800003u; });
     h.add("SceAppMgrUser", "_sceAppMgrGetAppState", +[](Env& e, u32 p, u32 n, u32) { if (!p || n < 12 || n > 0x80) return 0x80800003u; std::memset(e.mem.host(p, n), 0, n); return 0u; }); // nothing waiting, and nothing in front of it

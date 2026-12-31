@@ -74,7 +74,10 @@ void register_devices(Hle& h) {
         u32 r = pad(e, p, n, false);
         K.sleep_until(u64(double(vcount(e) + 1) * 1e6 / FPS) + 1, r);
         return r; });
-    h.add(T, "sceTouchSetSamplingState sceTouchEnableTouchForce sceTouchDisableTouchForce", +[](Env&, u32) { return 0u; });
+    static u32 sampling[2]; sampling[0] = sampling[1] = 0; // whether each panel is being looked at. It is, whatever the program says.
+    h.add(T, "sceTouchSetSamplingState", +[](Env&, u32 port, u32 v) -> u32 { if (port > 1) return 0x80350001; sampling[port] = v; return 0; });
+    h.add(T, "sceTouchGetSamplingState", +[](Env& e, u32 port, Ptr<u32> p) -> u32 { if (port > 1 || !p) return 0x80350001; p.write(e, sampling[port]); return 0; });
+    h.add(T, "sceTouchEnableTouchForce sceTouchDisableTouchForce", +[](Env&, u32) { return 0u; });
     h.add(T, "sceTouchPeek sceTouchPeek2 sceTouchRead sceTouchRead2", touch);
     h.add(T, "sceTouchGetPanelInfo", +[](Env& e, u32 port, u32 p) -> u32 {
         if (port > 1) return 0x80350001;
