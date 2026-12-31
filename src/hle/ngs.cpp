@@ -4,6 +4,7 @@
 // The calls are described in vita-headers. What's inside the players' and the reverb's parameters isn't, and was worked out
 // from how a game fills them in.
 #include "hle.h"
+#include "compressor.h"
 #include "libatrac9.h"
 #include <algorithm>
 #include <cmath>
@@ -13,8 +14,8 @@
 
 namespace {
 enum : u32 { BAD_PARAM = 0x804A0002, BAD_ALIGNMENT = 0x804A0003, NO_ASSETS = 0x804A0006, NOT_AVAILABLE = 0x804A0007, LOCKED = 0x804A0008, WRONG_SYSTEM = 0x804A000B, BAD_HANDLE = 0x804A000C, BAD_SIZE = 0x804A000D, NO_PATCH = 0x804A000E, WRONG_PARAMS = 0x804A000F, BAD_STATE = 0x804A0010 };
-enum Kind : u32 { Wave, Atrac9, SimpleWave, SimpleAtrac9, Scream, ScreamAtrac9, Mix, Master, Reverb, Other };
-constexpr u32 PCM_PARAMS = 0x5CE6, ATRAC9_PARAMS = 0x5CAA, REVERB_PARAMS = 0x5CE7, ENVELOPE_PARAMS = 0x5CE3, DISTORTION_PARAMS = 0x5CE2, FILTER_PARAMS = 0x5CE4, EQ_PARAMS = 0x5CEC, SEND_PARAMS = 0x5CE5; // the low halves of 0x0101....
+enum Kind : u32 { Wave, Atrac9, SimpleWave, SimpleAtrac9, Scream, ScreamAtrac9, Mix, Master, Reverb, Squash, SquashByAnother, Other };
+constexpr u32 PCM_PARAMS = 0x5CE6, ATRAC9_PARAMS = 0x5CAA, REVERB_PARAMS = 0x5CE7, ENVELOPE_PARAMS = 0x5CE3, DISTORTION_PARAMS = 0x5CE2, FILTER_PARAMS = 0x5CE4, EQ_PARAMS = 0x5CEC, SEND_PARAMS = 0x5CE5, COMPRESSOR_PARAMS = 0x5CE1; // the low halves of 0x0101....
 constexpr u32 MODULES = 12, MODULE_ROOM = 0x100, VOICE_ROOM = 0x40 + MODULES * MODULE_ROOM, RACK_ROOM = 0x100;
 constexpr u32 DEFINITION = 0x4E470000, SVC_NEXT = Hle::INTERNAL + 2;
 constexpr int MAX_GRAIN = 512;
@@ -87,7 +88,7 @@ struct Patch { u32 handle = 0; Voice* from = nullptr; u32 output = 0, slot = 0; 
 struct Rack;
 struct Voice {
     u32 handle = 0, rack = 0; Kind kind = Other; int channels = 2; bool active = false, paused = false, key_off = false; u32 updates = 0, finished = 0, finished_user = 0;
-    Module modules[MODULES]; Player player; Room room; std::vector<std::vector<Patch*>> outputs; std::vector<Patch*> inputs;
+    Module modules[MODULES]; Player player; Room room; Compressor squash; std::vector<std::vector<Patch*>> outputs; std::vector<Patch*> inputs;
     Grain sound{}; u64 made = 0; bool making = false;
     u32 params(u32 m) const { return handle + 0x40 + m * MODULE_ROOM; }
 };
@@ -194,16 +195,20 @@ void make(Env& e, Voice& v, u64 count, int n) {
     if (!v.active || v.paused) v.sound.fill(0);
     else if (v.kind <= ScreamAtrac9) { play(e, v, n); v.player.made += u32(n); if (const u32 m = module_of(v, ENVELOPE_PARAMS); m != ~0u && v.active) envelope(e, v, m, n); }
     else {
-        Grain sum{};
+        Grain sum{}, key{}; const u32 part = v.kind == Squash ? 1 : v.kind == SquashByAnother ? 2 : ~0u; const bool aside = v.kind == SquashByAnother && v.modules[1].bypass != 2;
         for (Patch* p : v.inputs) {
-            make(e, *p->from, count, n); if (p->fresh) { std::memcpy(p->now, p->want, sizeof p->now); p->fresh = false; }
+            make(e, *p->from, count, n); Grain& into = v.kind == SquashByAnother && p->input == 1 ? key : sum;  if (p->fresh) { std::memcpy(p->now, p->want, sizeof p->now); p->fresh = false; }
             float g[2][2], d[2][2]; for (int o = 0; o < 2; o++) for (int i = 0; i < 2; i++) { g[o][i] = p->now[o][i]; d[o][i] = (p->want[o][i] - g[o][i]) / float(n); p->now[o][i] = p->want[o][i]; }
             const float* s = p->from->sound.data(); const bool one = p->from->channels == 1;
-            for (int i = 0; i < n; i++) { float a = s[i * 2], b = one ? 0 : s[i * 2 + 1]; for (int c = 0; c < 2; c++) sum[size_t(i * 2 + c)] += a * g[0][c] + b * g[1][c]; for (int o = 0; o < 2; o++) for (int c = 0; c < 2; c++) g[o][c] += d[o][c]; }
+            for (int i = 0; i < n; i++) { float a = s[i * 2], b = one ? 0 : s[i * 2 + 1]; for (int c = 0; c < 2; c++) into[size_t(i * 2 + c)] += a * g[0][c] + b * g[1][c]; for (int o = 0; o < 2; o++) for (int c = 0; c < 2; c++) g[o][c] += d[o][c]; }
         }
         if (v.kind == Reverb && v.modules[1].id == REVERB_PARAMS && v.modules[1].bypass != 2) {
             std::array<float, 17> q; for (u32 i = 0; i < 17; i++) q[i] = i == 11 || i == 12 ? 0 : e.mem.read<float>(v.params(1) + 8 + i * 4); // (those two are whole numbers: patterns of early echoes)
             v.room.tune(q); v.room.run(sum.data(), n);
+        }
+        if (part != ~0u && v.modules[part].id == COMPRESSOR_PARAMS && v.modules[part].bypass != 2) {
+            const u32 q = v.params(part) + 8; auto f = [&](u32 i) { return e.mem.read<float>(q + i * 4); };
+            v.squash.run({f(0), f(1), f(2), f(3), f(4), f(7), e.mem.read<u32>(q + 20) != 0, e.mem.read<u32>(q + 24) != 0}, sum.data(), aside ? key.data() : sum.data(), n);
         }
         v.sound = sum;
     }
@@ -242,7 +247,7 @@ void note_cut(Env& e, Voice& v) {
     u32 p = v.params(player_of(v)), b = p + 8 + u32(v.player.buffer & 3) * 12, bytes = e.mem.read<u32>(b + 4); if (e.mem.read<i16>(b + 8) || !e.mem.read<u8>(p + 79) || bytes < 20000 || v.player.at >= bytes) return;
     const float each = 16.f * float(std::clamp<int>(e.mem.read<u8>(p + 76), 1, 2)) * e.mem.read<float>(p + 56) / 28; if (each > 0) logf(Log::Info, "sound: the program stopped one after %.1f of its %.1f seconds", double(float(v.player.at) / each), double(float(bytes) / each));
 }
-void stop(Voice& v) { v.active = v.paused = v.key_off = false; v.player.reset(); }
+void stop(Voice& v) { v.active = v.paused = v.key_off = false; v.player.reset(); v.squash = {}; }
 
 u32 rack_size(Env& e, u32 d) { return RACK_ROOM + e.mem.read<u32>(d + 4) * VOICE_ROOM; }
 bool good_rack(Env& e, u32 d) { i32 n = e.mem.read<i32>(d + 4), c = e.mem.read<i32>(d + 8); return (e.mem.read<u32>(d) & 0xFFFF0000) == DEFINITION && n > 0 && n <= 256 && c >= 1 && c <= 2; }
@@ -274,7 +279,7 @@ u32 join(Env& e, Ptr<u32> q, Ptr<u32> out) {
     auto p = std::make_unique<Patch>(); p->handle = g.next_patch++; p->from = a; p->output = o; p->slot = s; p->to = b; p->input = in;
     slots[s] = p.get(); b->inputs.push_back(p.get()); out.write(e, p->handle); g.patches[p->handle] = std::move(p); return 0;
 }
-u32 params_size(u32 id) { return id == PCM_PARAMS ? 84 : id == ATRAC9_PARAMS ? 96 : id == REVERB_PARAMS ? 76 : id == ENVELOPE_PARAMS || id == EQ_PARAMS ? 72 : id == DISTORTION_PARAMS ? 32 : id == FILTER_PARAMS ? 24 : id == SEND_PARAMS ? 16 : MODULE_ROOM; }
+u32 params_size(u32 id) { return id == PCM_PARAMS ? 84 : id == ATRAC9_PARAMS ? 96 : id == REVERB_PARAMS ? 76 : id == ENVELOPE_PARAMS || id == EQ_PARAMS ? 72 : id == DISTORTION_PARAMS ? 32 : id == FILTER_PARAMS ? 24 : id == SEND_PARAMS ? 16 : id == COMPRESSOR_PARAMS ? 40 : MODULE_ROOM; }
 void use_params(Env& e, Voice& v, u32 m, u32 id) {
     Module& x = v.modules[m]; if (x.id == (id & 0xFFFF)) return;
     x.id = id & 0xFFFF; u32 at = v.params(m); std::memset(e.mem.host(at, MODULE_ROOM), 0, MODULE_ROOM); e.mem.write<u32>(at, id); e.mem.write<u32>(at + 4, params_size(x.id));
@@ -331,11 +336,12 @@ void register_ngs(Hle& h) {
     const char* L = "SceNgs"; h.add_internal(SVC_NEXT, next_call);
     auto def = [&](const char* name, Kind k) {
         static const std::map<Kind, u32 (*)(Env&)> GIVE = {{Wave, +[](Env&) { return DEFINITION | Wave; }}, {Atrac9, +[](Env&) { return DEFINITION | Atrac9; }}, {SimpleWave, +[](Env&) { return DEFINITION | SimpleWave; }}, {SimpleAtrac9, +[](Env&) { return DEFINITION | SimpleAtrac9; }},
-            {Mix, +[](Env&) { return DEFINITION | Mix; }}, {Master, +[](Env&) { return DEFINITION | Master; }}, {Reverb, +[](Env&) { return DEFINITION | Reverb; }}, {Other, +[](Env&) { return DEFINITION | Other; }}, {Scream, +[](Env&) { return DEFINITION | Scream; }}, {ScreamAtrac9, +[](Env&) { return DEFINITION | ScreamAtrac9; }}};
+            {Mix, +[](Env&) { return DEFINITION | Mix; }}, {Master, +[](Env&) { return DEFINITION | Master; }}, {Reverb, +[](Env&) { return DEFINITION | Reverb; }}, {Other, +[](Env&) { return DEFINITION | Other; }}, {Squash, +[](Env&) { return DEFINITION | Squash; }}, {SquashByAnother, +[](Env&) { return DEFINITION | SquashByAnother; }}, {Scream, +[](Env&) { return DEFINITION | Scream; }}, {ScreamAtrac9, +[](Env&) { return DEFINITION | ScreamAtrac9; }}};
         h.add(L, name, GIVE.at(k));
     };
     def("sceNgsVoiceDefGetTemplate1", Wave); def("sceNgsVoiceDefGetAtrac9Voice", Atrac9); def("sceNgsVoiceDefGetSimpleVoice", SimpleWave); def("sceNgsVoiceDefGetSimpleAtrac9Voice", SimpleAtrac9); def("sceNgsVoiceDefGetScreamVoice", Scream); def("sceNgsVoiceDefGetScreamAtrac9Voice", ScreamAtrac9); def("sceNgsVoiceDefGetMixerBuss", Mix); def("sceNgsVoiceDefGetMasterBuss", Master); def("sceNgsVoiceDefGetReverbBuss", Reverb);
-    def("sceNgsVoiceDefGetCompressorBuss sceNgsVoiceDefGetCompressorSideChainBuss sceNgsVoiceDefGetDelayBuss sceNgsVoiceDefGetDistortionBuss sceNgsVoiceDefGetEnvelopeBuss sceNgsVoiceDefGetEqBuss sceNgsVoiceDefGetPauserBuss sceNgsVoiceDefGetPitchShiftBuss", Other);
+    def("sceNgsVoiceDefGetCompressorBuss", Squash); def("sceNgsVoiceDefGetCompressorSideChainBuss", SquashByAnother);
+    def("sceNgsVoiceDefGetDelayBuss sceNgsVoiceDefGetDistortionBuss sceNgsVoiceDefGetEnvelopeBuss sceNgsVoiceDefGetEqBuss sceNgsVoiceDefGetPauserBuss sceNgsVoiceDefGetPitchShiftBuss", Other);
     h.add(L, "sceNgsSystemGetRequiredMemorySize", +[](Env&e, Ptr<u32> p, Ptr<u32> n) -> u32 { if (!p || !n) return BAD_PARAM; n.write(e, 0x1000); return 0; });
     h.add(L, "sceNgsSystemInit", +[](Env& e, u32 m, u32 size, Ptr<i32> p, Ptr<u32> out) -> u32 {
         if (!m || !p || !out) return BAD_PARAM;
@@ -377,7 +383,7 @@ void register_ngs(Hle& h) {
     h.add(L, "sceNgsVoiceGetInfo", +[](Env& e, u32 h, Ptr<u32> o) -> u32 {
         Voice* v = voice(e, h); if (!v) return BAD_HANDLE;
         if (!o) return BAD_PARAM;
-        u32 q[6] = {(v->key_off ? 0x40u : v->active ? 1u : 0u) | (v->paused ? 0x20u : 0u), v->kind == Mix || v->kind == Master ? 2u : v->kind == Reverb ? 3u : MODULES, v->kind <= ScreamAtrac9 ? 0u : 1u, u32(v->outputs.size()), v->outputs.empty() ? 0 : u32(v->outputs[0].size()), v->updates};
+        u32 q[6] = {(v->key_off ? 0x40u : v->active ? 1u : 0u) | (v->paused ? 0x20u : 0u), v->kind == Mix || v->kind == Master ? 2u : v->kind == Reverb || v->kind == Squash ? 3u : v->kind == SquashByAnother ? 4u : MODULES, v->kind <= ScreamAtrac9 ? 0u : 1u, u32(v->outputs.size()), v->outputs.empty() ? 0 : u32(v->outputs[0].size()), v->updates};
         for (u32 i = 0; i < 6; i++) o.write(e, q[i], i);
         return 0; });
     h.add(L, "sceNgsVoiceLockParams", lock);
