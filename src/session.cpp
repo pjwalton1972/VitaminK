@@ -113,6 +113,7 @@ std::vector<std::string> Session::problems() {
 void Session::pause(bool on) { { std::lock_guard g(lock_); paused_ = on; } changed_.notify_all(); }
 void Session::buttons(u32 b, u8 lx, u8 ly, u8 rx, u8 ry) { std::lock_guard g(lock_); input_.buttons = b; input_.lx = lx; input_.ly = ly; input_.rx = rx; input_.ry = ry; }
 void Session::touch(int panel, std::vector<Input::Touch> f) { std::lock_guard g(lock_); input_.touch[panel & 1] = std::move(f); }
+void Session::tilt(const float* a, const float* g) { std::lock_guard l(lock_); std::copy_n(a, 3, input_.accel); std::copy_n(g, 3, input_.gyro); }
 void Session::sound(float* out, u32 n) { std::lock_guard g(sound_lock_); if (machine_) machine_->env.mixer.pull(out, n); else std::fill(out, out + n * 2, 0.f); }
 bool Session::next_frame(Frame& out, int wait) {
     std::unique_lock g(lock_);

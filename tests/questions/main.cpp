@@ -19,6 +19,7 @@
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/motion.h>
 #include <psp2/ngs.h>
 #include <psp2/sysmodule.h>
 #include "screen.h"
@@ -197,6 +198,21 @@ static void sounds() {
     through("meter", sceNgsVoiceDefGetCompressorBuss(), squash, 40, tone, RATE, RATE / GRAIN, true);
 }
 
+// ---- Which way it's held: what it says for each of a few ways, and while it's being turned
+static void held() {
+    static const char* const WAYS[] = {"flat on a table, screen up", "upright, facing you, as if on a stand", "upright, but resting on its left end (the end with the arrow buttons)", "flat on a table again, but turned a quarter to the left, so that its top edge points left"};
+    sceMotionStartSampling(); sceMotionSetTiltCorrection(1); sceMotionSetDeadband(1);
+    auto press = [] { SceCtrlData c{}; do { sceCtrlReadBufferPositive(0, &c, 1); sceDisplayWaitVblankStart(); if (c.buttons & SCE_CTRL_START) return false; } while (c.buttons & SCE_CTRL_CROSS); do { sceCtrlReadBufferPositive(0, &c, 1); sceDisplayWaitVblankStart(); if (c.buttons & SCE_CTRL_START) return false; } while (!(c.buttons & SCE_CTRL_CROSS)); return true; };
+    patient = true; out("Now, which way is it held? For each of these, hold it still, then press X. (Start skips them.)");
+    for (int i = 0; i < 4; i++) {
+        out("%d of 5: %s.", i + 1, WAYS[i]); if (!press()) { patient = false; return; }
+        sceKernelDelayThread(700000); if (i == 0) { sceMotionReset(); sceKernelDelayThread(500000); }
+        SceMotionState m; sceMotionGetState(&m); keep(Fact, "held." + std::to_string(i), &m, sizeof m); out("SEEN  held %d: %.2f %.2f %.2f, turn %.2f %.2f %.2f %.2f", i, double(m.acceleration.x), double(m.acceleration.y), double(m.acceleration.z), double(m.deviceQuat.x), double(m.deviceQuat.y), double(m.deviceQuat.z), double(m.deviceQuat.w));
+    }
+    out("5 of 5: put it flat on the table, press X, then slowly turn it to the left, like a steering wheel, for 3 seconds."); if (press()) { std::vector<SceMotionState> all; for (int i = 0; i < 36; i++) { SceMotionState m; sceMotionGetState(&m); all.push_back(m); sceKernelDelayThread(100000); } keep(Fact, "turned", all.data(), all.size() * sizeof all[0]); out("SEEN  turned"); }
+    patient = false;
+}
+
 int main() {
     sceIoMkdir("ux0:data", 0777); sceIoMkdir(DIR, 0777); screen_open(); look_back();
     out(drawn.empty() ? "This takes a minute or two. Leave it until it says it's finished." : "Going on from last time: only what's new needs doing."); int w = sceKernelCreateThread("watch", watch, 0x10000100, 0x4000, 0, 0, nullptr); sceKernelStartThread(w, 0, nullptr);
@@ -204,6 +220,6 @@ int main() {
     shaders["v"].assign((const unsigned char*)VERTEX, (const unsigned char*)VERTEX + sizeof VERTEX);
     for (auto& q : QUESTIONS) { auto& s = shaders[q.name]; s.assign((const unsigned char*)BASE, (const unsigned char*)BASE + sizeof BASE); memcpy(&s[AT], q.code, sizeof q.code); }
     if (start()) for (auto& q : QUESTIONS) draw(q.name, "v", q.name, false);
-    patient = true; out("Finished. Saved to " DIR "/results.bin"); out("Press Start to finish."); for (SceCtrlData c{}; !(c.buttons & SCE_CTRL_START);) { sceCtrlReadBufferPositive(0, &c, 1); sceDisplayWaitVblankStart(); }
+    held(); patient = true; out("Finished. Saved to " DIR "/results.bin"); out("Press Start to finish."); for (SceCtrlData c{}; !(c.buttons & SCE_CTRL_START);) { sceCtrlReadBufferPositive(0, &c, 1); sceDisplayWaitVblankStart(); }
     sceKernelExitProcess(0);
 }

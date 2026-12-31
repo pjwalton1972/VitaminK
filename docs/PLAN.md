@@ -31,7 +31,7 @@ Function names come from vita-headers through `tools/gen_nids.py`.
 `tests/selftest/real-vita-2000.txt` is the self-test's output from a real Vita 2000 (28 December 2026).
 `tests/selftest/compare.py` compares a run with it, and the automatic build fails if they differ.
 
-Still guesses, for the next version of the self-test:
+Still guesses, for `tests/questions` (run on a real Vita, it settles the rare shader instructions, how bytes are blended, the ready-made echoes and rooms, and which way round tilting goes) and the next version of the self-test:
 
 - whether threads a program creates start with the same FPSCR and attributes as the main one
 - unlocking a light mutex by too many (assumed to match an ordinary one)
@@ -126,3 +126,7 @@ All built from source with vitasdk, and run through `vitamink`.
 | Steins;Gate (likewise) | Title, the prologue, menus, saving and loading its list of saves, at 60 frames a second |
 | Ar nosurge Plus: Ode to an Unborn Star (likewise) | Opening and prologue films, title, first scenes with everyone talking, and walking round the first halls, at 30 frames a second. Still to do: one kind of shader (16 of 4,641 programs) has a swizzle that is not known yet; fights not reached |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |
+
+# What the games so far ask for
+
+Nothing is missing: every function that the eleven programs in the eight games above import is there (`vitamink --info`, with `--program` for games whose `eboot.bin` only starts another). Some can only say no: there's no signing in to PlayStation Network, no other Vitas nearby, and no camera. Extra content goes in `ux0/addcont/<title>`, where adding a game puts it. A game's language, and which button is Enter, go by where it was sold, unless the menu says otherwise. Tilting comes from the device's own sensors.

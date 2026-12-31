@@ -9,6 +9,7 @@
 #include <psp2/kernel/modulemgr.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/system_param.h>
+#include <psp2/motion.h>
 #include <psp2/touch.h>
 
 extern "C" { unsigned int _newlib_heap_size_user = 4 << 20; int sceAppUtilDrmOpen(const char* name, const void* mount); int sceAppUtilDrmClose(const char* name, const void* mount); }
@@ -27,5 +28,9 @@ int main() {
     int told = 0, *where = &told, status = -1; SceUID m = sceKernelLoadStartModule("app0:library.suprx", 4, &where, 0, nullptr, &status); printf("library %d status %d told %d\n", m > 0, status, told);
     printf("no such library %d\n", sceKernelLoadStartModule("app0:nothing.suprx", 0, nullptr, 0, nullptr, nullptr) < 0);
     SceTouchSamplingState s; sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START); sceTouchGetSamplingState(SCE_TOUCH_PORT_BACK, &s); printf("touch %d\n", int(s));
+    auto held = [](const char* how) { // which way it's held: run.sh tilts it at 1 second (upright, facing us) and at 3 (on its left side)
+        SceMotionState m; if (sceMotionGetState(&m)) { printf("no state\n"); return; } auto& r = m.rotationMatrix; auto n = [](float v) { return v == 0 ? 0.f : v; }; auto r1 = [n](float v) { return n(int(v * 10 + (v < 0 ? -.5f : .5f)) / 10.f); };
+        printf("%s: down %g %g %g, turn %g %g %g %g, right %g %g %g, up %g %g %g, side %g %g %g\n", how, r1(m.acceleration.x), r1(m.acceleration.y), r1(m.acceleration.z), r1(m.deviceQuat.x), r1(m.deviceQuat.y), r1(m.deviceQuat.z), r1(m.deviceQuat.w), r1(r.x.x), r1(r.x.y), r1(r.x.z), r1(r.y.x), r1(r.y.y), r1(r.y.z), r1(m.basicOrientation.x), r1(m.basicOrientation.y), r1(m.basicOrientation.z)); };
+    sceMotionStartSampling(); held("flat"); while (sceKernelGetProcessTimeWide() < 3000000) { SceMotionState m; sceMotionGetState(&m); sceKernelDelayThread(16000); } held("upright"); while (sceKernelGetProcessTimeWide() < 5500000) { SceMotionState m; sceMotionGetState(&m); sceKernelDelayThread(16000); } held("on its left side");
     fflush(stdout); sceKernelExitProcess(0); return 0;
 }

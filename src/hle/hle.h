@@ -28,6 +28,7 @@ struct Dialog {
     bool password = false, multiline = false, cancel = false; u32 input = 0, max = 0, buffer = 0; // the keyboard; input 2 and 3 are numbers, 4 a web address, 5 an email address
     bool done = false, aborted = false; int button = 0;                                        // 0 for none or cancel, otherwise counting from 1
 };
+inline int g_language = -1; // for every program: as SceSystemParam counts them, or -1 to go by where the game's from
 struct Env;
 void answer_dialog(Env& e, u64 id, int button, const std::string& text); // on the machine's thread
 
@@ -40,11 +41,10 @@ struct Env {
     std::string next; std::vector<std::string> next_args; // the program that this one wants run in its place
     std::string output;                // what the program has printed
     bool echo = true;
-    std::shared_ptr<Gxm> gxm; std::shared_ptr<void> gestures, net, fonts, overlays, ngs, saves, trophies, films, reels, fibers;
+    std::shared_ptr<Gxm> gxm; std::shared_ptr<void> motion, gestures, net, fonts, overlays, ngs, saves, trophies, films, reels, fibers;
     Dialog dialog; std::function<void(const Dialog&)> on_dialog;
-    int language = -1;                 // as SceSystemParam counts them, or -1 to go by where the game's from
     char region() const { const char c = vfs.title_id.size() == 9 && !vfs.title_id.compare(0, 3, "PCS") ? vfs.title_id[3] : 'B'; return c == 'C' || c == 'G' ? 'J' : c == 'A' || c == 'E' ? 'U' : c == 'D' || c == 'H' ? 'A' : 'E'; } // Japan, America, the rest of Asia, or Europe
-    u32 speaks() const { const char r = region(); return language >= 0 ? u32(language) : r == 'J' ? 0 : r == 'U' ? 1 : r == 'A' ? 10 : 18; }
+    u32 speaks() const { const char r = region(); return g_language >= 0 ? u32(g_language) : r == 'J' ? 0 : r == 'U' ? 1 : r == 'A' ? 10 : 18; }
     std::function<Module*(const std::string& path, std::vector<Module*>& before, u32& error)> load_module; // a library, while the program's running, and any that it needs first
     std::string open_page;             // a web address the program wants shown
     std::map<std::string, u64> problems; // things that couldn't be done properly, for people to read

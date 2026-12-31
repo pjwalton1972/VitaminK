@@ -11,6 +11,10 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Rect
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
@@ -26,6 +30,7 @@ import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -46,6 +51,9 @@ fun hideSystemUi(w: Window) {
         View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
         View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
 }
+
+/** What a Vita can be set to, by its own numbers. Games choose their words by it, when they have a choice. */
+private val LANGUAGES = linkedMapOf(-1 to "Where the game's from", 18 to "English (UK)", 1 to "English (US)", 0 to "日本語", 2 to "Français", 3 to "Español", 4 to "Deutsch", 5 to "Italiano", 6 to "Nederlands", 7 to "Português (PT)", 17 to "Português (BR)", 8 to "Русский", 9 to "한국어", 10 to "繁體中文", 11 to "简体中文", 16 to "Polski", 13 to "Svenska", 14 to "Dansk", 15 to "Norsk", 12 to "Suomi", 19 to "Türkçe")
 
 class MainActivity : Activity() {
     private val dp get() = resources.displayMetrics.density
@@ -163,7 +171,32 @@ class MainActivity : Activity() {
     private fun running() {
         val on = resumed && playing != null
         try { broadcasts?.let { if (on && !it.isHeld) it.acquire() else if (!on && it.isHeld) it.release() } } catch (_: Exception) {}
+        sensing(on && prefs.getBoolean("tilt", true))
         Native.pause(!(resumed && playing != null && (panel.visibility != View.VISIBLE || asking != 0L)))
+    }
+
+    // ---- Tilting: the device's own sensors, turned to match whichever way up its screen is
+    private val down = floatArrayOf(0f, 0f, 9.81f); private val turning = FloatArray(3); private var sensing = false
+    private val feel = object : SensorEventListener {
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+        @Suppress("DEPRECATION")
+        override fun onSensorChanged(e: SensorEvent) {
+            val to = if (e.sensor.type == Sensor.TYPE_GYROSCOPE) turning else down; val x = e.values[0]; val y = e.values[1]
+            when (windowManager.defaultDisplay.rotation) {
+                Surface.ROTATION_90 -> { to[0] = -y; to[1] = x }
+                Surface.ROTATION_180 -> { to[0] = -x; to[1] = -y }
+                Surface.ROTATION_270 -> { to[0] = y; to[1] = -x }
+                else -> { to[0] = x; to[1] = y }
+            }
+            to[2] = e.values[2]
+            if (to === down) Native.tilt(-down[0] / 9.81f, -down[1] / 9.81f, -down[2] / 9.81f, turning[0], turning[1], turning[2]) // (Android says which way is up)
+        }
+    }
+    private fun sensing(on: Boolean) {
+        if (on == sensing) return
+        val m = getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return; sensing = on
+        if (on) for (t in listOf(Sensor.TYPE_GYROSCOPE, Sensor.TYPE_ACCELEROMETER)) m.getDefaultSensor(t)?.let { m.registerListener(feel, it, SensorManager.SENSOR_DELAY_GAME, handler) }
+        else { m.unregisterListener(feel); Native.tilt(0f, 0f, -1f, 0f, 0f, 0f) } // lying flat
     }
 
     // ---- The two screens. The program goes on the bigger one unless they've been swapped.
@@ -380,7 +413,7 @@ class MainActivity : Activity() {
         val dir = folder
         worker.execute {
             dir.mkdirs()
-            val wrong = Native.start(p.file.path, dir.path)
+            Native.language(prefs.getInt("language", -1)); val wrong = Native.start(p.file.path, dir.path)
             handler.post {
                 starting = false
                 if (wrong.isEmpty()) { running(); tell() } else { stop(); say("${p.title} didn't start", wrong.replaceFirstChar { it.uppercase() } + ".") }
@@ -453,6 +486,8 @@ class MainActivity : Activity() {
             Row("On-screen controls", listOf("When there's no gamepad", "Always", "Never")[prefs.getInt("controls", 0)]) { prefs.edit().putInt("controls", (prefs.getInt("controls", 0) + 1) % 3).apply(); arrange(); menu(2) })
         if (other() != null) rows += Row("Swap screens", "Or Select and Down") { back(); swap() }
         else rows.size.let { at -> rows += Row("Touching the picture", if (rearByTouch()) "Is the pad on the back" else "Is the screen") { prefs.edit().putBoolean("rear", !prefs.getBoolean("rear", false)).apply(); menu(at) } }
+        rows.size.let { at -> rows += Row("Tilting", if (prefs.getBoolean("tilt", true)) "Tilts the Vita" else "Off: it's lying flat") { prefs.edit().putBoolean("tilt", !prefs.getBoolean("tilt", true)).apply(); running(); menu(at) } }
+        rows.size.let { at -> val l = prefs.getInt("language", -1); rows += Row("Language", (LANGUAGES[l] ?: "") + ", from the next start") { val all = LANGUAGES.keys.toList(); prefs.edit().putInt("language", all[(all.indexOf(l) + 1) % all.size]).apply(); menu(at) } }
         rows.size.let { at -> rows += Row("Show the speed", if (prefs.getBoolean("speed", false)) "On" else "Off") { prefs.edit().putBoolean("speed", !prefs.getBoolean("speed", false)).apply(); menu(at) } }
         rows += Row("Details", "What it's printed, and what VitaminK lacks for it") { details() }
         rows += Row("Close it", "Back to the list of programs") { stop() }

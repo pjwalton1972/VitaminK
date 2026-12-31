@@ -60,6 +60,7 @@ static int usage() {
         "  --play           run as the app does, in real time, and report the speed each second\n"
         "  --ours           use our own libraries even where Sony's have been brought in\n"
         "  --program F      start this program of the game's, rather than eboot.bin\n"
+        "  --language N     what the Vita's set to, as SceSystemParam counts them, rather than by where the game's from\n"
         "  --info           list the program's imports and stop\n"
         "  -v, -vv          say more\n");
     return 2;
@@ -89,7 +90,7 @@ int main(int argc, char** argv) try {
         else if (a == "--real-time") real = true;
         else if (a == "--play") play = true;
         else if (a == "--ours") ours = true;
-        else if (a == "--info") info = true; else if (a == "--program") first = val();
+        else if (a == "--language") g_language = std::stoi(val()); else if (a == "--info") info = true; else if (a == "--program") first = val();
         else if (a == "-v") g_log_level = Log::Info;
         else if (a == "-vv") g_log_level = Log::Trace;
         else if (a[0] == '-') return usage();

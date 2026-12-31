@@ -16,6 +16,10 @@ object Native {
     external fun buttons(bits: Int, lx: Int, ly: Int, rx: Int, ry: Int)
     /** Panel 0 is the front, 1 the rear. Fingers as id, x, y, on a panel of 1920 by 1088. */
     external fun touch(panel: Int, fingers: IntArray)
+    /** Which way is down, in g, and how fast it's turning, in radians a second: to the right, up, and out of the screen. */
+    external fun tilt(x: Float, y: Float, z: Float, rx: Float, ry: Float, rz: Float)
+    /** What the Vita's set to, as SceSystemParam counts them, or -1 to go by where each game's from. From the next start on. */
+    external fun language(which: Int)
     external fun surface(surface: Surface?)
     external fun state(): Int
     external fun title(): String

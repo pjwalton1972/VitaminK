@@ -17,6 +17,7 @@ public:
     void pause(bool on);
     void buttons(u32 bits, u8 lx, u8 ly, u8 rx, u8 ry);
     void touch(int panel, std::vector<Input::Touch> fingers);
+    void tilt(const float* accel, const float* gyro); // three of each, as SceMotion has them: right, up and out of the screen; in g, with -1 for what's down, and radians a second
     void sound(float* stereo, u32 frames);
     bool next_frame(Frame& out, int wait_ms);   // false if there's nothing new
 

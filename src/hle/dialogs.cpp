@@ -89,6 +89,32 @@ void answer_dialog(Env& e, u64 id, int button, const std::string& text) {
     if (d.kind == Dialog::Keyboard && button) try { to_utf16(e, d.buffer, text, d.max); } catch (const GuestFault&) { d.button = 0; }
 }
 
+// Which way it's held: q turns the Vita's own directions (right, up and out of the screen) into the room's, where z is up. It's
+// followed from how fast it's turning, and put right, a little at a time, by which way is down; which way it faces is reckoned from
+// where it was at the start. That lying flat is no turn at all, and which way round the matrices go, still have to be seen on a Vita.
+struct Motion { float q[4] = {0, 0, 0, 1}; bool known = false; u64 at = 0; };
+static Motion& motion(Env& e) { if (!e.motion) e.motion = std::make_shared<Motion>(); return *std::static_pointer_cast<Motion>(e.motion); }
+static void times(const float* a, const float* b, float* o) { // x, y, z, w
+    const float r[4] = {a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]};
+    const float n = std::sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2] + r[3] * r[3]); for (int i = 0; i < 4; i++) o[i] = r[i] / (n > 0 ? n : 1);
+}
+static void follow(Env& e) {
+    Motion& m = motion(e); const float* a = e.input.accel; const float n = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); const u64 now = K.now(); const float dt = std::min(float(now - m.at) / 1e6f, .1f); m.at = now;
+    const float up[3] = {n > .1f ? -a[0] / n : 0, n > .1f ? -a[1] / n : 0, n > .1f ? -a[2] / n : 1};
+    if (!m.known) { // the shortest turn that puts up where it is
+        m.known = true; if (up[2] < -.999f) { const float over[4] = {1, 0, 0, 0}; std::memcpy(m.q, over, 16); return; }
+        const float t[4] = {up[1], -up[0], 0, 1 + up[2]}, none[4] = {0, 0, 0, 1}; times(t, none, m.q); return;
+    }
+    const float* q = m.q; const float v[3] = {2 * (q[0] * q[2] - q[3] * q[1]), 2 * (q[1] * q[2] + q[3] * q[0]), 1 - 2 * (q[0] * q[0] + q[1] * q[1])}; // where up should be, as seen from the Vita
+    const float pull = n > .7f && n < 1.3f ? 2.f : 0; // (not while it's being shaken)
+    const float w[3] = {e.input.gyro[0] + pull * (up[1] * v[2] - up[2] * v[1]), e.input.gyro[1] + pull * (up[2] * v[0] - up[0] * v[2]), e.input.gyro[2] + pull * (up[0] * v[1] - up[1] * v[0])};
+    const float turn[4] = {w[0] * dt / 2, w[1] * dt / 2, w[2] * dt / 2, 1}; times(m.q, turn, m.q);
+}
+static u32 facing(Env& e, u32 p) { // which of its sides is down
+    const float* a = e.input.accel; int most = 0; for (int i = 1; i < 3; i++) if (std::fabs(a[i]) > std::fabs(a[most])) most = i;
+    for (int i = 0; i < 3; i++) e.mem.write<float>(p + u32(i) * 4, i != most ? 0.f : a[i] < 0 ? -1.f : 1.f);
+    return 0;
+}
 static void sensors(Env& e, u32 p) { // the first 24 bytes of both structures' readings, lying flat and still unless we're told otherwise
     for (u32 i = 0; i < 3; i++) { e.mem.write<float>(p + i * 4, e.input.accel[i]); e.mem.write<float>(p + 12 + i * 4, e.input.gyro[i]); }
 }
@@ -112,8 +138,11 @@ void register_dialogs(Hle& h) {
     h.add(H, "sceHidKeyboardEnumerate sceHidMouseEnumerate sceHidControllerEnumerate sceHidConsumerControlEnumerate sceHidKeyboardRead sceHidKeyboardPeek sceHidKeyboardClear sceHidMouseRead sceHidControllerRead sceHidConsumerControlRead", +[](Env&) { return 0u; });
     h.add("SceCtrl", "sceCtrlSetLightBar sceCtrlSetActuator", +[](Env&) { return 0u; });
 
-    h.add(M, "sceMotionStartSampling sceMotionStopSampling sceMotionReset sceMotionMagnetometerOn sceMotionMagnetometerOff sceMotionSetGyroBiasCorrection", +[](Env&) { return 0u; });
-    h.add(M, "sceMotionSetTiltCorrection sceMotionRotateYaw", +[](Env&, u32) { return 0u; });
+    h.add(M, "sceMotionStartSampling sceMotionStopSampling sceMotionMagnetometerOn sceMotionMagnetometerOff sceMotionSetGyroBiasCorrection", +[](Env&) { return 0u; });
+    h.add(M, "sceMotionReset", +[](Env& e) { motion(e).known = false; return 0u; });
+    h.add(M, "sceMotionRotateYaw", +[](Env& e, float by) { follow(e); const float t[4] = {0, 0, std::sin(by / 2), std::cos(by / 2)}; times(t, motion(e).q, motion(e).q); return 0u; });
+    h.add(M, "sceMotionGetBasicOrientation", +[](Env& e, u32 p) -> u32 { return p ? facing(e, p) : 0x80360200; });
+    h.add(M, "sceMotionSetTiltCorrection", +[](Env&, u32) { return 0u; });
     h.add(M, "sceMotionGetTiltCorrection sceMotionGetGyroBiasCorrection sceMotionGetMagnetometerState", +[](Env&) { return 0u; });
     h.add(M, "sceMotionGetSensorState", +[](Env& e, u32 p, u32 n) -> u32 {
         if (!p || !n || n > 64) return 0x80360200;
@@ -122,10 +151,11 @@ void register_dialogs(Hle& h) {
         return 0; });
     h.add(M, "sceMotionGetState", +[](Env& e, u32 p) -> u32 {
         if (!p) return 0x80360200;
-        std::memset(e.mem.host(p, 0x100), 0, 0x100); e.mem.write<u32>(p, u32(K.now()));
-        for (u32 i = 0; i < 3; i++) { e.mem.write<float>(p + 4 + i * 4, e.input.accel[i]); e.mem.write<float>(p + 16 + i * 4, e.input.gyro[i]); e.mem.write<float>(p + 0xD0 + i * 4, std::round(e.input.accel[i])); }
-        e.mem.write<float>(p + 0x34, 1.f); // no turn at all, as a quaternion and as two matrices
-        for (u32 m : {0x40u, 0x80u}) for (u32 i = 0; i < 4; i++) e.mem.write<float>(p + m + i * 20, 1.f);
+        std::memset(e.mem.host(p, 248), 0, 248); e.mem.write<u32>(p, u32(K.now())); e.mem.write<u64>(p + 0xC8, K.now());
+        for (u32 i = 0; i < 3; i++) { e.mem.write<float>(p + 4 + i * 4, e.input.accel[i]); e.mem.write<float>(p + 16 + i * 4, e.input.gyro[i]); }
+        facing(e, p + 0xBC); follow(e); const float *q = motion(e).q, x = q[0], y = q[1], z = q[2], w = q[3]; for (u32 i = 0; i < 4; i++) e.mem.write<float>(p + 0x28 + i * 4, q[i]);
+        const float turn[16] = {1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y), 0, 2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x), 0, 2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y), 0, 0, 0, 0, 1};
+        for (u32 m : {0x38u, 0x78u}) for (u32 i = 0; i < 16; i++) e.mem.write<float>(p + m + i * 4, turn[i]);
         return 0; });
 
     static u32 deadband = 1; static float threshold = 0;

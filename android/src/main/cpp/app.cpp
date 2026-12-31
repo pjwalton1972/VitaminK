@@ -155,6 +155,8 @@ FN(void, touch)(JNIEnv* e, jobject, jint panel, jintArray a) { // id, x, y; and 
     std::vector<Input::Touch> t; for (size_t i = 0; i + 2 < v.size(); i += 3) t.push_back({u8(v[i]), i16(v[i + 1]), i16(v[i + 2])});
     if (auto s = now()) s->touch(panel, std::move(t));
 }
+FN(void, tilt)(JNIEnv*, jobject, jfloat x, jfloat y, jfloat z, jfloat rx, jfloat ry, jfloat rz) { const float a[3] = {x, y, z}, g[3] = {rx, ry, rz}; if (auto s = now()) s->tilt(a, g); }
+FN(void, language)(JNIEnv*, jobject, jint l) { g_language = l; }
 FN(void, surface)(JNIEnv* e, jobject, jobject surface) {
     { std::lock_guard g(window_lock);
       if (window) ANativeWindow_release(window);
