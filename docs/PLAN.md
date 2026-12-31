@@ -71,6 +71,8 @@ Its sound filters and the camera's JPEGs (`src/jpeg.cpp`, our own reader and wri
 
 The fifth (Ys: Memories of Celceta) shares its work out with Sony's libult, whose light threads stand on fibres: ones without a stack borrow their thread's, and begin again each time they're switched to. It reads the picture that it's drawing on as 8-bit colour, has pictures halved as they're stored, and reads how bright a tiny copy is to set the exposure. Echoes are laid out but not made yet.
 
+The sixth (Persona 4 Golden) has a program for each way of blending: they read the picture and end with a sum of two products of bytes. Where that's something graphics processors do by themselves, the last instruction's taken off and it's left to them (`leave_blending` in `src/gxm/gxp.cpp`), which gives the same picture to within rounding.
+
 Touch gestures (`src/hle/gestures.cpp`) have no public description. Their events are laid out as a game was seen to read them; how far a finger moves before it's a drag, and how long a tap can last, are our judgement until `tests/gestures` has been run on a real Vita.
 
 The second commercial game (Tokyo Xanadu) needed very little: a newer way to ask for a film's pictures, one sum about ATRAC9 sounds, and three things in shaders (textures that arrive as a single number, tests of a third or fourth channel, and a pixel that sets its own depth). All of its 26,616 shaders translate.
@@ -120,4 +122,5 @@ All built from source with vitasdk, and run through `vitamink`.
 | The Legend of Heroes: Trails of Cold Steel (a game from a card, decrypted on its owner's Vita) | Title, menu, New Game and the opening scenes, drawn as they should be with focus blur, shadows and glow, and with music, voices and effects. Its films play too. Played only as far as the first few minutes, on a computer; not yet on a phone |
 | Uncharted: Golden Abyss (likewise) | Title, New Game, the opening scene and the first climb, lit as on the Vita. The checkpoint there loads again |
 | Ys: Memories of Celceta (likewise) | Title, New Game, the prologue and the first scenes in town, at 30 frames a second |
+| Persona 4 Golden (likewise) | Its films, title, New Game, the Velvet Room and the first day in Inaba, at 30 frames a second |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |

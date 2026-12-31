@@ -448,7 +448,7 @@ struct Translator {
     // Golden has five: normal, by the picture's own alpha, adding, taking away, and turning round), and how it works was read from those.
     // What becomes of alpha isn't certain: here it's that of what's being drawn.
     void blend() {
-        if (h(22, 21) || hb(18) || h(14, 9) || hb(2) || !hb(23) || !hb(20) || h(19, 16) || f(20, 19) || f(17, 14)) unknown("a sum of bytes");
+        if (h(22, 21) || hb(18) || h(14, 9) || hb(2) || !hb(23) || !hb(20) || h(19, 16) || f(20, 19) || f(17, 17) || f(15, 14)) unknown("a sum of bytes"); // (16 comes with taking away, now and then; it's among those for alpha)
         predicate_short(); using U2 = Builder::U2;
         Operand d = dest7(h(1, 0), hb(19), f(27, 21), 1), s1 = source7(f(31, 30), hb(17), f(13, 7), 1), s2 = source7(f(29, 28), hb(16), f(6, 0), 1); for (Operand* o : {&d, &s1, &s2}) if (o->bank == Bank::I) o->n *= 4;
         V x = register_bits(s1), y = register_bits(s2), sum = b.u2(U2::And, f(18, 18) ? y : x, b.constant(0xFF000000)); const bool away = f(18, 18);

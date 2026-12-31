@@ -12,7 +12,7 @@ static void leave_blending(Program& p) {
     struct Way { u32 hi, lo; Program::Blend b; }; static const Way ways[] = { // from O0, and PA0 or SA0
         {0x809080D8, 0x90000000, {true, 1, 4, 5}}, {0x809080C0, 0x90000000, {true, 1, 4, 1}}, {0x80908120, 0x90000000, {true, 1, 8, 9}}, {0x81900080, 0x90000000, {true, 1, 7, 0}}, {0x81900020, 0x60040000, {true, 3, 4, 1}}, {0x90800880, 0x90000000, {true, 1, 0, 1, 4}}}; // (the last leaves colours alone)
     for (auto& w : ways) for (u32 bank : {2u, 3u}) {
-        const u32 want = w.lo >> 28 == 9 ? bank << 30 | 1u << 28 : 1u << 30 | bank << 28 | 0x40000; if ((hi & ~3u) != w.hi || lo != want) continue;
+        const u32 want = w.lo >> 28 == 9 ? bank << 30 | 1u << 28 : 1u << 30 | bank << 28 | 0x40000; if ((hi & ~3u) != w.hi || (lo & ~(want & 0x40000 ? 0x10000u : 0u)) != want) continue;
         for (size_t i = 0; i < at; i++) { const u32 l = u32(c[i]), g = u32(c[i] >> 32); if (g >> 27 < 0x1E && ((l >> 30 == 1 && !(g >> 17 & 1)) || ((l >> 28 & 3) == 1 && !(g >> 16 & 1)))) return; } // it may use what it's read for more than that
         c[at] = (MOVE & ~0xC0000000ull) | u64(bank) << 30; if (moved) c[at] = (c[at] & ~(3ull << 32)) | 2ull << 32;
         p.blend = w.b; p.reads_colour = false; return;
