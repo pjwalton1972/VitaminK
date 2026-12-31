@@ -92,6 +92,7 @@ void register_system(Hle& h) {
     h.add(P, "sceKernelLibcGmtime_r sceKernelLibcLocaltime_r", broken);
     h.add(P, "sceKernelLibcMktime", +[](Env& e, Ptr<i32> p, Ptr<u32> t) -> u32 { tm m{}; m.tm_sec = p.read(e); m.tm_min = p.read(e, 1); m.tm_hour = p.read(e, 2); m.tm_mday = p.read(e, 3); m.tm_mon = p.read(e, 4); m.tm_year = p.read(e, 5); time_t s = timegm(&m); if (t) t.write(e, u32(s)); return 0; });
     h.add(P, "sceKernelGetProcessParam", +[](Env& e) { return K.linker.modules.empty() ? 0u : K.linker.modules.front()->process_param; });
+    h.add("SceDebugLed", "sceKernelSetGPO", +[](Env&, u32) { return 0u; }); h.add("SceDebugLed", "sceKernelGetGPI", +[](Env&) { return 0u; }); // the lights and switches on developers' machines
     h.add(P, "sceKernelCallAbortHandler", +[](Env& e, u32 how, u32) { // it's given up, and the Vita would close it
         std::string why = "The program gave up"; if (!e.vfs.not_there.empty()) why += ", after looking for " + e.vfs.not_there + ", which isn't in its folder";
         K.fault(fmt("the program is ending itself (%x)", how), e.cpu.regs()[14]); K.trouble = why + "."; return 0u; });

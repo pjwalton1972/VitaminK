@@ -180,7 +180,13 @@ u32 Kernel::cond_wait(u32 uid, u32 timeout_ptr, bool light) {
     if (it == conds.end() || it->second.light != light) return err::UNKNOWN_COND_ID + (light ? 0x20 : 0);
     u32 mid = it->second.mutex; auto mi = mutexes.find(mid);
     if (mi == mutexes.end()) return err::UNKNOWN_MUTEX_ID + (light ? 0x40 : 0);
-    if (mi->second.owner != current->uid) return err::MUTEX_NOT_OWNED + (light ? 0x40 : 0);
+    if (mi->second.owner != current->uid) {
+        const u32 why = err::MUTEX_NOT_OWNED + (light ? 0x40 : 0); if (!timeout_ptr) return why;
+        // Refused at once on a Vita. But some programs (Ys: Memories of Celceta) then ask again, over and over, for as long as there's
+        // nothing to do: that's a whole core kept busy. So it takes as long as they were ready to wait, up to a millisecond.
+        const u64 until = now() + std::min<u64>(mem.read<u32>(timeout_ptr), 1000); Thread* t = current;
+        wait(uid, [](u32&) { return false; }, 0, [this, t, why] { ready(*t, why); }); t->deadline = until; return why;
+    }
     Mutex& m = mi->second; Thread* t = current; int depth = m.count;
     // Woken or timed out, the mutex has to be ours again before we carry on.
     auto reacquire = [this, t, mid, &m, depth](u32 result) {
@@ -279,7 +285,7 @@ void Kernel::fault(const std::string& what, u32 pc) {
 std::string Kernel::describe_threads() const {
     std::string s;
     for (auto& [id, t] : threads)
-        s += fmt("  %08x %-24s prio %3d %s on %08x pc %s, from %s\n", id, t->name.c_str(), t->priority,
+        s += fmt("  %08x %-24s ran %7llu ms prio %3d %s on %08x pc %s, from %s\n", id, t->name.c_str(), (unsigned long long)(t->clocks / HZ_PER_US / 1000), t->priority,
                  t->state == TState::Ready ? "ready  " : t->state == TState::Waiting ? "waiting" : "dormant", t->state == TState::Waiting ? t->wait_uid : 0, linker.where(t->ctx.r[15]).c_str(), linker.where(t->ctx.r[14]).c_str());
     for (auto& [id, m] : mutexes) if (m.owner) s += fmt("  %08x mutex %s is held by %08x, %d deep\n", id, m.name.c_str(), m.owner, m.count);
     return s;

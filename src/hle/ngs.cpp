@@ -16,7 +16,7 @@
 namespace {
 enum : u32 { BAD_PARAM = 0x804A0002, BAD_ALIGNMENT = 0x804A0003, NO_ASSETS = 0x804A0006, NOT_AVAILABLE = 0x804A0007, LOCKED = 0x804A0008, WRONG_SYSTEM = 0x804A000B, BAD_HANDLE = 0x804A000C, BAD_SIZE = 0x804A000D, NO_PATCH = 0x804A000E, WRONG_PARAMS = 0x804A000F, BAD_STATE = 0x804A0010 };
 enum Kind : u32 { Wave, Atrac9, SimpleWave, SimpleAtrac9, Scream, ScreamAtrac9, Mix, Master, Reverb, Squash, SquashByAnother, Equal, Distort, Other };
-constexpr u32 PCM_PARAMS = 0x5CE6, ATRAC9_PARAMS = 0x5CAA, REVERB_PARAMS = 0x5CE7, ENVELOPE_PARAMS = 0x5CE3, DISTORTION_PARAMS = 0x5CE2, FILTER_PARAMS = 0x5CE4, EQ_PARAMS = 0x5CEC, SEND_PARAMS = 0x5CE5, COMPRESSOR_PARAMS = 0x5CE1; // the low halves of 0x0101....
+constexpr u32 PCM_PARAMS = 0x5CE6, ATRAC9_PARAMS = 0x5CAA, REVERB_PARAMS = 0x5CE7, ENVELOPE_PARAMS = 0x5CE3, DISTORTION_PARAMS = 0x5CE2, FILTER_PARAMS = 0x5CE4, EQ_PARAMS = 0x5CEC, SEND_PARAMS = 0x5CE5, COMPRESSOR_PARAMS = 0x5CE1, ECHO_PARAMS = 0x5CEB; // the low halves of 0x0101....
 constexpr u32 MODULES = 12, MODULE_ROOM = 0x100, VOICE_ROOM = 0x40 + MODULES * MODULE_ROOM, RACK_ROOM = 0x100;
 constexpr u32 DEFINITION = 0x4E470000, SVC_NEXT = Hle::INTERNAL + 2;
 constexpr int MAX_GRAIN = 512;
@@ -228,6 +228,11 @@ void make(Env& e, Voice& v, u64 count, int n) {
             const u32 q = v.params(part) + 8; auto f = [&](u32 i) { return e.mem.read<float>(q + i * 4); };
             v.squash.run({f(0), f(1), f(2), f(3), f(4), f(7), e.mem.read<u32>(q + 20) != 0, e.mem.read<u32>(q + 24) != 0}, sum.data(), aside ? key.data() : sum.data(), n);
         }
+        // Echoes: 128 bytes for each channel, with how much of the plain sound and of the echoes, then four echoes of 28 bytes. Only the plain sound's done yet.
+        if (v.kind == Other && v.modules[1].id == ECHO_PARAMS && v.modules[1].bypass != 2) for (u32 c = 0; c < 2; c++) {
+            const float dry = e.mem.read<float>(v.params(1) + 8 + c * 128), wet = e.mem.read<float>(v.params(1) + 12 + c * 128); if (wet != 0) e.problem("sound: echoes aren't done yet, so they're left out");
+            for (int i = 0; i < n; i++) sum[size_t(i * 2) + c] *= dry;
+        }
         if (v.kind == Equal || v.kind == Distort) colour(e, v, sum, n);
         v.sound = sum;
     }
@@ -277,7 +282,6 @@ u32 rack_init(Env& e, u32 system, u32 room, u32 d, Ptr<u32> out) {
     if (e.mem.read<u32>(room + 4) < rack_size(e, d)) return BAD_SIZE;
     Rack& r = g.racks[base]; r = {}; r.handle = base; r.system = system; r.user = e.mem.read<u32>(d + 20); std::memset(e.mem.host(base, rack_size(e, d)), 0, rack_size(e, d));
     Kind kind = Kind(e.mem.read<u32>(d) & 255); u32 slots = std::clamp<u32>(e.mem.read<u32>(d + 16), 0, 64), outputs = kind == Wave || kind == Atrac9 || kind == Scream || kind == ScreamAtrac9 ? 4 : kind == SimpleWave || kind == SimpleAtrac9 ? 2 : kind == Master ? 0 : 1;
-    if (kind == Other) e.problem("sound: an effect that isn't done yet, so it's left out");
     for (u32 i = 0, n = e.mem.read<u32>(d + 4); i < n; i++) {
         auto v = std::make_unique<Voice>(); v->handle = base + RACK_ROOM + i * VOICE_ROOM; v->rack = base; v->kind = kind; v->channels = e.mem.read<i32>(d + 8); v->outputs.assign(outputs, std::vector<Patch*>(slots, nullptr));
         g.voices[v->handle] = v.get(); r.voices.push_back(std::move(v));
@@ -298,11 +302,11 @@ u32 join(Env& e, Ptr<u32> q, Ptr<u32> out) {
     auto p = std::make_unique<Patch>(); p->handle = g.next_patch++; p->from = a; p->output = o; p->slot = s; p->to = b; p->input = in;
     slots[s] = p.get(); b->inputs.push_back(p.get()); out.write(e, p->handle); g.patches[p->handle] = std::move(p); return 0;
 }
-u32 params_size(u32 id) { return id == PCM_PARAMS ? 84 : id == ATRAC9_PARAMS ? 96 : id == REVERB_PARAMS ? 76 : id == ENVELOPE_PARAMS || id == EQ_PARAMS ? 72 : id == DISTORTION_PARAMS ? 32 : id == FILTER_PARAMS ? 24 : id == SEND_PARAMS ? 16 : id == COMPRESSOR_PARAMS ? 40 : MODULE_ROOM; }
+u32 params_size(u32 id) { return id == PCM_PARAMS ? 84 : id == ATRAC9_PARAMS ? 96 : id == REVERB_PARAMS ? 76 : id == ENVELOPE_PARAMS || id == EQ_PARAMS ? 72 : id == DISTORTION_PARAMS ? 32 : id == FILTER_PARAMS ? 24 : id == SEND_PARAMS ? 16 : id == COMPRESSOR_PARAMS ? 40 : id == ECHO_PARAMS ? 256 : MODULE_ROOM; }
 void use_params(Env& e, Voice& v, u32 m, u32 id) {
     Module& x = v.modules[m]; if (x.id == (id & 0xFFFF)) return;
     x.id = id & 0xFFFF; u32 at = v.params(m); std::memset(e.mem.host(at, MODULE_ROOM), 0, MODULE_ROOM); e.mem.write<u32>(at, id); e.mem.write<u32>(at + 4, params_size(x.id));
-    if (params_size(x.id) == MODULE_ROOM) e.problem(fmt("sound: part %u of a voice has settings (%08x) that aren't done yet", m, id));
+    if (params_size(x.id) == MODULE_ROOM && x.id != ECHO_PARAMS) e.problem(fmt("sound: part %u of a voice has settings (%08x) that aren't done yet", m, id));
 }
 u32 lock(Env& e, u32 h, u32 m, u32 id, Ptr<u32> out) {
     Voice* v = voice(e, h); if (!v) return BAD_HANDLE;

@@ -26,13 +26,13 @@ struct Recognizer {
     Point last{}; u64 last_time = 0; u32 count = 0; float from = 0, before = 0; u16 pair[2]{}; std::vector<u16> done;  // done: fingers that have had their event
     bool holds(Point p) const { return p.x >= area[0] && p.y >= area[1] && p.x < area[0] + area[2] && p.y < area[1] + area[3]; }
 };
-struct Gestures { bool on = false; std::vector<Finger> fingers[2]; std::map<u32, Recognizer> all; u16 next_finger = 1; u32 next_event = 1; u64 time = 0; };
+struct Gestures { bool on = false; std::vector<Finger> fingers[2]; std::map<u32, Recognizer> all; u16 next_finger = 1; u32 next_event = 1; u64 time = 0, step = 0; };
 Gestures& G(Env& e) { if (!e.gestures) e.gestures = std::make_shared<Gestures>(); return *static_cast<Gestures*>(e.gestures.get()); }
 
 void fingers(Env& e, Gestures& g, u32 port, u32 data) {
     auto& v = g.fingers[port]; std::erase_if(v, [](auto& f) { return f.state == End; }); std::vector<bool> seen(v.size());
     if (data) {
-        g.time = e.mem.read<u64>(data);
+        const u64 was = g.time; g.time = e.mem.read<u64>(data); if (g.time != was) g.step = was ? g.time - was : 0;
         for (u32 i = 0, n = std::min(e.mem.read<u32>(data + 12), 8u); i < n; i++) {
             const u32 q = data + 16 + i * 16; const u8 id = e.mem.read<u8>(q); const Point p{e.mem.read<i16>(q + 2), e.mem.read<i16>(q + 4)};
             auto it = std::find_if(v.begin(), v.end(), [&](auto& f) { return f.report == id; });
@@ -101,6 +101,15 @@ void register_gestures(Hle& h) {
     h.add(S, "sceSystemGestureResetPrimitiveTouchRecognizer", +[](Env& e) -> u32 { for (auto& v : G(e).fingers) v.clear(); return 0; });
     h.add(S, "sceSystemGestureUpdatePrimitiveTouchRecognizer", +[](Env& e, u32 front, u32 back) -> u32 { auto& g = G(e); if (!g.on) return BAD; fingers(e, g, 0, front); fingers(e, g, 1, back); return 0; });
     h.add(S, "sceSystemGestureGetPrimitiveTouchEventsCount", +[](Env& e) -> u32 { auto& g = G(e); return u32(g.fingers[0].size() + g.fingers[1].size()); });
+    // The same fingers, listed: 96 bytes for each
+    h.add(S, "sceSystemGestureGetPrimitiveTouchEvents", +[](Env& e, u32 out, u32 room, Ptr<u32> count) -> u32 {
+        auto& g = G(e); if (!g.on || !out) return BAD;
+        u32 n = 0; for (auto& v : g.fingers) for (auto& f : v) {
+            if (n == room) break;
+            const u32 q = out + n++ * 96; std::memset(e.mem.host(q, 96), 0, 96); auto put = [&](u32 at, Point p) { e.mem.write<i16>(q + at, p.x); e.mem.write<i16>(q + at + 2, p.y); };
+            e.mem.write<u32>(q, f.state); e.mem.write<u16>(q + 4, f.id); put(6, f.first); put(12, f.now); put(18, f.by); e.mem.write<u64>(q + 24, g.step); e.mem.write<u64>(q + 32, g.time - f.since);
+        }
+        if (count) count.write(e, n); return 0; });
     h.add(S, "sceSystemGestureCreateTouchRecognizer", +[](Env& e, u32 at, u32 kind, u32 port, u32 rect, u32 how) -> u32 {
         kind &= 255; port &= 255; if (!at || port > 1 || !kind || kind > Turn || kind & (kind - 1)) return BAD;
         Recognizer r{}; r.kind = kind; r.port = port; r.taps = 1; r.hold_us = 500000; if (!area(e, r, rect)) return BAD;
@@ -111,6 +120,10 @@ void register_gestures(Hle& h) {
     h.add(S, "sceSystemGestureUpdateTouchRecognizer", +[](Env& e, u32 at) -> u32 { Recognizer* r = find(e, at); if (!r) return BAD; look(G(e), *r); return 0; });
     h.add(S, "sceSystemGestureUpdateTouchRecognizerRectangle", +[](Env& e, u32 at, u32 rect) -> u32 { Recognizer* r = find(e, at); return r && rect && area(e, *r, rect) ? 0 : BAD; });
     h.add(S, "sceSystemGestureGetTouchEventsCount", +[](Env& e, u32 at) -> u32 { Recognizer* r = find(e, at); return r ? u32(r->events.size()) : BAD; });
+    h.add(S, "sceSystemGestureGetTouchEvents", +[](Env& e, u32 at, u32 out, u32 room, Ptr<u32> count) -> u32 { // 144 bytes for each
+        Recognizer* r = find(e, at); if (!r || !out) return BAD;
+        u32 n = 0; for (auto& x : r->events) { if (n == room) break; give(e, *r, x, out + n++ * 144); }
+        if (count) count.write(e, n); return 0; });
     h.add(S, "sceSystemGestureGetTouchEventByIndex", +[](Env& e, u32 at, u32 n, u32 out) -> u32 { Recognizer* r = find(e, at); if (!r) return BAD; return n < r->events.size() ? give(e, *r, r->events[n], out) : NONE; });
     h.add(S, "sceSystemGestureGetTouchEventByEventID", +[](Env& e, u32 at, u32 id, u32 out) -> u32 { Recognizer* r = find(e, at); if (!r) return BAD; for (auto& x : r->events) if (x.id == id) return give(e, *r, x, out); return NONE; });
 }
