@@ -117,5 +117,5 @@ private:
 
 std::string guest_format(Env& e, const std::string& f, Args a); // printf, reading guest arguments
 
-void register_reels(Hle&); void register_threads(Hle&); void register_system(Hle&); void register_io(Hle&); void register_devices(Hle&); void register_rtc(Hle&); void register_http(Hle&); void register_fios(Hle&); void register_ngs(Hle&); void register_saves(Hle&); void register_np(Hle&); void register_films(Hle&); void register_gestures(Hle&); void register_fibers(Hle&);
+void register_reels(Hle&); void register_pictures(Hle&); void register_threads(Hle&); void register_system(Hle&); void register_io(Hle&); void register_devices(Hle&); void register_rtc(Hle&); void register_http(Hle&); void register_fios(Hle&); void register_ngs(Hle&); void register_saves(Hle&); void register_np(Hle&); void register_films(Hle&); void register_gestures(Hle&); void register_fibers(Hle&);
 void register_audio(Hle&); void register_services(Hle&); void register_gxm(Hle&); void register_dialogs(Hle&); void register_net(Hle&); void register_fonts(Hle&);

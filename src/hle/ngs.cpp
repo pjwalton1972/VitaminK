@@ -5,6 +5,7 @@
 // from how a game fills them in.
 #include "hle.h"
 #include "compressor.h"
+#include "filter.h"
 #include "libatrac9.h"
 #include <algorithm>
 #include <cmath>
@@ -14,7 +15,7 @@
 
 namespace {
 enum : u32 { BAD_PARAM = 0x804A0002, BAD_ALIGNMENT = 0x804A0003, NO_ASSETS = 0x804A0006, NOT_AVAILABLE = 0x804A0007, LOCKED = 0x804A0008, WRONG_SYSTEM = 0x804A000B, BAD_HANDLE = 0x804A000C, BAD_SIZE = 0x804A000D, NO_PATCH = 0x804A000E, WRONG_PARAMS = 0x804A000F, BAD_STATE = 0x804A0010 };
-enum Kind : u32 { Wave, Atrac9, SimpleWave, SimpleAtrac9, Scream, ScreamAtrac9, Mix, Master, Reverb, Squash, SquashByAnother, Other };
+enum Kind : u32 { Wave, Atrac9, SimpleWave, SimpleAtrac9, Scream, ScreamAtrac9, Mix, Master, Reverb, Squash, SquashByAnother, Equal, Distort, Other };
 constexpr u32 PCM_PARAMS = 0x5CE6, ATRAC9_PARAMS = 0x5CAA, REVERB_PARAMS = 0x5CE7, ENVELOPE_PARAMS = 0x5CE3, DISTORTION_PARAMS = 0x5CE2, FILTER_PARAMS = 0x5CE4, EQ_PARAMS = 0x5CEC, SEND_PARAMS = 0x5CE5, COMPRESSOR_PARAMS = 0x5CE1; // the low halves of 0x0101....
 constexpr u32 MODULES = 12, MODULE_ROOM = 0x100, VOICE_ROOM = 0x40 + MODULES * MODULE_ROOM, RACK_ROOM = 0x100;
 constexpr u32 DEFINITION = 0x4E470000, SVC_NEXT = Hle::INTERNAL + 2;
@@ -88,7 +89,7 @@ struct Patch { u32 handle = 0; Voice* from = nullptr; u32 output = 0, slot = 0; 
 struct Rack;
 struct Voice {
     u32 handle = 0, rack = 0; Kind kind = Other; int channels = 2; bool active = false, paused = false, key_off = false; u32 updates = 0, finished = 0, finished_user = 0;
-    Module modules[MODULES]; Player player; Room room; Compressor squash; std::vector<std::vector<Patch*>> outputs; std::vector<Patch*> inputs;
+    Module modules[MODULES]; Player player; Room room; Compressor squash; Filter bands[4], filter; std::vector<std::vector<Patch*>> outputs; std::vector<Patch*> inputs;
     Grain sound{}; u64 made = 0; bool making = false;
     u32 params(u32 m) const { return handle + 0x40 + m * MODULE_ROOM; }
 };
@@ -191,11 +192,26 @@ void envelope(Env& e, Voice& v, u32 m, int n) {
     }
 }
 
+// Distortion, four bands of equaliser and a filter, whichever of them the voice has, in the order that they're in.
+void colour(Env& e, Voice& v, Grain& s, int n) {
+    for (u32 m = 0; m < MODULES; m++) {
+        const u32 id = v.modules[m].id, p = v.params(m) + 8; if (v.modules[m].bypass == 2) continue;
+        auto f = [&](u32 i) { return e.mem.read<float>(p + i * 4); };
+        auto band = [&](Filter& b, u32 i) { const u32 kind = e.mem.read<u32>(p + i * 16); if (kind >= Filter::KINDS) e.problem("sound: a kind of filter that isn't known"); b.run(int(std::min<u32>(kind, Filter::KINDS)), f(i * 4 + 1), f(i * 4 + 2), f(i * 4 + 3), s.data(), n); };
+        if (id == FILTER_PARAMS) band(v.filter, 0);
+        else if (id == EQ_PARAMS) for (u32 i = 0; i < 4; i++) band(v.bands[i], i);
+        else if (id == DISTORTION_PARAMS) { // how hard it's driven, something that's not known, where it's cut off, what's too quiet to let through, and how much of it and of the plain sound to mix
+            const float drive = f(0), cut = std::fabs(f(2)), gate = f(3), wet = f(4), dry = f(5); if (wet == 0 && dry == 1) continue;
+            if (f(1) != 0) e.problem("sound: part of distortion isn't done yet, so it's left out");
+            for (int i = 0; i < n * 2; i++) { const float x = s[size_t(i)]; s[size_t(i)] = x * dry + (std::fabs(x) < gate ? 0 : std::clamp(x * drive, -cut, cut)) * wet; }
+        }
+    }
+}
 void make(Env& e, Voice& v, u64 count, int n) {
     if (v.made == count || v.making) return;
     v.making = true;
     if (!v.active || v.paused) v.sound.fill(0);
-    else if (v.kind <= ScreamAtrac9) { play(e, v, n); v.player.made += u32(n); if (const u32 m = module_of(v, ENVELOPE_PARAMS); m != ~0u && v.active) envelope(e, v, m, n); }
+    else if (v.kind <= ScreamAtrac9) { play(e, v, n); v.player.made += u32(n); colour(e, v, v.sound, n); if (const u32 m = module_of(v, ENVELOPE_PARAMS); m != ~0u && v.active) envelope(e, v, m, n); }
     else {
         Grain sum{}, key{}; const u32 part = v.kind == Squash ? 1 : v.kind == SquashByAnother ? 2 : ~0u; const bool aside = v.kind == SquashByAnother && v.modules[1].bypass != 2;
         for (Patch* p : v.inputs) {
@@ -212,6 +228,7 @@ void make(Env& e, Voice& v, u64 count, int n) {
             const u32 q = v.params(part) + 8; auto f = [&](u32 i) { return e.mem.read<float>(q + i * 4); };
             v.squash.run({f(0), f(1), f(2), f(3), f(4), f(7), e.mem.read<u32>(q + 20) != 0, e.mem.read<u32>(q + 24) != 0}, sum.data(), aside ? key.data() : sum.data(), n);
         }
+        if (v.kind == Equal || v.kind == Distort) colour(e, v, sum, n);
         v.sound = sum;
     }
     if (v.active && !v.paused) v.updates++;
@@ -249,7 +266,7 @@ void note_cut(Env& e, Voice& v) {
     u32 p = v.params(player_of(v)), b = p + 8 + u32(v.player.buffer & 3) * 12, bytes = e.mem.read<u32>(b + 4); if (e.mem.read<i16>(b + 8) || !e.mem.read<u8>(p + 79) || bytes < 20000 || v.player.at >= bytes) return;
     const float each = 16.f * float(std::clamp<int>(e.mem.read<u8>(p + 76), 1, 2)) * e.mem.read<float>(p + 56) / 28; if (each > 0) logf(Log::Info, "sound: the program stopped one after %.1f of its %.1f seconds", double(float(v.player.at) / each), double(float(bytes) / each));
 }
-void stop(Voice& v) { v.active = v.paused = v.key_off = false; v.player.reset(); v.squash = {}; }
+void stop(Voice& v) { v.active = v.paused = v.key_off = false; v.player.reset(); v.squash = {}; for (Filter& f : v.bands) f = {}; v.filter = {}; }
 
 u32 rack_size(Env& e, u32 d) { return RACK_ROOM + e.mem.read<u32>(d + 4) * VOICE_ROOM; }
 bool good_rack(Env& e, u32 d) { i32 n = e.mem.read<i32>(d + 4), c = e.mem.read<i32>(d + 8); return (e.mem.read<u32>(d) & 0xFFFF0000) == DEFINITION && n > 0 && n <= 256 && c >= 1 && c <= 2; }
@@ -300,11 +317,6 @@ u32 set_block(Env& e, u32 h, u32 p, u32 size, Ptr<u32> errors) {
     for (u32 end = p + size; p + 16 <= end;) {
         u32 m = e.mem.read<u32>(p), id = e.mem.read<u32>(p + 8), n = e.mem.read<u32>(p + 12); if (n < 8 || p + 8 + n > end) { bad++; r = BAD_SIZE; break; }
         if (m >= MODULES || n > MODULE_ROOM) { bad++; r = BAD_PARAM; } else { use_params(e, *v, m, id); std::memcpy(e.mem.host(v->params(m), n), e.mem.host(p + 8, n), n);
-            const u32 kind = id & 0xFFFF; bool used = false; // these are given with every voice, but mostly turned off
-            if (kind == EQ_PARAMS && n >= 72) for (u32 i = 0; i < 4; i++) used |= e.mem.read<u32>(p + 16 + i * 16) != 0;
-            if (kind == FILTER_PARAMS && n >= 24) used = e.mem.read<u32>(p + 16) != 0;
-            if (kind == DISTORTION_PARAMS && n >= 32) for (u32 i = 0; i < 5; i++) used |= e.mem.read<u32>(p + 16 + i * 4) != 0;
-            if (used && v->modules[m].bypass != 2) e.problem(kind == DISTORTION_PARAMS ? "sound: distortion isn't done yet, so it's left out" : "sound: filters aren't done yet, so they're left out");
         }
         p += 8 + n;
     }
@@ -338,12 +350,13 @@ void register_ngs(Hle& h) {
     const char* L = "SceNgs"; h.add_internal(SVC_NEXT, next_call);
     auto def = [&](const char* name, Kind k) {
         static const std::map<Kind, u32 (*)(Env&)> GIVE = {{Wave, +[](Env&) { return DEFINITION | Wave; }}, {Atrac9, +[](Env&) { return DEFINITION | Atrac9; }}, {SimpleWave, +[](Env&) { return DEFINITION | SimpleWave; }}, {SimpleAtrac9, +[](Env&) { return DEFINITION | SimpleAtrac9; }},
-            {Mix, +[](Env&) { return DEFINITION | Mix; }}, {Master, +[](Env&) { return DEFINITION | Master; }}, {Reverb, +[](Env&) { return DEFINITION | Reverb; }}, {Other, +[](Env&) { return DEFINITION | Other; }}, {Squash, +[](Env&) { return DEFINITION | Squash; }}, {SquashByAnother, +[](Env&) { return DEFINITION | SquashByAnother; }}, {Scream, +[](Env&) { return DEFINITION | Scream; }}, {ScreamAtrac9, +[](Env&) { return DEFINITION | ScreamAtrac9; }}};
+            {Mix, +[](Env&) { return DEFINITION | Mix; }}, {Master, +[](Env&) { return DEFINITION | Master; }}, {Reverb, +[](Env&) { return DEFINITION | Reverb; }}, {Other, +[](Env&) { return DEFINITION | Other; }}, {Squash, +[](Env&) { return DEFINITION | Squash; }}, {SquashByAnother, +[](Env&) { return DEFINITION | SquashByAnother; }}, {Equal, +[](Env&) { return DEFINITION | Equal; }}, {Distort, +[](Env&) { return DEFINITION | Distort; }}, {Scream, +[](Env&) { return DEFINITION | Scream; }}, {ScreamAtrac9, +[](Env&) { return DEFINITION | ScreamAtrac9; }}};
         h.add(L, name, GIVE.at(k));
     };
     def("sceNgsVoiceDefGetTemplate1", Wave); def("sceNgsVoiceDefGetAtrac9Voice", Atrac9); def("sceNgsVoiceDefGetSimpleVoice", SimpleWave); def("sceNgsVoiceDefGetSimpleAtrac9Voice", SimpleAtrac9); def("sceNgsVoiceDefGetScreamVoice", Scream); def("sceNgsVoiceDefGetScreamAtrac9Voice", ScreamAtrac9); def("sceNgsVoiceDefGetMixerBuss", Mix); def("sceNgsVoiceDefGetMasterBuss", Master); def("sceNgsVoiceDefGetReverbBuss", Reverb);
     def("sceNgsVoiceDefGetCompressorBuss", Squash); def("sceNgsVoiceDefGetCompressorSideChainBuss", SquashByAnother);
-    def("sceNgsVoiceDefGetDelayBuss sceNgsVoiceDefGetDistortionBuss sceNgsVoiceDefGetEnvelopeBuss sceNgsVoiceDefGetEqBuss sceNgsVoiceDefGetPauserBuss sceNgsVoiceDefGetPitchShiftBuss", Other);
+    def("sceNgsVoiceDefGetEqBuss", Equal); def("sceNgsVoiceDefGetDistortionBuss", Distort);
+    def("sceNgsVoiceDefGetDelayBuss sceNgsVoiceDefGetEnvelopeBuss sceNgsVoiceDefGetPauserBuss sceNgsVoiceDefGetPitchShiftBuss", Other);
     h.add(L, "sceNgsSystemGetRequiredMemorySize", +[](Env&e, Ptr<u32> p, Ptr<u32> n) -> u32 { if (!p || !n) return BAD_PARAM; n.write(e, 0x1000); return 0; });
     h.add(L, "sceNgsSystemInit", +[](Env& e, u32 m, u32 size, Ptr<i32> p, Ptr<u32> out) -> u32 {
         if (!m || !p || !out) return BAD_PARAM;
