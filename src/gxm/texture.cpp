@@ -37,7 +37,8 @@ std::vector<Level> levels(const Texture& t) {
     }
     return r;
 }
-u32 face_bytes(const std::vector<Level>& l) { if (l.empty()) return 0; u32 n = l.back().at + l.back().bytes; return l.size() > 1 ? (n + 2047) & ~2047u : n; }
+// From one face of a cube to the next. Small ones have no gaps between them.
+u32 face_bytes(const std::vector<Level>& l) { if (l.empty()) return 0; u32 n = l.back().at + l.back().bytes; const bool fine = l[0].bytes > l[0].width * l[0].height; return l.size() > 1 && l[0].width > (fine ? 8u : 16u) ? (n + 2047) & ~2047u : n; }
 u64 hash(const u8* p, size_t n) {
     u64 a = 0x9E3779B97F4A7C15ull ^ n, b = a * 3, c = a * 5, d = a * 7; const u64 M = 0xFF51AFD7ED558CCDull; size_t i = 0;
     auto w = [&](size_t o) { u64 v; std::memcpy(&v, p + o, 8); return v; };
