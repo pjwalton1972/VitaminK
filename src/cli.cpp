@@ -4,6 +4,8 @@
 #include "adding.h"
 #include "fetch.h"
 #include "session.h"
+#include <iostream>
+#include <sstream>
 #include <cstdlib>
 #include <zlib.h>
 
@@ -42,6 +44,7 @@ static void write_wav(const std::string& path, const std::vector<i16>& s) {
 static int usage() {
     fprintf(stderr, "usage: vitamink [options] program.vpk|.self|.velf\n"
         "  --seconds N      stop after N seconds of Vita time (default 60)\n"
+        "  --steer T        from T seconds on, save the screenshot, then wait for a line of buttons to press (such as \"10 10 4000:1.5\"), and so on\n"
         "  --screenshot F   save the screen as a PNG when it stops\n"
         "  --every N        with --screenshot, save numbered ones every N seconds as well\n"
         "  --import DIR     bring in system files from your own Vita, into the --data folder\n"
@@ -66,11 +69,12 @@ static int usage() {
     return 2;
 }
 int main(int argc, char** argv) try {
-    std::string first = "eboot.bin", path, shot, data, wav, import, adding, game, vita; double every = 0, seconds = 60; std::vector<std::string> typed; std::vector<int> answers; bool info = false, ours = false, real = false, play = false;
+    std::string first = "eboot.bin", path, shot, data, wav, import, adding, game, vita; double every = 0, seconds = 60; std::vector<std::string> typed; std::vector<int> answers; double steer = -1; bool info = false, ours = false, real = false, play = false;
     std::multimap<double, std::function<void(Input&)>> script;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i]; auto val = [&]() -> std::string { if (i + 1 >= argc) throw Error(a + " needs a value"); return argv[++i]; };
         if (a == "--seconds") seconds = std::stod(val());
+        else if (a == "--steer") steer = std::stod(val());
         else if (a == "--screenshot") shot = val();
         else if (a == "--every") every = std::stod(val());
         else if (a == "--wav") wav = val();
@@ -138,6 +142,10 @@ again:
             float b[960]; m.env.mixer.pull(b, 480); for (float x : b) sound.push_back(i16(x * 32767));
         }
         double t = before + double(m.kernel.now()) / 1e6;
+        if (steer >= 0 && t >= steer) { // stops, shows the screen and waits to be told what's next
+            if (!shot.empty()) try { write_png(m.env, shot); } catch (const Error&) {}
+            std::string line; printf("%.1f, next?\n", t); fflush(stdout); steer = -1; if (std::getline(std::cin, line)) { steer = t + .1; std::istringstream words(line); for (std::string w; words >> w;) { char* rest; const u32 b = u32(strtoul(w.c_str(), &rest, 16)); const double held = *rest == ':' ? atof(rest + 1) : .2; script.emplace(steer, [b](Input& i) { i.buttons = b; }); script.emplace(steer + held, [](Input& i) { i.buttons = 0; }); steer += held + .8; } }
+        }
         while (!script.empty() && script.begin()->first <= t) { script.begin()->second(m.env.input); script.erase(script.begin()); }
         if (every > 0 && !shot.empty() && t >= next_shot) { std::string stem = shot.substr(0, shot.rfind('.')); try { write_png(m.env, stem + fmt("-%03d.png", int(next_shot))); } catch (const Error&) {} next_shot += every; } // (nothing to see yet is fine)
         return t < seconds;

@@ -239,6 +239,9 @@ void register_threads(Hle& h) {
         auto it = K.semas.find(id); if (it == K.semas.end()) return err::UNKNOWN_SEMA_ID;
         std::string n = it->second.name.substr(0, 31); std::memset(e.mem.host(p.addr + 4, 0x34), 0, 0x34); p.write(e, id, 1); std::memcpy(e.mem.host(p.addr + 8, 32), n.c_str(), n.size());
         p.write(e, u32(it->second.init), 11); p.write(e, u32(it->second.count), 12); p.write(e, u32(it->second.max), 13); return 0; });
+    h.add(L, "sceKernelGetEventFlagInfo", +[](Env& e, u32 id, Ptr<u32> p) -> u32 { // size, which, name, 40 how it was made, what it was made with, what it has, how many wait
+        auto it = K.flags.find(id); if (it == K.flags.end()) return err::UNKNOWN_EVF_ID;
+        std::string n = it->second.name.substr(0, 31); std::memset(e.mem.host(p.addr + 4, 0x34), 0, 0x34); p.write(e, id, 1); std::memcpy(e.mem.host(p.addr + 8, 32), n.c_str(), n.size()); p.write(e, it->second.bits, 12); return 0; });
     h.add(L, "sceKernelCreateSema sceKernelCreateSema_16XX", create_sema);
     h.add(L, "sceKernelWaitSema sceKernelWaitSemaCB", +[](Env& e, u32 id, i32 n, u32 t) { return take_sema(e, id, n, t, false); });
     h.add(T, "sceKernelPollSema", +[](Env& e, u32 id, i32 n) { return take_sema(e, id, n, 0, true); });

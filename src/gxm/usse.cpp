@@ -455,7 +455,7 @@ struct Translator {
     // Golden has five: normal, by the picture's own alpha, adding, taking away, and turning round), and how it works was read from those.
     // What becomes of alpha isn't certain: here it's that of what's being drawn; or for Ys VIII's, which multiplies the two, multiplied as well.
     void blend() {
-        const bool both = !hb(20) && h(14, 9) == 4; if (h(22, 21) || hb(18) || (h(14, 9) && !both) || hb(2) || !hb(23) || (!hb(20) && !both) || h(19, 16) || f(20, 19) || f(17, 17) || f(15, 14)) unknown("a sum of bytes"); // (16 comes with taking away, now and then; it's among those for alpha)
+        const bool both = !hb(20) && h(14, 9) == 4, over = hb(20) && h(14, 9) == 1 && hb(2); if (h(22, 21) || hb(18) || (h(14, 9) && !both && !over) || (hb(2) && !over) || (over && f(18, 18)) || !hb(23) || (!hb(20) && !both) || h(19, 16) || f(20, 19) || f(17, 17) || f(15, 14)) unknown("a sum of bytes"); // (16 comes with taking away, now and then; it's among those for alpha)
         predicate_short(); using U2 = Builder::U2;
         Operand d = dest7(h(1, 0), hb(19), f(27, 21), 1), s1 = source7(f(31, 30), hb(17), f(13, 7), 1), s2 = source7(f(29, 28), hb(16), f(6, 0), 1); for (Operand* o : {&d, &s1, &s2}) if (o->bank == Bank::I) o->n *= 4;
         V x = register_bits(s1), y = register_bits(s2), sum = b.u2(U2::And, f(18, 18) ? y : x, b.constant(0xFF000000)); const bool away = f(18, 18);
@@ -466,6 +466,8 @@ struct Translator {
             t = b.f1(F1::Round, b.f2(F2::Mul, b.f2(F2::Min, b.f2(F2::Max, t, num(0)), num(1)), num(255))); sum = b.u2(U2::Or, sum, b.u2(U2::Shl, b.to_int(t, false), b.constant(c * 8)));
         }
         if (both) sum = b.u2(U2::Or, b.u2(U2::And, sum, b.constant(0xFFFFFF)), b.u2(U2::Shl, b.to_int(b.f1(F1::Round, b.f2(F2::Mul, b.f2(F2::Mul, byte(x, 3), byte(y, 3)), num(255))), false), b.constant(24)));
+        // Stranger of Sword City's, which has alpha as the usual way of drawing over has it: what's drawn, and as much of what's there as that lets through.
+        if (over) { V p = byte(x, 3), q = byte(y, 3); V t = b.f2(F2::Add, p, b.f2(F2::Mul, q, b.f2(F2::Add, num(1), b.f1(F1::Neg, p)))); sum = b.u2(U2::Or, b.u2(U2::And, sum, b.constant(0xFFFFFF)), b.u2(U2::Shl, b.to_int(b.f1(F1::Round, b.f2(F2::Mul, t, num(255))), false), b.constant(24))); }
         put(d.bank, d.n, sum);
     }
 

@@ -32,7 +32,7 @@ void register_online(Hle& h) {
     // What a game keeps with Sony
     h.add("SceNpTus", "sceNpTusAbortRequest", fine);
     h.add("SceNpTus", "sceNpTusSetData sceNpTusGetData sceNpTusSetDataVUser sceNpTusGetDataVUser sceNpTusSetMultiSlotVariable sceNpTusGetMultiSlotVariable sceNpTusSetMultiSlotVariableVUser sceNpTusGetMultiSlotVariableVUser sceNpTusGetMultiSlotDataStatus sceNpTusGetMultiUserDataStatus sceNpTssGetData sceNpTusTryAndSetVariableAsync sceNpTusGetMultiSlotDataStatusAsync sceNpTusSetMultiSlotVariableAsync", signed_out);
-    h.add("SceNpScore", "sceNpScoreAbortRequest", fine); h.add("SceNpScore", "sceNpScoreGetBoardInfo sceNpScoreGetRankingByNpId sceNpScoreGetRankingByNpIdAsync", signed_out);
+    h.add("SceNpScore", "sceNpScoreAbortRequest", fine); h.add("SceNpScore", "sceNpScoreWaitAsync sceNpScoreRecordGameDataAsync sceNpScoreGetGameDataAsync sceNpScoreSetPlayerCharacterId sceNpScoreGetBoardInfo sceNpScoreGetRankingByNpId sceNpScoreGetRankingByNpIdAsync", signed_out);
     // Looking for rude words, finding people by name, and timing the connection
     h.add("SceNpUtility", "sceNpWordFilterInit sceNpWordFilterTerm sceNpWordFilterDeleteTitleCtx sceNpWordFilterDeleteRequest sceNpWordFilterAbortRequest sceNpWordFilterSetTimeout sceNpLookupInit sceNpLookupTerm sceNpBandwidthTestShutdown", fine);
     h.add("SceNpUtility", "sceNpWordFilterCreateTitleCtx sceNpWordFilterCreateRequest sceNpWordFilterSanitizeComment sceNpWordFilterSanitizeCommentAsync sceNpWordFilterCensorComment sceNpWordFilterCensorCommentAsync sceNpWordFilterPollAsync sceNpBandwidthTestInitStart sceNpBandwidthTestGetStatus", signed_out);
@@ -45,7 +45,7 @@ void register_online(Hle& h) {
     h.add("SceNpCommon", "sceNpCmpNpId", +[](Env& e, u32 a, u32 b) -> u32 { if (!a || !b) return 0x80550003; return std::memcmp(e.mem.host(a, 16), e.mem.host(b, 16), 16) ? 0x80550605 : 0; }); // the same name?
     h.add("SceNpManager", "sceNpManagerGetCachedParam", signed_out);
     h.add("SceNetCtl", "sceNetCtlGetNatInfo", +[](Env& e, u32 p) -> u32 { if (!p) return 0x80412102; std::memset(e.mem.host(p + 4, 12), 0, 12); return 0; }); // not looked into
-    h.add("SceNearUtil", "sceNearOpenReceivedGiftData sceNearCloseReceivedGiftData sceNearReadReceivedGiftData sceNearReadDiscoveredGiftImage sceNearOpenDiscoveredGiftImage sceNearCloseDiscoveredGiftImage sceNearGetDiscoveredGiftInfo sceNearGetDiscoveredGiftStatus sceNearGetDiscoveredGiftSender sceNearLaunchNearAppForDownload sceNearLaunchNearAppForUpdate", +[](Env&) { return NO_NEAR; });
+    h.add("SceNearUtil", "sceNearOpenReceivedGiftData sceNearCloseReceivedGiftData sceNearReadReceivedGiftData sceNearReadDiscoveredGiftImage sceNearOpenDiscoveredGiftImage sceNearCloseDiscoveredGiftImage sceNearGetDiscoveredGiftInfo sceNearGetDiscoveredGiftStatus sceNearGetDiscoveredGiftSender sceNearLaunchNearAppForDownload sceNearLaunchNearAppForUpdate sceNearFinalizeAndLaunchNearApp sceNearDeleteGift sceNearDeleteDiscoveredGift", +[](Env&) { return NO_NEAR; });
     h.add("SceNetAdhocMatching", "sceNetAdhocMatchingInit sceNetAdhocMatchingTerm sceNetAdhocMatchingStop sceNetAdhocMatchingDelete", fine);
     h.add("SceNetAdhocMatching", "sceNetAdhocMatchingCreate sceNetAdhocMatchingStart sceNetAdhocMatchingSelectTarget", +[](Env&, u32) { return NO_ADHOC; });
     h.add("SceNetCtl", "sceNetCtlAdhocUnregisterCallback", fine); h.add("SceNetCtl", "sceNetCtlAdhocRegisterCallback", +[](Env& e, u32, u32, Ptr<u32> id) { if (id) id.write(e, 0); return 0u; });
