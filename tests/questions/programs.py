@@ -24,15 +24,15 @@ for k in range(32): case(f'mad3_a{k:02}', *three, mad(k, XYZ, XYZ, 0), give(0)) 
 def pair(sel, zn, za, zb, four): return (0x20800002 | (0x08400000 if four else 0) | (zb >> 4) << 20 | zn << 16 | 5 << 12 | za << 6 | (zb & 15) << 2, 0x10000000 | 6 << 18 | sel << 16 | 1 << 12 | 1 << 10 | 7 << 7 | 125)
 for k in range(32): case(f'pair_b{k:02}', *three, pair(2, 0, 0, k, 1), give(1))
 for k in range(32): case(f'pair3_b{k:02}', *three, pair(2, 0, 0, k, 0), give(1))
-# Two colours, as bytes in registers 4 and 5, put together in register 6: every way of weighing each, and every bit whose use isn't known
-bytes_ = [load(0), (0x40810C3E, 0x201DBC00 | 4 << 21), (0x40810C3E, 0x2004FC01 | 5 << 21)]; show = (0x4081017E, 0xA01D8300)
-case('bytes_a', *bytes_, (0x4081017E, 0xA01D8200)); case('bytes_b', *bytes_, (0x4081017E, 0xA01D8280))
-def blend(a, b, na=0, nb=0, hi=0, lo=0): return (0x80900002 | a << 6 | b << 3 | na << 24 | nb << 15) ^ hi, (0xA0000000 | 6 << 21 | 4 << 7 | 5) ^ lo
+# Two colours, as bytes in registers 0 and 1, put together in register 2 (a program has only the four that it's given t in): every way of weighing each, and every bit whose use isn't known
+bytes_ = [load(0), (0x40810C3E, 0x201DBC00), (0x40810C3E, 0x2004FC01 | 1 << 21)]; show = (0x4081017E, 0xA01D8100)
+case('byte_a', *bytes_, (0x4081017E, 0xA01D8000)); case('byte_b', *bytes_, (0x4081017E, 0xA01D8080))
+def blend(a, b, na=0, nb=0, hi=0, lo=0): return (0x80900002 | a << 6 | b << 3 | na << 24 | nb << 15) ^ hi, (0xA0000000 | 2 << 21 | 1) ^ lo
 for k in range(8):
-    for n in range(2): case(f'blend_a{k}{n}', *bytes_, blend(k, 0, n, 0), show); case(f'blend_b{k}{n}', *bytes_, blend(0, k, 0, n), show)
-case('blend_normal', *bytes_, blend(3, 3, 0, 1), show); case('blend_minus', *bytes_, blend(3, 0, 0, 1, 0, 1 << 18), show)
-for b in (2, 9, 10, 11, 12, 13, 14, 18, 21, 22): case(f'blend_h{b:02}', *bytes_, blend(3, 3, 0, 1, 1 << b), show)
-for b in (14, 15, 17, 18, 19, 20): case(f'blend_l{b:02}', *bytes_, blend(3, 3, 0, 1, 0, 1 << b), show)
+    for n in range(2): case(f'mix_a{k}{n}', *bytes_, blend(k, 0, n, 0), show); case(f'mix_b{k}{n}', *bytes_, blend(0, k, 0, n), show)
+case('mix_normal', *bytes_, blend(3, 3, 0, 1), show); case('mix_minus', *bytes_, blend(3, 0, 0, 1, 0, 1 << 18), show)
+for b in (2, 9, 10, 11, 12, 13, 14, 18, 21, 22): case(f'mix_h{b:02}', *bytes_, blend(3, 3, 0, 1, 1 << b), show)
+for b in (14, 15, 17, 18, 19, 20): case(f'mix_l{b:02}', *bytes_, blend(3, 3, 0, 1, 0, 1 << b), show)
 with open(sys.path[0] + '/programs.h', 'w') as o:
     o.write('// SPDX-License-Identifier: GPL-3.0-or-later\n// Made by programs.py: two small shaders, and what to put in the second one\'s place for each question.\n#pragma once\n')
     for n, d in (('VERTEX', plain), ('BASE', base)): d = bytes(d) + bytes(-len(d) % 4); o.write(f'alignas(16) static const unsigned {n}[] = {{' + ', '.join('0x%x' % x for x in struct.unpack(f'<{len(d) // 4}I', d)) + '};\n')

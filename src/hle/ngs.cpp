@@ -6,6 +6,7 @@
 #include "hle.h"
 #include "compressor.h"
 #include "echo.h"
+#include "ready.h"
 #include "filter.h"
 #include "libatrac9.h"
 #include <algorithm>
@@ -48,10 +49,11 @@ struct Player {
     void reset() { eaten = made = 0; point = 0; into = 0; level = 1; fell_from = -1; fell = 0; buffer = 0; at = 0; loops = 0; done = false; fresh = true; phase = 0; ready.clear(); used = 0; std::memset(history, 0, sizeof history); carry.clear(); atrac.close(); }
 };
 
-// A room, described the way that I3DL2 and EAX do it: levels in hundredths of a decibel, times in seconds.
+// A room, described the way that I3DL2 and EAX do it: levels in hundredths of a decibel, times in seconds. The first echoes are those
+// of a real Vita, each side's from its own sound; the rest dies away in our own way, but as loud and as long as there (tests/questions).
 struct Room {
-    static constexpr int LINES = 8; std::vector<float> line[LINES], early; int at[LINES]{}, eat = 0; float low[LINES]{}, in_low[2]{}, gain[LINES]{}; std::array<float, 17> set{}; bool ready = false;
-    float room = 0, refl = 0, late = 0, dry = 1, damp = 0, in_damp = 0, feed_in = 0; int refl_delay = 0, late_delay = 0;
+    static constexpr int LINES = 8; std::vector<float> line[LINES], early[2]; int at[LINES]{}, eat = 0; float low[LINES]{}, in_low[2]{}, gain[LINES]{}; std::array<float, 17> set{}; bool ready = false;
+    float room = 0, refl = 0, late = 0, dry = 1, damp = 0, in_damp = 0, feed_in = 0; int refl_delay = 0, late_delay = 0, taps[2][7]{};
     static float level(float mb) { return mb <= -9999 ? 0.f : std::pow(10.f, mb / 2000.f); }
     // How much a one-pole low-pass must smooth to turn the reference frequency down by `ratio`.
     static float smoothing(float ratio, float hz) {
@@ -62,21 +64,23 @@ struct Room {
     void tune(const std::array<float, 17>& p) {
         if (ready && p == set) return;
         static const int LENGTHS[LINES] = {1087, 1283, 1447, 1663, 1847, 2053, 2239, 2437};
-        if (!ready) { for (int i = 0; i < LINES; i++) line[i].assign(size_t(LENGTHS[i]), 0); early.assign(1 << 15, 0); ready = true; }
+        if (!ready) { for (int i = 0; i < LINES; i++) line[i].assign(size_t(LENGTHS[i]), 0); for (auto& x : early) x.assign(1 << 15, 0); ready = true; }
         set = p; room = level(p[0]); float hz = p[10] > 0 ? p[10] : 5000, time = std::clamp(p[2], 0.1f, 20.f), hf = std::clamp(p[3], 0.1f, 2.f);
         in_damp = smoothing(level(p[1]), hz); refl = level(p[4]); late = level(p[6]); dry = level(p[16]);
-        refl_delay = int(std::clamp(p[5], 0.f, 0.3f) * 48000); late_delay = refl_delay + int(std::clamp(p[7], 0.f, 0.1f) * 48000);
+        refl_delay = std::clamp(int(p[5] * 48000), 512, 7704); late_delay = refl_delay + int(std::clamp(p[7], 0.f, 0.1f) * 48000);
+        static const float WHEN[2][7] = {{.1008f, .2269f, .4146f, .5841f, .7664f, .8047f, 0}, {.1152f, .2513f, .3871f, .6093f, .7402f, .8301f, 0}}; // (the second side's are a guess: only one was asked about)
+        for (int c = 0; c < 2; c++) for (int t = 0; t < 7; t++) taps[c][t] = refl_delay + int(WHEN[c][t] * (std::clamp(p[7], 0.f, 0.1f) + .02574f) * 48000);
         for (int i = 0; i < LINES; i++) gain[i] = std::pow(10.f, -3.f * float(LENGTHS[i]) / (48000 * time));
         float mid = std::pow(10.f, -3.f * 1750 / (48000 * time)), high = std::pow(10.f, -3.f * 1750 / (48000 * time * hf)); damp = hf < 1 ? smoothing(high / mid, hz) : 0;
-        feed_in = late * std::sqrt((1 - mid * mid) / (LINES / 2)); // so that all the energy that comes out adds up to the level asked for
+        feed_in = late * std::sqrt((1 - mid * mid) / (LINES / 2)) * std::pow(10.f, (5 - 2.67f * std::log2(time) - 8.15f * hf + .0005f * std::clamp(p[1], -10000.f, 0.f) + .01084f * std::clamp(p[0], -10000.f, 0.f)) / 20); // (the last was fitted to 18 of a real Vita's rooms, to within 1 dB) // so that all the energy that comes out adds up to the level asked for
     }
     void run(float* s, int n) {
-        const int mask = int(early.size()) - 1; static const int TAPS[2][4] = {{0, 211, 547, 997}, {97, 331, 683, 1129}};
+        const int mask = int(early[0].size()) - 1; static const float LOUD[7] = {-.129f, -.2812f, -.0767f, -.4838f, -.3661f, -.4f, -.645f};
         for (int i = 0; i < n; i++, s += 2) {
             float x[2] = {s[0], s[1]}; for (int c = 0; c < 2; c++) in_low[c] = x[c] + (in_low[c] - x[c]) * in_damp;
-            early[size_t(eat)] = (in_low[0] + in_low[1]) * 0.5f; auto tap = [&](int d) { return early[size_t((eat - d) & mask)]; };
-            float out[2]{}; for (int c = 0; c < 2; c++) for (int t = 0; t < 4; t++) out[c] += tap(refl_delay + TAPS[c][t]) * (t & 1 ? -0.4f : 0.5f) * refl;
-            float v[LINES], sum = 0, feed = tap(late_delay) * feed_in;
+            for (int c = 0; c < 2; c++) early[c][size_t(eat)] = in_low[c]; auto tap = [&](int c, int d) { return early[c][size_t((eat - d) & mask)]; };
+            float out[2]{}; for (int c = 0; c < 2; c++) for (int t = 0; t < 7; t++) out[c] += tap(c, taps[c][t]) * LOUD[t] * refl;
+            float v[LINES], sum = 0, feed = (tap(0, late_delay) + tap(1, late_delay)) * feed_in;
             for (int k = 0; k < LINES; k++) { float y = line[k][size_t(at[k])]; low[k] = y + (low[k] - y) * damp; v[k] = low[k] * gain[k]; sum += v[k]; }
             for (int k = 0; k < LINES; k++) { out[k & 1] += v[k]; line[k][size_t(at[k])] = v[k] - sum * (2.f / LINES) + (k & 2 ? -feed : feed); if (++at[k] >= int(line[k].size())) at[k] = 0; }
             eat = (eat + 1) & mask; for (int c = 0; c < 2; c++) s[c] = x[c] * dry + out[c] * room;
@@ -227,11 +231,11 @@ void make(Env& e, Voice& v, u64 count, int n) {
         }
         if (part != ~0u && v.modules[part].id == COMPRESSOR_PARAMS && v.modules[part].bypass != 2) {
             const u32 q = v.params(part) + 8; auto f = [&](u32 i) { return e.mem.read<float>(q + i * 4); };
-            v.squash.run({f(0), f(1), f(2), f(3), f(4), f(7), e.mem.read<u32>(q + 20) != 0, e.mem.read<u32>(q + 24) != 0}, sum.data(), aside ? key.data() : sum.data(), n);
+            v.squash.run({f(0), f(1), f(2), f(3), f(4), f(7), e.mem.read<u32>(q + 20) != 0, e.mem.read<u32>(q + 24) == 0}, sum.data(), aside ? key.data() : sum.data(), n);
         }
-        // Echoes: 128 bytes for each channel, with how much of the plain sound and of the echoes, then four echoes of 28 bytes.
+        // Echoes: 128 bytes for each channel, with how much of the plain sound, and how fast they waver, then four echoes of 28 bytes.
         if (v.kind == Other && v.modules[1].id == ECHO_PARAMS && v.modules[1].bypass != 2) for (u32 c = 0; c < 2; c++) {
-            const u32 q = v.params(1) + 8 + c * 128; auto f = [&](u32 i) { return e.mem.read<float>(q + i * 4); }; Echo::Tap taps[4]; for (u32 k = 0; k < 4; k++) taps[k] = {f(2 + k * 7), f(3 + k * 7), f(4 + k * 7), f(6 + k * 7)};
+            const u32 q = v.params(1) + 8 + c * 128; auto f = [&](u32 i) { return e.mem.read<float>(q + i * 4); }; Echo::Tap taps[4]; for (u32 k = 0; k < 4; k++) taps[k] = {f(2 + k * 7), f(3 + k * 7), f(4 + k * 7), e.mem.read<u32>(q + (5 + k * 7) * 4), f(6 + k * 7), f(7 + k * 7), f(8 + k * 7)};
             v.echo[c].run(taps, f(0), f(1), sum.data() + c, n);
         }
         if (v.kind == Equal || v.kind == Distort) colour(e, v, sum, n);
@@ -307,6 +311,8 @@ u32 params_size(u32 id) { return id == PCM_PARAMS ? 84 : id == ATRAC9_PARAMS ? 9
 void use_params(Env& e, Voice& v, u32 m, u32 id) {
     Module& x = v.modules[m]; if (x.id == (id & 0xFFFF)) return;
     x.id = id & 0xFFFF; u32 at = v.params(m); std::memset(e.mem.host(at, MODULE_ROOM), 0, MODULE_ROOM); e.mem.write<u32>(at, id); e.mem.write<u32>(at + 4, params_size(x.id));
+    // What it starts with. (Not for the filters, which would all start by taking away nearly everything: whether a Vita really does that isn't known yet.)
+    if (x.id != FILTER_PARAMS && x.id != EQ_PARAMS) for (auto& r : READY) if (r.id == x.id) { const u32 n = 8 + r.n * 4; for (u32 c = 0; c < (x.id == ECHO_PARAMS ? 2u : 1u); c++) { e.mem.write<u32>(at + c * n, 0x01010000 | r.id); e.mem.write<u32>(at + c * n + 4, n); std::memcpy(e.mem.host(at + c * n + 8, r.n * 4), r.words, r.n * 4); } break; }
     if (params_size(x.id) == MODULE_ROOM && x.id != ECHO_PARAMS) e.problem(fmt("sound: part %u of a voice has settings (%08x) that aren't done yet", m, id));
 }
 u32 lock(Env& e, u32 h, u32 m, u32 id, Ptr<u32> out) {
@@ -347,7 +353,7 @@ u32 state(Env& e, u32 h, u32 m, u32 out, u32 size) {
     if (v->kind <= ScreamAtrac9 && m == player_of(*v) && size >= 24) { // how far it's got: place in the buffer, which buffer, bytes used, samples made; and those two again, ever
         const Player& s = v->player; const u32 q[6] = {s.at, u32(std::max(s.buffer, 0)), s.eaten, s.made, s.made, s.eaten}; std::memcpy(d, q, 24); return 0;
     }
-    if ((v->kind == Squash || v->kind == SquashByAnother) && v->modules[m].id == COMPRESSOR_PARAMS && size >= 16) { std::memcpy(d, v->squash.loudest, 8); std::memcpy(d + 8, v->squash.came, 8); return 0; } // how loud it is, left and right (programs draw meters with those), and, at a guess, how loud it was
+    if ((v->kind == Squash || v->kind == SquashByAnother) && v->modules[m].id == COMPRESSOR_PARAMS && size >= 16) { std::memcpy(d, v->squash.came, 8); std::memcpy(d + 8, v->squash.loudest, 8); return 0; } // how loud it was, left and right, and how loud it's been made
     e.problem(fmt("sound: a program asked how part %u of a voice is getting on, and was told nothing", m)); return 0;
 }
 }
@@ -415,16 +421,13 @@ void register_ngs(Hle& h) {
     h.add(L, "sceNgsVoiceGetStateData", state);
     h.add(L, "sceNgsVoiceSetModuleCallback", +[](Env& e, u32 h, u32 m, u32 cb, u32 user) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (m >= MODULES) return BAD_PARAM; v->modules[m].callback = cb; v->modules[m].user = user; return 0; });
     // Which bytes of an ATRAC9 sound hold these samples, and how many samples around them aren't wanted. The top bit of the start asks for a frame before it.
-    // Ready-made settings for the reverb and the echoes. The Vita's own aren't known, so these are ours, as near as can be guessed.
-    h.add(L, "sceNgsModuleGetNumPresets", +[](Env& e, u32 s, u32 id, Ptr<u32> n) -> u32 { if (!ngs(e).systems.count(s)) return BAD_HANDLE; if (!n) return BAD_PARAM; id &= 0xFFFF; n.write(e, id == REVERB_PARAMS ? u32(std::size(READY_ROOMS)) : id == ECHO_PARAMS ? u32(std::size(READY_ECHOES)) : 0); return 0; });
+    // Ready-made settings: the same ones that a part starts with, and more for some.
+    h.add(L, "sceNgsModuleGetNumPresets", +[](Env& e, u32 s, u32 id, Ptr<u32> n) -> u32 { if (!ngs(e).systems.count(s)) return BAD_HANDLE; if (!n) return BAD_PARAM; u32 k = 0; for (auto& r : READY) k += r.id == (id & 0xFFFF); n.write(e, k); return 0; });
     h.add(L, "sceNgsModuleGetPreset", +[](Env& e, u32 s, u32 id, u32 i, Ptr<u32> room) -> u32 {
         if (!ngs(e).systems.count(s)) return BAD_HANDLE;
-        id &= 0xFFFF; if (!room || !room.read(e) || (id != REVERB_PARAMS && id != ECHO_PARAMS) || i >= (id == REVERB_PARAMS ? std::size(READY_ROOMS) : std::size(READY_ECHOES))) return BAD_PARAM;
-        const u32 n = id == REVERB_PARAMS ? 76 : 128; if (room.read(e, 1) < n) return BAD_SIZE;
-        const u32 at = room.read(e); std::memset(e.mem.host(at, n), 0, n); e.mem.write<u32>(at, 0x01010000 | id); e.mem.write<u32>(at + 4, n); auto put = [&](u32 k, float v) { e.mem.write<float>(at + 8 + k * 4, v); };
-        if (id == REVERB_PARAMS) { for (u32 k = 0; k < 8; k++) put(k, READY_ROOMS[i][k]); put(8, 100); put(9, 100); put(10, 5000); put(16, 0); }
-        else { const ReadyEcho& x = READY_ECHOES[i]; put(0, x.dry); put(1, x.wet); for (u32 k = 0; k < 4; k++) { put(6 + k * 7, 23500); if (k < 2 && x.taps[k].ms > 0) { put(2 + k * 7, x.taps[k].ms); put(3 + k * 7, x.taps[k].level); put(4 + k * 7, x.taps[k].back); put(6 + k * 7, x.taps[k].cut); } } }
-        return 0; });
+        if (!room || !room.read(e)) return BAD_PARAM;
+        for (auto& r : READY) if (r.id == (id & 0xFFFF) && !i--) { if (room.read(e, 1) < 8 + r.n * 4) return BAD_SIZE; const u32 at = room.read(e); e.mem.write<u32>(at, 0x01010000 | r.id); e.mem.write<u32>(at + 4, 8 + r.n * 4); std::memcpy(e.mem.host(at + 8, r.n * 4), r.words, r.n * 4); return 0; }
+        return BAD_PARAM; });
     h.add(L, "sceNgsAT9GetSectionDetails", +[](Env& e, u32 start, i32 count, u32 config, Ptr<u32> out) -> u32 {
         if (!out) return BAD_PARAM;
         for (u32 i = 0; i < 4; i++) out.write(e, 0, i);

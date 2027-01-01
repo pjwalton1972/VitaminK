@@ -31,7 +31,7 @@ Function names come from vita-headers through `tools/gen_nids.py`.
 `tests/selftest/real-vita-2000.txt` is the self-test's output from a real Vita 2000 (28 December 2026).
 `tests/selftest/compare.py` compares a run with it, and the automatic build fails if they differ.
 
-Still guesses, for `tests/questions` (run on a real Vita, it settles the rare shader instructions, how bytes are blended, the ready-made echoes and rooms, and which way round tilting goes) and the next version of the self-test:
+Still guesses, for `tests/questions` (a real Vita has answered most of it: rare shader instructions, which now draw the same pictures here, 193 of 193; the ready-made echoes and rooms; and which way round tilting goes. Still to be run: how bytes are blended, what effects do when told nothing, filters and distortion) and the next version of the self-test:
 
 - whether threads a program creates start with the same FPSCR and attributes as the main one
 - unlocking a light mutex by too many (assumed to match an ordinary one)
@@ -124,7 +124,7 @@ All built from source with vitasdk, and run through `vitamink`.
 | Ys: Memories of Celceta (likewise) | Title, New Game, the prologue and the first scenes in town, at 30 frames a second |
 | Persona 4 Golden (likewise) | Its films, title, New Game, the Velvet Room and the first day in Inaba, at 30 frames a second |
 | Steins;Gate (likewise) | Title, the prologue, menus, saving and loading its list of saves, at 60 frames a second |
-| Ar nosurge Plus: Ode to an Unborn Star (likewise) | Opening and prologue films, title, first scenes with everyone talking, and walking round the first halls, at 30 frames a second. Still to do: one kind of shader (16 of 4,641 programs) has a swizzle that is not known yet; fights not reached |
+| Ar nosurge Plus: Ode to an Unborn Star (likewise) | Opening and prologue films, title, first scenes with everyone talking, and walking round the first halls, at 30 frames a second. All of its 4,641 shaders can be drawn with. Fights not reached |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |
 
 # What the games so far ask for

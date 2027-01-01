@@ -143,18 +143,18 @@ static Rack make(const char* name, const SceNgsVoiceDefinition* d, int channels)
     k.room = memalign(256, n); SceNgsBufferInfo b{k.room, n}; if (said(name, sceNgsRackInit(synth, &b, &q, &k.rack))) said(name, sceNgsRackGetVoiceHandle(k.rack, 0, &k.voice));
     return k;
 }
-static void join(SceNgsHVoice a, SceNgsHVoice b) { SceNgsPatchSetupInfo q{a, 0, -1, b, 0}; SceNgsHPatch p = 0; if (!said("join", sceNgsPatchCreateRouting(&q, &p))) return; SceNgsVolumeMatrix m{}; m.matrix[0][0] = m.matrix[1][1] = 1; said("volume", sceNgsVoicePatchSetVolumesMatrix(p, &m)); }
+static void join(SceNgsHVoice a, SceNgsHVoice b, bool right = false) { SceNgsPatchSetupInfo q{a, 0, -1, b, 0}; SceNgsHPatch p = 0; if (!said("join", sceNgsPatchCreateRouting(&q, &p))) return; SceNgsVolumeMatrix m{}; if (right) m.matrix[0][1] = 1; else m.matrix[0][0] = m.matrix[1][1] = 1; said("volume", sceNgsVoicePatchSetVolumesMatrix(p, &m)); }
 static short *click, *tone;
 struct Pcm { unsigned id, size; struct { const void* data; int bytes; short loops, next; } buffer[4]; float rate, scale; int skip, limit, unknown; unsigned char channels, map[2], type; int last; }; static_assert(sizeof(Pcm) == 84);
-static void through(const std::string& name, const SceNgsVoiceDefinition* d, const void* settings, unsigned size, const short* what, int frames, int grains, bool state) {
+static void through(const std::string& name, const SceNgsVoiceDefinition* d, const void* settings, unsigned size, const short* what, int frames, int grains, bool state, bool right = false, int bypass = 0) { // bypass: -1 to leave it as it starts
     if (drawn.count(name)) return;
     keep(Trying, name); Rack from = make("the player", sceNgsVoiceDefGetSimpleVoice(), 1), by = make(name.c_str(), d, 2), to = make("the master", sceNgsVoiceDefGetMasterBuss(), 2); std::vector<short> all;
     if (from.voice && by.voice && to.voice) {
-        for (auto v : {from.voice, by.voice, to.voice}) said("init", sceNgsVoiceInit(v, nullptr, SCE_NGS_VOICE_INIT_ALL)); join(from.voice, by.voice); join(by.voice, to.voice);
+        for (auto v : {from.voice, by.voice, to.voice}) said("init", sceNgsVoiceInit(v, nullptr, SCE_NGS_VOICE_INIT_ALL)); join(from.voice, by.voice, right); join(by.voice, to.voice);
         struct { SceNgsModuleParamHeader h; Pcm p; } s{}; s.h.module_index = 0; s.h.channel_index = -1; s.p = {0x01015CE6, sizeof(Pcm), {{what, frames * 2, 0, -1}, {nullptr, 0, 0, -1}, {nullptr, 0, 0, -1}, {nullptr, 0, 0, -1}}, RATE, 1, 0, 0, 0, 1, {0, 0}, 0, 0}; SceInt32 bad = 0;
         said("the click", sceNgsVoiceSetParamsBlock(from.voice, &s.h, sizeof s, &bad));
         if (settings) { std::vector<unsigned char> b(8 + size); SceNgsModuleParamHeader h{1, -1}; memcpy(b.data(), &h, 8); memcpy(b.data() + 8, settings, size); int r = sceNgsVoiceSetParamsBlock(by.voice, (SceNgsModuleParamHeader*)b.data(), b.size(), &bad); if (r < 0 || bad) out("SEEN  %s: settings %08x, %d wrong", name.c_str(), r, int(bad)); }
-        sceNgsVoiceBypassModule(by.voice, 1, 0); for (auto v : {to.voice, by.voice, from.voice}) said("play", sceNgsVoicePlay(v));
+        if (bypass >= 0) sceNgsVoiceBypassModule(by.voice, 1, bypass); for (auto v : {to.voice, by.voice, from.voice}) said("play", sceNgsVoicePlay(v));
         static short grain[GRAIN * 2];
         for (int i = 0; i < grains; i++) {
             if (!said("update", sceNgsSystemUpdate(synth))) break;
@@ -194,12 +194,22 @@ static void sounds() {
         float s[32 * 2]{}; for (int c = 0; c < 2; c++) { float* q = s + c * 32; const unsigned h[2] = {0x01015CEB, 128}; memcpy(q, h, 8); q[2] = 0; q[3] = 1; memcpy(q + 4, START, sizeof START); for (int t = 1; t < 4; t++) q[4 + t * 7 + 4] = 23500; if (k == 3) { int whole = int(OTHER[k][j]); memcpy(q + 4 + k, &whole, 4); } else if (k >= 0) q[4 + k] = OTHER[k][j]; }
         through(k < 0 ? "tap" : "tap" + std::to_string(k) + "." + std::to_string(j), sceNgsVoiceDefGetDelayBuss(), s, 128, click, 512, LONG, false);
     }
+    // The room's other side; what each effect does when it's been told nothing; and each kind of filter, with the same numbers
+    if (!ready[0x5CE7].empty()) { auto& b = ready[0x5CE7][0]; through("room.right", sceNgsVoiceDefGetReverbBuss(), b.data(), b.size(), click, 512, LONG, false, true); }
+    for (auto& x : all) through(std::string("untold.") + x.name, x.d, nullptr, 0, click, 512, 40, false, false, -1);
+    for (unsigned kind = 0; kind < 14; kind++) for (int j = 0; j < 2; j++) {
+        struct Band { unsigned kind; float hz, q, db; }; struct { unsigned id, size; Band b[4]; } s{0x01015CEC, 72, {{kind, 1000, j ? 2.f : 1.f, j ? 6.f : 0.f}, {0, 1000, 1, 0}, {0, 1000, 1, 0}, {0, 1000, 1, 0}}};
+        through("filter" + std::to_string(kind) + "." + std::to_string(j), sceNgsVoiceDefGetEqBuss(), &s, sizeof s, click, 512, 20, false);
+    }
+    static const float DIRT[5][6] = {{4, 0, .25f, 0, 1, 0}, {4, .5f, .25f, 0, 1, 0}, {4, 1, .25f, 0, 1, 0}, {1, .5f, 1, 0, 1, 0}, {2, 0, 1, .1f, 1, 0}};
+    for (int k = 0; k < 5; k++) { struct { unsigned id, size; float v[6]; } s{0x01015CE2, 32, {}}; memcpy(s.v, DIRT[k], 24); through("dirt" + std::to_string(k), sceNgsVoiceDefGetDistortionBuss(), &s, 32, tone, 4800, 10, false); }
     const unsigned squash[10] = {0x01015CE1, 40, 0x3E800000, 0xC1A00000, 0x3BA3D70A, 0x3DCCCCCD, 0, 1, 0, 0}; // a quarter, from -20 dB, 5 and 100 ms
     through("meter", sceNgsVoiceDefGetCompressorBuss(), squash, 40, tone, RATE, RATE / GRAIN, true);
 }
 
 // ---- Which way it's held: what it says for each of a few ways, and while it's being turned
 static void held() {
+    if (drawn.count("held.0")) return; // that's been asked
     static const char* const WAYS[] = {"flat on a table, screen up", "upright, facing you, as if on a stand", "upright, but resting on its left end (the end with the arrow buttons)", "flat on a table again, but turned a quarter to the left, so that its top edge points left"};
     sceMotionStartSampling(); sceMotionSetTiltCorrection(1); sceMotionSetDeadband(1);
     auto press = [] { SceCtrlData c{}; do { sceCtrlReadBufferPositive(0, &c, 1); sceDisplayWaitVblankStart(); if (c.buttons & SCE_CTRL_START) return false; } while (c.buttons & SCE_CTRL_CROSS); do { sceCtrlReadBufferPositive(0, &c, 1); sceDisplayWaitVblankStart(); if (c.buttons & SCE_CTRL_START) return false; } while (!(c.buttons & SCE_CTRL_CROSS)); return true; };

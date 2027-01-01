@@ -22,7 +22,7 @@ plus = lambda a, own: a * own + own
 for name, lanes, how in (('mad_a', 4, plus), ('mad_b', 4, plus), ('mad_c', 4, lambda a, own: own * own + a), ('mad3_a', 3, plus), ('pair_b', 4, lambda a, own: a), ('pair3_b', 3, lambda a, own: a)):
     print(f'{name}: ' + ' '.join(f'{k}={swizzle(pictures[f"{name}{k:02}"], lanes, how)}' if f'{name}{k:02}' in pictures else f'{k}=none' for k in range(32)))
 for n, d in sorted(pictures.items()):
-    if n.startswith(('bytes', 'blend')): print(f'{n}: ' + ' '.join(d[i * 4:i * 4 + 4].hex() for i in (34, 124, 214)) + ('' if not ours else ' same' if ours[0].get(n) == d else ' DIFFERENT, ours ' + ' '.join(ours[0].get(n, bytes(1024))[i * 4:i * 4 + 4].hex() for i in (34, 124, 214))))
+    if n.startswith(('byte', 'mix')): print(f'{n}: ' + ' '.join(d[i * 4:i * 4 + 4].hex() for i in (34, 124, 214)) + ('' if not ours else ' same' if ours[0].get(n) == d else ' DIFFERENT, ours ' + ' '.join(ours[0].get(n, bytes(1024))[i * 4:i * 4 + 4].hex() for i in (34, 124, 214))))
 for n, d in sorted(facts.items()):
     if not n.startswith('none'): w = struct.unpack(f'<{len(d) // 4}I', d[:len(d) & ~3]); print(f'{n}: ' + ' '.join('%g' % struct.unpack('<f', struct.pack('<I', v))[0] if 0x30000000 < v & 0x7FFFFFFF < 0x4B000000 else '%x' % v for v in w))
 for n, d in sorted(sounds.items()):

@@ -20,9 +20,11 @@ static constexpr Swizzle S(const char* s) {
     return r;
 }
 static const Swizzle VEC4[16] = {S("xxxx"), S("yyyy"), S("zzzz"), S("wwww"), S("xyzw"), S("yzww"), S("xyzz"), S("xxyz"), S("xyxy"), S("xywz"), S("zxyw"), S("zwzw"), S("yzxz"), S("xxyy"), S("xzww"), S("xyz1")};
+// The rest of those for four channels, as a real Vita has them (tests/questions)
+static const Swizzle MORE4[16] = {S("yzxw"), S("zwxy"), S("xzwy"), S("yyww"), S("wyzw"), S("wzwz"), S("xyzx"), S("zzww"), S("xwzx"), S("yyyx"), S("yyyz"), S("xzyw"), S("xxxy"), S("zyxw"), S("yyzz"), S("zzzy")};
 static const Swizzle VEC3[32] = {
     S("xxxx"), S("yyyx"), S("zzzx"), S("wwwx"), S("xyzx"), S("yzwx"), S("xxyx"), S("xyxx"), S("yyxx"), S("yyzx"), S("zxyx"), S("xzyx"), S("yzxx"), S("zyxx"), S("zzyx"), S("xy1x"),
-    S("xyyx"), S("yxyx"), S("xxzx"), S("yxxx"), S("xy0x"), S("x10x"), S("000x"), S("111x"), S("hhhx"), S("222x"), S("x00x"), S("hhhh"), S("hhhh"), S("hhhh"), S("hhhh"), S("hhhh")};
+    S("xyyx"), S("yxyx"), S("xxzx"), S("yxxx"), S("xy0x"), S("x10x"), S("000x"), S("111x"), S("hhhx"), S("222x"), S("x00x"), S("xyzx"), S("xyzx"), S("xyzx"), S("xyzx"), S("xyzx")};
 
 struct Translator {
     Builder& b; bool secondary; u64 w = 0; V pred = 0; bool has_pred = false;
@@ -180,14 +182,12 @@ struct Translator {
             Operand to = d; u32 m = mask << on; while (m > 15) { m >>= 4; to.n++; } vector_one(to, from, with, m, four);
         }
     }
-    // Swizzles that are only known in part, from what has to be so for the programs that have them to make sense
-    Swizzle settled(Swizzle z, u32 mask, u32 known) { if (mask & ~known) unknown("a four-channel swizzle"); return z; }
     void vector_one(Operand d, Operand s1, Operand s2, u32 mask, bool four) {
         V r[4]{};
         if (hb(21)) {
             Operand s3{Bank::I, f(13, 12)};
             u32 k1 = f(10, 6), k2 = u32(hb(2)) << 4 | f(21, 18), k3 = u32(hb(22)) << 4 | f(17, 14);
-            auto table = [&](u32 k) { if (!four) return VEC3[k]; if (k == 17) return S("zwxy"); if (k == 20) return S("wyzw"); if (k == 16) return settled(S("yz00"), mask, 3); if (k == 21) return settled(S("xy00"), mask, 3); if (k == 22) return S("xyz0"); if (k == 18) return settled(S("x000"), mask, 1); if (k == 19) return settled(S("yy00"), mask, 3); if (k == 28) return settled(S("xxx0"), mask, 7); if (k == 31) return settled(S("zzz0"), mask, 7); if (k > 15) unknown("a four-channel swizzle"); return VEC4[k]; };
+            auto table = [&](u32 k) { return !four ? VEC3[k] : k < 16 ? VEC4[k] : MORE4[k - 16]; };
             Swizzle z1 = table(k1), z2 = table(k2), z3 = table(k3);
             for (u32 c = 0; c < 4; c++) if (mask >> c & 1)
                 r[c] = b.mad(source_mod(read(s1, z1[c], false), hb(5), hb(6)), source_mod(read(s2, z2[c], false), hb(14), false), source_mod(read(s3, z3[c], false), hb(3), hb(4)));
@@ -231,10 +231,10 @@ struct Translator {
         if (p) { pred = b.load_pred(0); if (p == 2) pred = b.logic_not(pred); }
         u32 first = h(14, 12) + (!four && hb(22) ? 8 : 0), second = f(20, 18) + (hb(11) ? 8 : 0), sel = f(17, 16);
         if (first > Log || second > Log || second == Mad || (second == Mad2 && wants(first) != 1)) unknown("this pair of operations"); // (there are four things to go round)
-        static const Swizzle MORE[16] = {S("xyyx"), S("yxyx"), S("xxzx"), S("yxxx"), S("xy0x"), S("x10x"), S("xzyx"), S("yzxx"), S("zyxx"), S("zzyx"), S("xy1x"), S("hhhh"), S("hhhh"), S("hhhh"), S("hhhh"), S("hhhh")};
+        static const Swizzle MORE[16] = {S("xyyx"), S("yxyx"), S("xxzx"), S("yxxx"), S("xy0x"), S("x10x"), S("xzyx"), S("yzxx"), S("zyxx"), S("zzyx"), S("xy1x"), S("xyzx"), S("xyzx"), S("xyzx"), S("xyzx"), S("xyzx")};
         auto swizzle = [&](u32 k) -> Swizzle {
             if (k >= 12 && k < 16) { u8 v = u8(k == 12 ? 4 : k == 13 ? 7 : k == 14 ? 5 : 6); return {v, v, v, v}; }
-            if (four) { if (k == 31) return S("xyz1"); if (k > 4) unknown("a four-channel swizzle"); return k == 4 ? S("xyzw") : Swizzle{u8(k), u8(k), u8(k), u8(k)}; }
+            if (four) return k < 12 ? VEC4[k] : k < 27 ? MORE4[k - 16] : VEC4[k - 16]; // (the last five are the ones that the constants are in the place of)
             return k < 16 ? VEC3[k] : MORE[k - 16]; };
         // Where one channel is all that's wanted, the ordinary register's number counts single ones.
         u32 user = sel < std::min(wants(first), 3u) ? first : second; auto single = [](u32 op) { return op == Rsq || op == Rcp || op >= Mad2; }; bool one = single(user);
