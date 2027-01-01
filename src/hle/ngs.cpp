@@ -438,5 +438,11 @@ void register_ngs(Hle& h) {
         out.write(e, u32(first * room)); out.write(e, u32((std::max(last, first) - first) * room), 1); out.write(e, u32(from - first * samples) | u32(last > first ? last * samples - to : 0) << 16, 2); out.write(e, frames == 4, 3); return 0; });
     h.add(L, "sceNgsVoiceSetFinishedCallback", +[](Env& e, u32 h, u32 cb, u32 user) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; v->finished = cb; v->finished_user = user; return 0; });
     h.add(L, "sceNgsVoiceBypassModule", +[](Env& e, u32 h, u32 m, u32 f) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (m >= MODULES) return BAD_PARAM; v->modules[m].bypass = f; return 0; });
+    h.add(L, "sceNgsVoiceGetModuleType", +[](Env& e, u32 h, u32 m, Ptr<u32> id) -> u32 {
+        Voice* v = voice(e, h); if (!v) return BAD_HANDLE;
+        if (m >= MODULES || !id) return BAD_PARAM;
+        u32 x = v->modules[m].id; if (!x && v->kind > ScreamAtrac9) x = !m ? 0x5CE0 : v->kind == Reverb ? REVERB_PARAMS : v->kind == Squash ? COMPRESSOR_PARAMS : v->kind == Equal ? EQ_PARAMS : v->kind == Distort ? DISTORTION_PARAMS : 0; // (on a Vita, the first part of each effect is a mixer)
+        if (!x && v->kind <= ScreamAtrac9 && !m) x = v->kind == Atrac9 || v->kind == SimpleAtrac9 || v->kind == ScreamAtrac9 ? ATRAC9_PARAMS : PCM_PARAMS;
+        id.write(e, x); return 0; });
     h.add(L, "sceNgsVoiceGetModuleBypass", +[](Env& e, u32 h, u32 m, Ptr<u32> f) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (m >= MODULES || !f) return BAD_PARAM; f.write(e, v->modules[m].bypass); return 0; });
 }

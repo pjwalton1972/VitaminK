@@ -48,5 +48,6 @@ void register_services(Hle& h) {
     h.add(P, "scePowerRegisterCallback scePowerUnregisterCallback", +[](Env&, u32) { return 0u; });
     h.add("SceSharedFb", "_sceSharedFbOpen", +[](Env&) { return 0x80020005u; });
     h.add("SceCtrl", "sceCtrlGetControllerPortInfo", +[](Env& e, u32 p) { std::memset(e.mem.host(p, 16), 0, 16); e.mem.write<u8>(p, 1); return 0u; });
+    h.add("SceCtrl", "sceCtrlGetWirelessControllerInfo", +[](Env& e, u32 p) -> u32 { if (!p) return 0x80340001; std::memset(e.mem.host(p, 16), 0, 16); return 0; }); // none
     h.add("SceCtrl", "sceCtrlIsMultiControllerSupported", +[](Env&) { return 0u; });
 }
