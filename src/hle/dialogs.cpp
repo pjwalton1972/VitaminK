@@ -45,6 +45,36 @@ static u32 ime_open(Env& e, u32 p) {
     if (!d.buffer || !d.max || d.max > 2048) return IME_PARAM;
     return open(e, d);
 }
+// The keyboard that stays within a program's own picture. Each thing that happens is told to the program by a call to its own function, from within
+// sceImeUpdate. Here it's the same keyboard as the other, which says everything that was typed at once and is then closed.
+enum ImeEvent : u32 { Opened, Typed, Caret, Resized, Closed, Entered };
+struct Ime { u32 handler = 0, arg = 0, work = 0, buffer = 0, code = 0; u64 id = 0; std::vector<u32> tell; bool told = false; };
+static Ime ime;
+static u32 ime_start(Env& e, u32 p) {
+    if (!p) return 0x80100702;
+    if (ime.handler || e.dialog.kind) return 0x80100700;
+    auto w = [&](u32 o) { return e.mem.read<u32>(p + o); };
+    // sdk 0, method 4, languages 8, forced 16, type 20, option 24, work 28, argument 32, handler 36, filter 40, first text 44, longest 48, buffer 52, Enter's name 56
+    Dialog d; d.kind = Dialog::Keyboard; d.input = w(20); d.multiline = w(24) & 1; d.cancel = true; d.max = w(48); d.text = from_utf16(e, w(44), 2048); d.buffer = w(52);
+    if (!d.buffer || !d.max || d.max > 2048 || !w(28) || !w(36)) return 0x80100703;
+    Ime n; n.work = w(28); n.arg = w(32); n.handler = w(36); n.buffer = d.buffer; n.code = ime.code; n.tell = {Opened}; to_utf16(e, d.buffer, d.text, d.max);
+    if (!n.code) { // pop {r0, r1, r3, ip}; blx ip; pop {r3, lr}; mov r0, #0; bx lr
+        n.code = e.mem.allocate(0x1000, "keyboard callbacks"); if (!n.code) return 0x80100704;
+        const u32 code[] = {0xE8BD100B, 0xE12FFF3C, 0xE8BD4008, 0xE3A00000, 0xE12FFF1E}; std::memcpy(e.mem.host(n.code, sizeof code), code, sizeof code); e.cpu.invalidate(n.code, sizeof code);
+    }
+    open(e, d); n.id = e.dialog.id; ime = n; return 0;
+}
+static u32 ime_update(Env& e) {
+    if (!ime.handler) return 0x80100701;
+    if (!ime.told && e.dialog.id == ime.id && e.dialog.done) { ime.told = true; if (e.dialog.button) ime.tell.insert(ime.tell.end(), {Typed, Entered}); ime.tell.push_back(Closed); e.dialog = {}; }
+    if (ime.tell.empty()) return 0;
+    const u32 what = ime.tell.front(), at = ime.work; ime.tell.erase(ime.tell.begin()); std::memset(e.mem.host(at, 44), 0, 44); e.mem.write<u32>(at, what);
+    if (what == Opened) { e.mem.write<u32>(at + 8, 544 - 216); e.mem.write<u32>(at + 12, 960); e.mem.write<u32>(at + 16, 216); } // where it is: across the bottom
+    if (what == Typed) { u32 n = 0; while (e.mem.read<u16>(ime.buffer + n * 2)) n++; e.mem.write<u32>(at + 12, n); e.mem.write<u32>(at + 16, ime.buffer); e.mem.write<u32>(at + 24, n); }
+    auto& r = e.cpu.regs(); r[13] -= 24; const u32 s[] = {ime.arg, at, 0, ime.handler, 0, r[14]}; for (u32 i = 0; i < 6; i++) e.mem.write<u32>(r[13] + i * 4, s[i]);
+    r[14] = ime.code; return 0;
+}
+static u32 ime_close(Env& e) { if (!ime.handler) return 0x80100701; if (!ime.told && e.dialog.id == ime.id) e.dialog = {}; const u32 code = ime.code; ime = {}; ime.code = code; return 0; }
 static u32 ime_result(Env& e, Ptr<u32> r) {
     Dialog& d = e.dialog; if (d.kind != Dialog::Keyboard) return NOT_IN_USE;
     if (!d.done) return NOT_FINISHED;
@@ -125,6 +155,8 @@ void register_dialogs(Hle& h) {
     h.add(C, "sceCommonDialogIsRunning", +[](Env& e) { return u32(e.dialog.kind != Dialog::None); });
     h.add(C, "sceImeDialogInit", ime_open); h.add(C, "sceImeDialogGetResult", ime_result);
     h.add(C, "sceImeDialogGetStatus", +[](Env& e) { return status(e, Dialog::Keyboard); }); h.add(C, "sceImeDialogTerm", +[](Env& e) { return term(e, Dialog::Keyboard); }); h.add(C, "sceImeDialogAbort", +[](Env& e) { return abort_dialog(e, Dialog::Keyboard); });
+    ime = {}; h.add("SceIme", "sceImeOpen", ime_start); h.add("SceIme", "sceImeUpdate", ime_update); h.add("SceIme", "sceImeClose", ime_close); h.add("SceIme", "sceImeSetCaret sceImeSetPreeditGeometry", +[](Env&, u32) { return u32(ime.handler ? 0 : 0x80100701); });
+    h.add("SceIme", "sceImeSetText", +[](Env& e, u32 p, u32 n) -> u32 { if (!ime.handler) return 0x80100701; if (!p) return 0x80100702; if (e.dialog.id == ime.id) e.dialog.text = from_utf16(e, p, n); return 0; });
     h.add(C, "sceMsgDialogInit", msg_open); h.add(C, "sceMsgDialogGetResult", msg_result);
     h.add(C, "sceMsgDialogGetStatus", +[](Env& e) { return status(e, Dialog::Message); }); h.add(C, "sceMsgDialogTerm", +[](Env& e) { return term(e, Dialog::Message); }); h.add(C, "sceMsgDialogAbort", +[](Env& e) { return abort_dialog(e, Dialog::Message); });
     h.add(C, "sceMsgDialogClose", +[](Env& e) -> u32 { if (e.dialog.kind != Dialog::Message) return NOT_IN_USE; if (e.dialog.done) return NOT_RUNNING; e.dialog.done = true; return 0; });

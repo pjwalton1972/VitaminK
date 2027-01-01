@@ -24,6 +24,9 @@ void register_services(Hle& h) {
         case 6: v.write(e, 0); return 0; case 7: v.write(e, 0); return 0; // time zone, summer time
         default: return 0x80100600; } });
     h.add(U, "sceAppUtilSystemParamGetString", +[](Env& e, u32 id, u32 p, u32 n) -> u32 { static const char NAME[] = "VitaminK"; if (id != 3 || !p || n < sizeof NAME) return 0x80100600; std::memcpy(e.mem.host(p, sizeof NAME), NAME, sizeof NAME); return 0; });
+    // Whether it was bought as a trial (1) or the whole game (3), which is on its licence: as most games have it, neither.
+    h.add(U, "sceAppUtilAppParamGetInt", +[](Env& e, u32 id, Ptr<u32> v) -> u32 { if (id || !v) return 0x80100600; v.write(e, 0); return 0; });
+    h.add(U, "sceAppUtilBgdlGetStatus", +[](Env& e, u32 p) -> u32 { if (!p) return 0x80100600; std::memset(e.mem.host(p, 0x2C), 0, 0x2C); return 0; }); // nothing's being downloaded
     // Nothing starts the program in a special way, or changes the bar at the top of the screen.
     h.add(U, "sceAppUtilReceiveAppEvent sceAppUtilAppEventParseLiveArea", +[](Env&, u32, u32) { return 0x80100600u; });
     h.add("SceAppMgr", "sceAppMgrSetInfobarState", +[](Env&, u32, u32, u32) { return 0u; });

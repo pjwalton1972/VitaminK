@@ -283,7 +283,7 @@ bool good_rack(Env& e, u32 d) { i32 n = e.mem.read<i32>(d + 4), c = e.mem.read<i
 u32 rack_init(Env& e, u32 system, u32 room, u32 d, Ptr<u32> out) {
     Ngs& g = ngs(e); if (!g.systems.count(system)) return BAD_HANDLE;
     if (!room || !d || !out || !good_rack(e, d)) return BAD_PARAM;
-    u32 base = e.mem.read<u32>(room); if (!base || base & 15) return BAD_ALIGNMENT;
+    u32 base = e.mem.read<u32>(room); if (!base || base & 7) return BAD_ALIGNMENT; // (Doki-Doki Universe hands over room that lies on 8)
     if (e.mem.read<u32>(room + 4) < rack_size(e, d)) return BAD_SIZE;
     Rack& r = g.racks[base]; r = {}; r.handle = base; r.system = system; r.user = e.mem.read<u32>(d + 20); std::memset(e.mem.host(base, rack_size(e, d)), 0, rack_size(e, d));
     Kind kind = Kind(e.mem.read<u32>(d) & 255); u32 slots = std::clamp<u32>(e.mem.read<u32>(d + 16), 0, 64), outputs = kind == Wave || kind == Atrac9 || kind == Scream || kind == ScreamAtrac9 ? 4 : kind == SimpleWave || kind == SimpleAtrac9 ? 2 : kind == Master ? 0 : 1;

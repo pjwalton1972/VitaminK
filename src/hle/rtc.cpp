@@ -88,6 +88,8 @@ void register_rtc(Hle& h) {
     h.add(R, "sceRtcGetTime_t", +[](Env& e, Ptr<Date> d, Ptr<u32> t) { Date x = d.read(e); u32 r = check(x); u64 k = r ? 0 : to_tick(x); t.write(e, k < UNIX ? 0 : u32((k - UNIX) / SEC)); return r; });
     h.add(R, "sceRtcSetTime64_t", +[](Env& e, Ptr<Date> d, u64 t) { d.write(e, from_tick(UNIX + t * SEC)); return 0u; });
     h.add(R, "sceRtcGetTime64_t", +[](Env& e, Ptr<Date> d, Ptr<u64> t) { Date x = d.read(e); u32 r = check(x); u64 k = r ? 0 : to_tick(x); t.write(e, k < UNIX ? 0 : (k - UNIX) / SEC); return r; });
+    h.add(R, "sceRtcGetWin32FileTime", +[](Env& e, Ptr<Date> d, Ptr<u64> t) { Date x = d.read(e); u32 r = check(x); u64 k = r ? 0 : to_tick(x); const u64 start = u64(days_before(1601, 1)) * DAY; t.write(e, k < start ? 0 : (k - start) * 10); return r; });
+    h.add(R, "sceRtcSetWin32FileTime", +[](Env& e, Ptr<Date> d, u64 t) { d.write(e, from_tick(u64(days_before(1601, 1)) * DAY + t / 10)); return 0u; });
     h.add(R, "sceRtcCheckValid", +[](Env& e, Ptr<Date> d) { return check(d.read(e)); });
     h.add(R, "sceRtcIsLeapYear", +[](Env&, i32 y) { return y < 1 ? 0x80251081u : u32(leap(y)); });
     h.add(R, "sceRtcGetDaysInMonth", +[](Env&, i32 y, i32 m) { return y < 1 ? 0x80251081u : m < 1 || m > 12 ? 0x80251082u : u32(month_days(y, m)); });

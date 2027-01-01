@@ -220,6 +220,10 @@ void register_reels(Hle& h) {
     h.add(A, "sceAudiodecGetContextSize", +[](Env&, u32, u32) { return 0x8000u; });
     h.add(A, "sceAudiodecCreateDecoder", hear_start); h.add(A, "sceAudiodecCreateDecoderExternal", hear_start);
     h.add(A, "sceAudiodecDecode", hear);
+    h.add(A, "sceAudiodecDecodeNFrames", +[](Env& e, Ptr<u32> c, u32 n) -> u32 { // one after another
+        const u32 from = c.read(e, 2), to = c.read(e, 5); u32 in = 0, out = 0, r = 0;
+        for (u32 i = 0; i < n && !r; i++) { c.write(e, from + in, 2); c.write(e, to + out, 5); r = hear(e, c); if (!r) { in += c.read(e, 3); out += c.read(e, 6); } }
+        c.write(e, from, 2); c.write(e, to, 5); c.write(e, in, 3); c.write(e, out, 6); return r; });
     h.add(A, "sceAudiodecClearContext", +[](Env& e, Ptr<u32> c) { auto it = all(e).hearing.find(c.read(e, 1)); if (it == all(e).hearing.end()) return AUDIO_BAD; it->second.left.clear(); if (it->second.atrac) Atrac9InitDecoder(it->second.atrac.get(), it->second.config); return 0u; });
     h.add(A, "sceAudiodecGetInternalError", +[](Env&, u32, Ptr<u32>) { return 0u; });
     h.add(A, "sceAudiodecDeleteDecoder", +[](Env& e, Ptr<u32> c) { return all(e).hearing.erase(c.read(e, 1)) ? 0u : AUDIO_BAD; });

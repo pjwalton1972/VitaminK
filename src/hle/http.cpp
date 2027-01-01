@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SceHttp, as it is on a Vita that can't reach anyone: requests can be put together, and sending one says that the network's at fault.
 #include "hle.h"
+#include <cstring>
+#include <cctype>
 #include <map>
 
 static constexpr u32 BEFORE_INIT = 0x80431001, ALREADY = 0x80431020, BAD_ID = 0x80431100, BAD_VALUE = 0x804311FE, NETWORK = 0x80431063, BEFORE_SEND = 0x80431065, UNKNOWN_SCHEME = 0x80431061;
@@ -11,6 +13,9 @@ static u32 forget(Env&, u32 id) { u32 r = known(id); if (!r) things.erase(id); r
 
 void register_http(Hle& h) {
     const char *H = "SceHttp", *S = "SceSsl"; ready = false; things.clear(); next_id = 0;
+    h.add("SceHttp", "sceHttpUriEscape", +[](Env& e, u32 out, Ptr<u32> need, u32 room, Str in) -> u32 {
+        std::string o; for (char c : in.get(e)) if (std::isalnum(u8(c)) || (c && std::strchr("-_.~", c))) o += c; else o += fmt("%%%02X", u8(c));
+        if (need) need.write(e, u32(o.size() + 1)); if (!out) return 0; if (room < o.size() + 1) return 0x80431022; std::memcpy(e.mem.host(out, u32(o.size() + 1)), o.c_str(), o.size() + 1); return 0; });
     h.add(H, "sceHttpInit", +[](Env&, u32) { if (ready) return ALREADY; ready = true; return 0u; });
     h.add(H, "sceHttpTerm", +[](Env&) { if (!ready) return BEFORE_INIT; ready = false; things.clear(); return 0u; });
     h.add(H, "sceHttpCreateTemplate", +[](Env&, u32, i32, i32) { return make(0, true); });

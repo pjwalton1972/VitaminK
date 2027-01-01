@@ -46,14 +46,26 @@ u32 give_picture(Env& e, u32 c, const std::string& name, u32 out, Ptr<u32> size)
 void put_text(Env& e, u32 at, const std::string& s, size_t room) { std::memset(e.mem.host(at, u32(room)), 0, room); std::memcpy(e.mem.host(at, u32(room)), s.c_str(), std::min(s.size(), room - 1)); }
 
 // Dialogs that are over as soon as they're opened.
-u32 quick[2]; // 0 the network check, 1 the trophies being set up: 0 closed, 2 finished
+struct Round { u32 thread = 0; u64 last = 0; u32 quick = 0; } round; // see sceNpCheckCallback
+u32 quick[8]; // 0 the network check, 1 the trophies being set up, 2 a profile, 3 the store's till, 4 a message, 5 Facebook, 6 one whose name isn't known: 0 closed, 2 finished
+// Those for which someone would have to be signed in: as if whoever's playing had looked and then closed them.
+template <int N> void closed_at_once(Hle& h, const char* init, const char* status, const char* result, const char* term, const char* stop) {
+    const char* C = "SceCommonDialog"; if (!*(init + 8)) C = "e537816c";
+    h.add(C, init, +[](Env&, u32 p) -> u32 { if (!p) return NULL_PARAM; if (quick[N]) return 0x80020401; quick[N] = 2; return 0; }); h.add(C, status, +[](Env&) { return quick[N]; });
+    if (*result) h.add(C, result, +[](Env& e, Ptr<u32> r) -> u32 { if (!quick[N]) return NOT_IN_USE; if (!r) return NULL_PARAM; r.write(e, 1); return 0; });
+    h.add(C, term, +[](Env&) -> u32 { if (!quick[N]) return NOT_IN_USE; quick[N] = 0; return 0; }); if (*stop) h.add(C, stop, +[](Env&) { return u32(quick[N] ? 0x80020404 : NOT_IN_USE); });
+}
 
 }
 
 void register_np(Hle& h) {
-    quick[0] = quick[1] = 0;
+    for (u32& q : quick) q = 0;
+    round = {};
     const char *M = "SceNpManager", *T = "SceNpTrophy", *C = "SceCommonDialog", *S = "SceScreenShot", *G = "SceSystemGesture";
-    h.add(M, "sceNpInit", +[](Env&, u32, u32) { return 0u; }); h.add(M, "sceNpTerm sceNpCheckCallback sceNpUnregisterServiceStateCallback", +[](Env&) { return 0u; });
+    h.add(M, "sceNpInit", +[](Env&, u32, u32) { return 0u; }); h.add(M, "sceNpTerm sceNpUnregisterServiceStateCallback", +[](Env&) { return 0u; });
+    // Meant to be called once a frame. Doki-Doki Universe goes round its main loop tens of thousands of times a second until the next frame's due, calling
+    // this as it goes, which would keep one of a phone's cores busy for nothing. So a thread that's back at once, several times running, rests a moment.
+    h.add(M, "sceNpCheckCallback", +[](Env& e) { Round& r = round; const u64 now = K.now(); if (r.thread != K.current->uid || now - r.last > 150) r = {K.current->uid, now, 0}; else if (r.last = now, ++r.quick > 16) { r.last = now + 250; K.sleep_until(r.last); } return 0u; });
     h.add(M, "sceNpRegisterServiceStateCallback", +[](Env&, u32, u32) { return 0u; });
     h.add(M, "sceNpGetServiceState", +[](Env& e, Ptr<u32> p) { p.write(e, 1); return 0u; }); // 1 is signed out, 2 signed in, 3 connected as well
     h.add(M, "sceNpManagerGetNpId sceNpManagerGetAccountRegion sceNpManagerGetContentRatingFlag", +[](Env&, u32, u32) { return SIGNED_OUT; });
@@ -91,6 +103,11 @@ void register_np(Hle& h) {
     h.add(T, "sceNpTrophyGetTrophyIcon", +[](Env& e, u32 c, u32, u32 id, u32 out, Ptr<u32> size) { return give_picture(e, c, fmt("TROP%03u.PNG", id), out, size); });
     h.add(T, "sceNpTrophyGetTrophyUnlockState", +[](Env& e, u32, u32, Ptr<u32> flags, Ptr<u32> n) { for (u32 i = 0; i < 4; i++) { u32 v = 0; for (u32 k = 0; k < 32; k++) v |= u32(trophies(e).got.count(i * 32 + k)) << k; flags.write(e, v, i); } if (n) n.write(e, trophies(e).total ? trophies(e).total : 128); return 0u; });
 
+    closed_at_once<2>(h, "sceNpProfileDialogInit", "sceNpProfileDialogGetStatus", "sceNpProfileDialogGetResult", "sceNpProfileDialogTerm", "sceNpProfileDialogAbort");
+    closed_at_once<3>(h, "sceStoreCheckoutDialogInit", "sceStoreCheckoutDialogGetStatus", "sceStoreCheckoutDialogGetResult", "sceStoreCheckoutDialogTerm", "sceStoreCheckoutDialogAbort");
+    closed_at_once<4>(h, "sceNpMessageDialogInit", "sceNpMessageDialogGetStatus", "sceNpMessageDialogGetResult", "sceNpMessageDialogTerm", "sceNpMessageDialogAbort");
+    closed_at_once<5>(h, "sceNpSnsFacebookDialogInit", "sceNpSnsFacebookDialogGetStatus", "sceNpSnsFacebookDialogGetResult sceNpSnsFacebookDialogGetResultLongToken", "sceNpSnsFacebookDialogTerm", "sceNpSnsFacebookDialogAbort");
+    closed_at_once<6>(h, "33626e2c", "b7d4c911", "d1858a78", "bebaef25", ""); // (by how Doki-Doki Universe uses them)
     h.add(C, "sceNetCheckDialogInit", +[](Env&, u32 p) -> u32 { if (!p) return NULL_PARAM; quick[0] = 2; return 0; }); h.add(C, "sceNpTrophySetupDialogInit", +[](Env&, u32 p) -> u32 { if (!p) return NULL_PARAM; quick[1] = 2; return 0; });
     h.add(C, "sceNetCheckDialogGetStatus", +[](Env&) { return quick[0]; }); h.add(C, "sceNpTrophySetupDialogGetStatus", +[](Env&) { return quick[1]; });
     h.add(C, "sceNetCheckDialogTerm", +[](Env&) -> u32 { if (!quick[0]) return NOT_IN_USE; quick[0] = 0; return 0; }); h.add(C, "sceNpTrophySetupDialogTerm", +[](Env&) -> u32 { if (!quick[1]) return NOT_IN_USE; quick[1] = 0; return 0; });

@@ -32,6 +32,8 @@ struct Translator {
     // How a repeated instruction steps through registers: for each source and the destination, either an
     // amount to add each time, or (where `listed`) four 2-bit offsets, one for each time round.
     std::array<u8, 4> steps{1, 1, 1, 1}; u32 listed = 0;
+    // How much further along the first source is than it says, in registers: some instructions can only name the first 64. (Doki-Doki Universe)
+    u32 further = 0;
     bool reads_memory = false; const std::map<u32, u32>* samplers = nullptr;       // which texture each group of secondary registers describes
     // Forward branches don't really jump: everything between is carried out with its results thrown away for whoever
     // jumped. Each has a flag (kept with the predicates, after the real ones) that's set by jumping and cleared on landing.
@@ -49,10 +51,11 @@ struct Translator {
     V never() { return b.compare_int(Cmp::Ne, b.constant(0), b.constant(0)); }
     // Whether this instruction counts: its own predicate, and not having been jumped over. False if it always does.
     bool condition(V& c) { if (has_pred && guarded) c = b.logic_and(pred, live); else if (has_pred) c = pred; else if (guarded) c = live; return has_pred || guarded; }
+    Operand along(Operand o) const { if (o.bank == Bank::PA || o.bank == Bank::SA || o.bank == Bank::R) o.n += further; return o; }
     Operand advance(Operand o, u32 slot, u32 i, u32 unit = 2) const {
         if (o.bank == Bank::Const || o.bank == Bank::Imm) return o;
         i32 k = listed >> slot & 1 ? steps[slot] >> (i * 2) & 3 : i32(i) * i8(steps[slot]);
-        o.n = u32(i32(o.n) + k * i32(o.bank == Bank::I ? 1 : unit)); return o;
+        o.n = u32(i32(o.n) + k * i32(o.bank == Bank::I ? 1 : unit)); return slot == SRC1 ? along(o) : o;
     }
 
     u32 f(int hi, int lo) const { return u32(w >> lo) & ((1u << (hi - lo + 1)) - 1); }   // bits of the low word
@@ -439,7 +442,7 @@ struct Translator {
     void test_mask() {
         predicate3(h(26, 24));
         u32 kind = f(19, 18), op = f(17, 14), type = h(5, 4), unit = kind == FLOATS ? 2 : 1; bool four = kind == FLOATS; bool half = kind == FLOATS && !hb(15); if (type == 3 || (half && type == 1)) unknown("a mask of this kind");
-        Operand s1 = source7(f(31, 30), hb(17), f(13, 7), unit), s2 = source7(f(29, 28), hb(16), f(6, 0), unit), d = dest7(h(1, 0), hb(19), f(27, 21), unit); for (Operand* o : {&s1, &s2}) if (kind != FLOATS && o->bank == Bank::I) o->n *= 4;
+        Operand s1 = source7(f(31, 30), hb(17), f(13, 7), unit), s2 = source7(f(29, 28), hb(16), f(6, 0), unit), d = dest7(h(1, 0), hb(19), f(27, 21), unit); s1 = along(s1); for (Operand* o : {&s1, &s2}) if (kind != FLOATS && o->bank == Bank::I) o->n *= 4;
         Operand whole = d; if (d.bank == Bank::I) d.n *= 4;
         V got[4], none = b.constant(0); for (u32 c = 0; c < (four ? 4u : 1u); c++) got[c] = either(tested(kind, op, s1, s2, c));
         if (half && type == 2) { V r[4]; for (u32 c = 0; c < 4; c++) r[c] = b.as_float(b.select(got[c], b.constant(0x3F800000), none)); write(whole, 15, r, true); return; }
@@ -519,6 +522,7 @@ struct Translator {
         u32 hi = u32(w >> 32), kind = hi & 0xFFF00000;
         if (kind == 0xFA400000) return;                                    // the start of a part
         if (kind == 0xFA100000) { for (size_t i = 0; i < 4; i++) steps[i] = u8(w >> (i * 8)); listed = hi & 15; return; }
+        if ((hi & 0xFFFBFFFF) == 0xFB100000 && !(f(31, 0) & 0xFF000FFF)) { further = f(23, 12); return; } // (the others' places, in the rest of it, haven't been seen used)
         if (w == 0xFD10000000000000ull) return;                            // where indexed registers are counted from: from the first
         if (kind == 0xFB200000) return;                                    // hand over the vertex
         if ((hi & 0xFF300000) == 0xFC200000) {                             // a number that takes most of the instruction
@@ -610,7 +614,8 @@ struct Translator {
     void one(u64 word) { carry_out(word); }
     void carry_out(u64 word) {
         w = word; has_pred = false; settle();
-        switch (u32 op = h(31, 27)) {
+        u32 op = h(31, 27); if (further && op != 0x07 && op != 0x0F && op != 0x1F) unknown("registers further along than they say, here,");
+        switch (op) {
         case 0x00: return mad2();
         case 0x01: return arithmetic(false);
         case 0x02: return arithmetic(true);

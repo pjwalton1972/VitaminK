@@ -11,8 +11,18 @@
 #include <psp2/system_param.h>
 #include <psp2/motion.h>
 #include <psp2/touch.h>
+#include <psp2/libime.h>
+#include <psp2/rtc.h>
 
 extern "C" { unsigned int _newlib_heap_size_user = 4 << 20; int sceAppUtilDrmOpen(const char* name, const void* mount); int sceAppUtilDrmClose(const char* name, const void* mount); }
+
+static SceWChar16 typed[33]; static int closed; alignas(16) static char room[SCE_IME_WORK_BUFFER_SIZE];
+static void keyboard(void* arg, const SceImeEventData* e) { // the keyboard within the program's picture
+    if (e->id == SCE_IME_EVENT_OPEN) printf("keyboard open %d, %u by %u at %u\n", arg == &closed, unsigned(e->param.rect.width), unsigned(e->param.rect.height), unsigned(e->param.rect.y));
+    if (e->id == SCE_IME_EVENT_UPDATE_TEXT) { char s[33]{}; for (int i = 0; i < 32 && e->param.text.str[i]; i++) s[i] = char(e->param.text.str[i]); printf("typed %s, caret %u\n", s, unsigned(e->param.text.caretIndex)); }
+    if (e->id == SCE_IME_EVENT_PRESS_ENTER) printf("enter\n");
+    if (e->id == SCE_IME_EVENT_PRESS_CLOSE) { printf("closed\n"); closed = 1; }
+}
 
 int main() {
     SceAppUtilInitParam ip{}; SceAppUtilBootParam bp{}; sceAppUtilInit(&ip, &bp);
@@ -32,5 +42,8 @@ int main() {
         SceMotionState m; if (sceMotionGetState(&m)) { printf("no state\n"); return; } auto& r = m.rotationMatrix; auto n = [](float v) { return v == 0 ? 0.f : v; }; auto r1 = [n](float v) { return n(int(v * 10 + (v < 0 ? -.5f : .5f)) / 10.f); };
         printf("%s: down %g %g %g, turn %g %g %g %g, right %g %g %g, up %g %g %g, side %g %g %g\n", how, r1(m.acceleration.x), r1(m.acceleration.y), r1(m.acceleration.z), r1(m.deviceQuat.x), r1(m.deviceQuat.y), r1(m.deviceQuat.z), r1(m.deviceQuat.w), r1(r.x.x), r1(r.x.y), r1(r.x.z), r1(r.y.x), r1(r.y.y), r1(r.y.z), r1(m.basicOrientation.x), r1(m.basicOrientation.y), r1(m.basicOrientation.z)); };
     sceMotionStartSampling(); held("flat"); while (sceKernelGetProcessTimeWide() < 3000000) { SceMotionState m; sceMotionGetState(&m); sceKernelDelayThread(16000); } held("upright"); while (sceKernelGetProcessTimeWide() < 5500000) { SceMotionState m; sceMotionGetState(&m); sceKernelDelayThread(16000); } held("on its left side");
+    SceImeParam k; sceImeParamInit(&k); k.work = room; k.arg = &closed; k.handler = keyboard; k.maxTextLength = 32; k.inputTextBuffer = typed; printf("before it's open %x\n", sceImeUpdate());
+    printf("open %d\n", sceImeOpen(&k)); for (int i = 0; i < 100 && !closed; i++) { sceImeUpdate(); sceKernelDelayThread(16000); } printf("close %d\n", sceImeClose());
+    SceDateTime d{}; d.year = 2027; d.month = 1; d.day = 1; SceUInt64 t = 0; sceRtcGetWin32FileTime(&d, &t); printf("windows time %llu\n", static_cast<unsigned long long>(t));
     fflush(stdout); sceKernelExitProcess(0); return 0;
 }
