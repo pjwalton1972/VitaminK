@@ -100,6 +100,7 @@ public:
     std::map<u32, std::unique_ptr<Thread>> threads;
     std::map<u32, Mutex> mutexes; std::map<u32, Sema> semas; std::map<u32, EventFlag> flags;
     struct Timer { bool on = false; u64 so_far = 0, from = 0; }; std::map<u32, Timer> timers;
+    struct Callback { u32 function, common, each = 0; }; std::map<u32, Callback> callbacks; // `each`: the thread that calls it at each refresh of the screen, if it's wanted then
     std::map<u32, Cond> conds; std::map<u32, MsgPipe> pipes; std::map<u32, MemBlock> blocks;
     Memory& mem; Cpu& cpu; Linker& linker;
 private:

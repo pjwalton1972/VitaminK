@@ -29,6 +29,17 @@ static u32 get_fb(Env& e, Ptr<u32> p, u32) {
     for (u32 i = 0; i < 5; i++) p.write(e, v[i], i + 1);
     return 0;
 }
+// Has a callback called at each refresh of the screen, until it's not wanted or it says that it's had enough. A Vita has the thread that made
+// it do that, when that thread's waiting; here one of its own does, so that none are missed. (Atelier Totori counts them, to know how long to wait.)
+static void each_refresh(Env& e, u32 id, u32 thread, u64 last) {
+    Thread* t = K.thread(thread); if (!t) return;
+    t->state = TState::Waiting; t->wait_uid = 0; t->poll = {}; t->timeout_ptr = 0; t->deadline = u64(double(last + 1) * 1e6 / FPS) + 1;
+    t->on_timeout = [&e, id, thread] {
+        Thread* t = K.thread(thread); auto c = K.callbacks.find(id); if (c == K.callbacks.end() || c->second.each != thread) { t->state = TState::Dormant; t->delete_on_exit = true; return; }
+        K.start_thread(*t, 0, 0); t->ctx.r[0] = id; t->ctx.r[1] = 1; t->ctx.r[2] = 0; t->ctx.r[3] = c->second.common;
+        t->then = [&e, id, thread] { Thread* t = K.thread(thread); if (t->exit_status) { if (auto c = K.callbacks.find(id); c != K.callbacks.end()) c->second.each = 0; t->delete_on_exit = true; return; } each_refresh(e, id, thread, vcount(e)); };
+    };
+}
 static u32 pad(Env& e, u32 p, u32 n, bool negative) {
     if (!n || n > 64) return 0x80340001;
     for (u32 i = 0; i < n; i++, p += 0x20) {
@@ -61,6 +72,10 @@ void register_devices(Hle& h) {
     h.add(D, "sceDisplayGetVcount", +[](Env& e) { return u32(vcount(e) & 0xFFFF); });
     h.add(D, "sceDisplayGetPrimaryHead", +[](Env&) { return 0u; });
     h.add(D, "sceDisplayGetRefreshRate", +[](Env& e, Ptr<float> p) { p.write(e, float(FPS)); return 0u; });
+    h.add(D, "sceDisplayRegisterVblankStartCallback", +[](Env& e, u32 id) -> u32 {
+        auto c = K.callbacks.find(id); if (c == K.callbacks.end()) return err::INVALID_UID; if (c->second.each) return 0;
+        u32 bad = 0; Thread* t = K.create_thread("each refresh", c->second.function, 64, 0x4000, 0, 0, bad); if (!t) return bad; c->second.each = t->uid; each_refresh(e, id, t->uid, vcount(e)); return 0; });
+    h.add(D, "sceDisplayUnregisterVblankStartCallback", +[](Env& e, u32 id) -> u32 { auto c = K.callbacks.find(id); if (c == K.callbacks.end()) return err::INVALID_UID; c->second.each = 0; return 0; });
     h.add(D, "sceDisplayWaitVblankStart sceDisplayWaitVblankStartCB", +[](Env& e) { return wait_vblanks(e, 1); });
     h.add(D, "sceDisplayWaitSetFrameBuf sceDisplayWaitSetFrameBufCB", +[](Env& e) { return wait_since_shown(e, 1); });
     h.add(D, "sceDisplayWaitSetFrameBufMulti sceDisplayWaitSetFrameBufMultiCB", wait_since_shown);

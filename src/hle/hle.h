@@ -36,7 +36,7 @@ struct Gxm;                                // the graphics library, in gxm.cpp
 
 struct Env {
     Memory& mem; Cpu& cpu; Kernel& kernel; Vfs& vfs;
-    FrameBuffer fb; u64 flips = 0, shown_at = 0; std::function<void(u32 base, u32 w, u32 h, u32 pitch)> on_show; std::function<bool()> showing; std::function<bool(std::vector<u32>&, u32& w, u32& h)> shown; std::function<std::string()> report; // (if `showing`, what's on the screen isn't in memory, but given by `shown` when there's a new one)
+    FrameBuffer fb; u64 flips = 0, shown_at = 0, blind_until = 0; std::string probe_next; std::function<void(u32 base, u32 w, u32 h, u32 pitch)> on_show; std::function<bool()> showing; std::function<bool(std::vector<u32>&, u32& w, u32& h)> shown; std::function<std::string()> report; // (if `showing`, what's on the screen isn't in memory, but given by `shown` when there's a new one)
     Input input; Mixer mixer;
     std::string next; std::vector<std::string> next_args; // the program that this one wants run in its place
     std::string output;                // what the program has printed

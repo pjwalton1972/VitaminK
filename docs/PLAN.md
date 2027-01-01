@@ -131,6 +131,7 @@ All built from source with vitasdk, and run through `vitamink`.
 | Danganronpa 1·2 Reload (likewise; the first from Japan) | Both games' menus and openings; the first as far as its first classroom, with a save on the way. Its class trials not reached |
 | Stranger of Sword City (likewise) | Naming a character, its film, walking the first dungeon with its map, and the first fight won. Its town and saving not reached |
 | Mind Zero (likewise; from the US) | The town, saving and loading, its first two fights, and into its first dungeon. Its tutorial has pictures from a real Vita, which showed that colours are kept between 0 and 1 on their way between shaders |
+| Atelier Totori Plus (likewise; from the US) | Its opening film, the village, the world map, and the first fight won. Saving not reached: the first dungeon has to be finished first |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |
 
 # What the games so far ask for

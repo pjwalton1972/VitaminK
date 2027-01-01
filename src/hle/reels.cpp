@@ -21,7 +21,7 @@ struct Reading { u32 id = 0, back = 0, stack = 0, object = 0, open = 0, close = 
 struct Holding { int in = 0, most = 0; std::chrono::steady_clock::time_point until; bool due() const { return in > most; } void start(int ms) { until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms); } bool late() { if (std::chrono::steady_clock::now() < until) return false; most = std::min(in, 24); return true; } };
 struct Seeing { std::unique_ptr<film::Decoder> d; std::deque<film::Picture> ready; bool bad = false, last = false, over = false; Holding held; };
 struct Hearing { std::unique_ptr<film::Decoder> d; film::Track track; std::vector<i16> left; Holding held; std::shared_ptr<void> atrac; Atrac9CodecInfo at9{}; u8 config[4]{}; }; // (the last three for ATRAC9, which we decode there and then)
-struct Reels { std::map<u32, Reel> reels; std::map<u32, Reading> readings; std::map<u32, Seeing> seeing; std::map<u32, Hearing> hearing; std::deque<Bytes> heard; u32 code = 0; std::map<u32, std::pair<u32, u32>> pools; }; // readings: by thread
+struct Reels { std::map<u32, Reel> reels; std::map<u32, Reading> readings; std::map<u32, Seeing> seeing; std::map<u32, Hearing> hearing; std::deque<Bytes> heard; u32 code = 0; int early = -1; std::map<u32, std::pair<u32, u32>> pools; }; // readings: by thread
 Reels& all(Env& e) { if (!e.reels) e.reels = std::make_shared<Reels>(); return *std::static_pointer_cast<Reels>(e.reels); }
 Reel* find(Env& e, u32 id) { auto it = all(e).reels.find(id); return it == all(e).reels.end() ? nullptr : &it->second; }
 
@@ -59,6 +59,9 @@ void read_on(Env& e) {
     u32 answer = 0; if (r.whole && r.got.size() >= r.whole) { auto f = std::make_shared<Vfs::File>(); f->info.size = r.got.size(); f->bytes = std::move(r.got); if (start(e, r.id, f, Str{r.path}.get(e))) answer = r.id; }
     e.mem.release(r.buffer); g[13] = r.stack; g[14] = r.back; g[12] = 0; g[0] = answer; a.readings.erase(it);
 }
+// Its times are in thousandths of a second, except in an early version, whose are in 90,000ths: told by the function that only that one has.
+u64 ticks(Env& e, i64 us) { int& early = all(e).early; if (early < 0) { early = 0; for (auto& i : K.linker.imports) if (i.library == 0x8feacabd && i.nid == 0xd5b26179) early = 1; } return u64(std::max<i64>(0, us)) * (early ? 90 : 1) / 1000; }
+i64 from_ticks(Env& e, u64 t) { ticks(e, 0); return i64(all(e).early ? t * 100 / 9 : t * 1000); }
 u32 stream_info(Env& e, u32 id, u32 n, Ptr<u32> o) {
     Reel* r = find(e, id); const auto* i = r ? &r->film->info() : nullptr; if (!i || !o || n >= u32(i->video) + u32(i->audio)) return MP4_BAD;
     const bool video = i->video && !n; const film::Track& t = r->film->track(video); std::memset(e.mem.host(o.addr, 84), 0, 84); // (there's more room than that)
@@ -68,12 +71,20 @@ u32 stream_info(Env& e, u32 id, u32 n, Ptr<u32> o) {
     for (u32 k = 0; k < 3; k++) e.mem.write<u8>(o.addr + 80 + k, u8("und"[k]));
     return 0;
 }
+u32 stream_info_old(Env& e, u32 id, u32 n, Ptr<u32> o) { // the same in an older layout, worked out from how Atelier Totori uses it. (What goes in 4, 5 and 8 isn't known)
+    Reel* r = find(e, id); const auto* i = r ? &r->film->info() : nullptr; if (!i || !o || n >= u32(i->video) + u32(i->audio)) return MP4_BAD;
+    const bool video = i->video && !n; const film::Track& t = r->film->track(video); std::memset(e.mem.host(o.addr, 64), 0, 64);
+    o.write(e, video ? 0 : 1); o.write(e, video ? 1 : 2, 1); e.mem.write<u64>(o.addr + 48, ticks(e, i64(i->length_ms) * 1000));
+    if (video) { o.write(e, t.width, 2); o.write(e, t.height, 3); o.write(e, 1, 4); o.write(e, 1, 5); o.write(e, t.sps.size() > 7 ? t.sps[5] : 77, 6); o.write(e, t.sps.size() > 7 ? t.sps[7] : 30, 7); } else { o.write(e, t.rate, 2); o.write(e, t.channels, 7); }
+    for (u32 k = 0; k < 3; k++) e.mem.write<u8>(o.addr + 56 + k, u8("und"[k]));
+    return 0;
+}
 u32 next_piece(Env& e, u32 id, Ptr<u32> o) { // 0: there's one; more: that was the last
     Reel* r = find(e, id); if (!r || !o) return MP4_BAD;
     const auto& v = r->film->all(); while (r->next < v.size() && !r->on[v[r->next].video ? 0 : 1]) r->next++;
     if (r->next >= v.size()) { r->now = ~size_t(0); return 1; }
-    const film::Piece& p = v[r->now = r->next++]; const u64 ms = u64(std::max<i64>(0, p.at_us) / 1000); const u32 size = u32(r->film->get(p).size());
-    std::memset(e.mem.host(o.addr, 52), 0, 52); o.write(e, size, 2); e.mem.write<u64>(o.addr + 16, ms); e.mem.write<u64>(o.addr + 24, ms); o.write(e, p.key, 10); e.mem.write<u8>(o.addr + 44, u8(p.video ? 0 : r->film->info().video)); return 0;
+    const film::Piece& p = v[r->now = r->next++]; const u64 at = ticks(e, p.at_us); const u32 size = u32(r->film->get(p).size());
+    std::memset(e.mem.host(o.addr, 52), 0, 52); o.write(e, size, 2); e.mem.write<u64>(o.addr + 16, at); e.mem.write<u64>(o.addr + 24, at); o.write(e, p.key, 10); e.mem.write<u8>(o.addr + 44, u8(p.video ? 0 : r->film->info().video)); return 0;
 }
 u32 piece_data(Env& e, u32 id, u32 to) {
     Reel* r = find(e, id); if (!r || !to || r->now >= r->film->all().size()) return MP4_BAD;
@@ -81,9 +92,9 @@ u32 piece_data(Env& e, u32 id, u32 to) {
     if (!b.empty()) std::memcpy(e.mem.host(to, u32(b.size())), b.data(), b.size());
     return 0;
 }
-u32 jump(Env& e, u32 id, u64 ms) { // to the last picture at or before then that can be started from
+u32 jump(Env& e, u32 id, u64 when) { // to the last picture at or before then that can be started from
     Reel* r = find(e, id); if (!r) return MP4_BAD;
-    const auto& v = r->film->all(); size_t to = 0; const bool video = r->film->info().video; for (size_t i = 0; i < v.size(); i++) if (v[i].video == video && v[i].key && v[i].at_us <= i64(ms) * 1000) to = i;
+    const auto& v = r->film->all(); size_t to = 0; const bool video = r->film->info().video; const i64 us = from_ticks(e, when); for (size_t i = 0; i < v.size(); i++) if (v[i].video == video && v[i].key && v[i].at_us <= us) to = i;
     r->next = to; return 0;
 }
 
@@ -190,8 +201,8 @@ void register_reels(Hle& h) {
     const char *M = "8feacabd", *V = "SceVideodecUser", *A = "SceAudiodecUser", *C = "SceCodecEngineUser";
     h.add_internal(SVC_READ, read_on);
     h.add(M, "05474af0", open);
-    h.add(M, "30e49e4d", +[](Env& e, u32 id, Ptr<u32> n, u32 length) -> u32 { Reel* r = find(e, id); if (!r) return MP4_BAD; const auto& i = r->film->info(); if (n) n.write(e, u32(i.video) + u32(i.audio)); if (length) e.mem.write<u64>(length, i.length_ms); return 0; });
-    h.add(M, "8be0e3d3", stream_info);
+    h.add(M, "30e49e4d", +[](Env& e, u32 id, Ptr<u32> n, u32 length) -> u32 { Reel* r = find(e, id); if (!r) return MP4_BAD; const auto& i = r->film->info(); if (n) n.write(e, u32(i.video) + u32(i.audio)); if (length) e.mem.write<u64>(length, ticks(e, i64(i.length_ms) * 1000)); return 0; });
+    h.add(M, "8be0e3d3", stream_info); h.add(M, "d5b26179", stream_info_old);
     h.add(M, "609e57ad", +[](Env& e, u32 id, u32 n, u32 on) -> u32 { Reel* r = find(e, id); if (!r || n > 1) return MP4_BAD; r->on[r->film->info().video ? n : 1] = on != 0; return 0; });
     h.add(M, "20a01112 32a15788 40c64dc0", next_piece); // (the other two are for going fast, forwards or back)
     h.add(M, "d092a066", piece_data);

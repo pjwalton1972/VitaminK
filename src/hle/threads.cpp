@@ -193,7 +193,8 @@ void register_threads(Hle& h) {
     h.add(T, "sceKernelGetProcessId", +[](Env&) { return 0x10005u; });
     h.add(T, "sceKernelGetSystemTimeWide", +[](Env& e) { return K.now(); });
     // Nothing we have calls anyone back this way yet, so there's never one waiting.
-    h.add(T, "sceKernelCreateCallback", +[](Env& e, u32, u32, u32 f, u32) { return f ? K.new_uid() : 0x80020001u; }); h.add(T, "sceKernelDeleteCallback sceKernelCancelCallback sceKernelGetCallbackCount", +[](Env&, u32) { return 0u; });
+    h.add(T, "sceKernelCreateCallback", +[](Env& e, u32, u32, u32 f, u32 common) -> u32 { if (!f) return 0x80020001; const u32 id = K.new_uid(); K.callbacks[id] = {f, common}; return id; }); h.add(T, "sceKernelDeleteCallback", +[](Env& e, u32 id) { K.callbacks.erase(id); return 0u; }); h.add(T, "sceKernelCancelCallback sceKernelGetCallbackCount", +[](Env&, u32) { return 0u; });
+    h.add(L, "sceKernelBacktraceSelf sceKernelBacktrace", +[](Env&, u32, u32, u32, u32) -> u32 { return 0x80020005; }); // (for reports of a crash: none to be had)
     h.add(T, "sceKernelCheckCallback", +[](Env&) { return 0u; });
 
     h.add(T, "sceKernelSendSignal", +[](Env& e, u32 id) -> u32 { Thread* t = K.thread(id); if (!t) return err::UNKNOWN_THREAD_ID; if (t->signals) return 0x80028069; t->signals = 1; K.wake(id); return 0; });

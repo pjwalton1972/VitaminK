@@ -208,6 +208,7 @@ static void default_view(gxm::State& s, u32 w, u32 h) {
 struct Probe { double from = -1; int left = 0, n = 0; std::string to; gxm::Scene scene, begun; FILE* log = nullptr; int step = -1, steps = 0; } probe;
 static bool probing(Env& e) {
     if (static bool asked = false; !asked) { asked = true; if (const char* s = getenv("VITAMINK_FRAME")) { char to[512]; if (sscanf(s, "%lf:%d:%511s", &probe.from, &probe.left, to) == 3) { probe.to = to; probe.log = fopen((probe.to + "/draws.txt").c_str(), "w"); } if (const char* k = getenv("VITAMINK_STEP")) probe.step = atoi(k); } }
+    if (!e.probe_next.empty()) { char to[512]; int step = -1; if (sscanf(e.probe_next.c_str(), "%d:%d:%511s", &probe.left, &step, to) == 3) { if (probe.log) fclose(probe.log); probe.to = to; probe.from = 0; probe.n = probe.steps = 0; probe.step = step; probe.log = fopen((probe.to + "/draws.txt").c_str(), "w"); } e.probe_next.clear(); }
     return probe.log && probe.left > 0 && double(K.now()) / 1e6 >= probe.from;
 }
 static u32 name_of(Env& e, u32 prog) { u32 n = e.mem.read<u32>(prog + 8), sum = 2166136261u; const u8* p = e.mem.host(prog, n); for (u32 k = 0; k < n; k++) sum = (sum ^ p[k]) * 16777619u; return sum; }
@@ -273,7 +274,7 @@ static u32 do_draw(Env& e, u32 c, u32 prim, u32 format, u32 indices, u32 count, 
 static u32 draw_with(Env& e, Context& x, u32 prim, u32 format, u32 indices, u32 count, u32 instances) {
     auto v = G.vps.find(x.draw_vp ? x.draw_vp : x.prepared[0].program ? x.prepared[0].program : x.vp); auto f = G.fps.find(x.prepared[1].program ? x.prepared[1].program : x.fp); if (v == G.vps.end() || f == G.fps.end()) return NO_PROGRAM;
     static const double blind = [] { const char* b = getenv("VITAMINK_BLIND"); return !b ? 0. : atof(b) <= 1 ? 1e9 : atof(b); }(); // for testing the rest at full speed, on a machine whose graphics are slow: draws nothing until then, or ever
-    auto r = renderer(e); if (!r || !count || (blind > 0 && double(K.now()) / 1e6 < blind)) return 0;
+    auto r = renderer(e); if (!r || !count || (blind > 0 && double(K.now()) / 1e6 < blind) || K.now() < e.blind_until) return 0;
     gxm::Draw d{prim, format, indices, count, instances, &v->second, &f->second, {}, x.vertex_uniforms, x.fragment_uniforms, x.vertex_blocks, x.fragment_blocks, {}, &x.state, x.vertex_textures};
     auto& [pv, pf] = x.prepared; if (pv.program) { d.vertex_uniforms = pv.uniforms; d.vertex_blocks = pv.blocks; d.vertex_textures = pv.textures; } if (pf.program) { d.fragment_uniforms = pf.uniforms; d.fragment_blocks = pf.blocks; }
     gxm::State big; if (x.taller > 1) { // measured in pixels of the smaller size
@@ -552,7 +553,7 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmProgramParameterGetType", +[](Env& e, u32 p) { return param_flags(e, p) >> 4 & 15; });
     h.add(X, "sceGxmProgramParameterGetComponentCount", +[](Env& e, u32 p) { return param_flags(e, p) >> 8 & 15; });
     h.add(X, "sceGxmProgramParameterGetContainerIndex", +[](Env& e, u32 p) { return param_flags(e, p) >> 12; });
-    h.add(X, "sceGxmProgramParameterGetSemantic", +[](Env& e, u32 p) { return u32(e.mem.read<u8>(p + 6)); });
+    h.add(X, "sceGxmProgramParameterGetSemantic _sceGxmProgramParameterGetSemantic", +[](Env& e, u32 p) { return u32(e.mem.read<u8>(p + 6)); });
     h.add(X, "sceGxmProgramParameterGetSemanticIndex", +[](Env& e, u32 p) { return u32(e.mem.read<u8>(p + 7)) & 15; });
     h.add(X, "sceGxmProgramParameterGetArraySize", +[](Env& e, u32 p) { return e.mem.read<u32>(p + 8); });
     h.add(X, "sceGxmProgramParameterGetResourceIndex", +[](Env& e, u32 p) { return e.mem.read<u32>(p + 12); });
