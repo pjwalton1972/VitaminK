@@ -17,6 +17,7 @@ Machine::Machine(std::string data_dir) {
         try { Module& m = linker.load(parse_executable(d)); bring_own(m, before); for (Module* x : before) linker.link(*x); linker.link(m); logf(Log::Info, "loaded %s, from %s", m.name.c_str(), path.c_str()); return &m; }
         catch (const std::exception& x) { env.problem("A library couldn't be loaded, " + path + ": " + x.what() + "."); error = 0x8002D01E; return nullptr; }
     };
+    linker.changed = [this](u32 at, u32 bytes) { cpu.invalidate(at, bytes); }; env.unload_module = [this](Module& m) { linker.unload(m); };
     cpu.on_fault = [this](u32 pc, const std::string& what) { kernel.fault(what, pc); };
 }
 // Sony's own module for a library, if it's there with all that it needs. The rest is ours.

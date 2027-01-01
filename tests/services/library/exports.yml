@@ -5,3 +5,4 @@ library:
     minor: 1
   main:
     start: module_start
+    stop: module_stop

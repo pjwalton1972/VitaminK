@@ -125,8 +125,9 @@ All built from source with vitasdk, and run through `vitamink`.
 | Persona 4 Golden (likewise) | Its films, title, New Game, the Velvet Room and the first day in Inaba, at 30 frames a second |
 | Steins;Gate (likewise) | Title, the prologue, menus, saving and loading its list of saves, at 60 frames a second |
 | Ar nosurge Plus: Ode to an Unborn Star (likewise) | Opening and prologue films, title, first scenes with everyone talking, and walking round the first halls, at 30 frames a second. All of its 4,641 shaders can be drawn with. Fights not reached |
-| Ys VIII: Lacrimosa of Dana (likewise) | Title, New Game, the quotation, the map, and the first scenes aboard the Lombardia, at 30 frames a second. Its films weren't in the copy that was tried. Fights not reached |
+| Ys VIII: Lacrimosa of Dana (likewise) | Title, New Game, the quotation, the map, and the first scenes aboard the Lombardia, at 30 frames a second. Its films are inside its one big file, which it reads for the player. Fights not reached |
 | Doki-Doki Universe (likewise; the first from the United States) | Title, New Game, the opening and the first conversations on the home planet; saving, and carrying on from it. Nobody's signed in, so its mail and its shop aren't there. Typing a message not reached |
+| Final Fantasy X-2 HD Remaster (likewise; from the United States) | Its menu, the title, New Game, the opening film with its subtitles, and the first fight; Last Mission's title. Each spell's a library that comes and goes. Last Mission not played further, nor saving tried |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |
 
 # What the games so far ask for

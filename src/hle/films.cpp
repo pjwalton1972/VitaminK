@@ -14,6 +14,8 @@ struct Film {
     bool automatic = false, looping = false, want[2]{}, active = false, playing = false, paused = false; i64 zero = 0, paused_at = 0;
     u32 pictures = 0, sounds = 0, sound_room = 0, picture_n = 0, sound_n = 0;
     std::vector<u32> streams; // 0 for pictures, 1 for sound
+    // A program can keep its films inside a file of its own, and give functions to read them with. They're fetched whole, by the player's thread, before the film's ready.
+    u32 from[5]{}, room = 0; std::string name; enum Step { Nothing, Opening, Measuring, Reading, Closing } step = Nothing; bool asked = false; u64 size = 0; Bytes got;
     i64 now(Env& e) const { return !playing ? 0 : paused ? paused_at : i64(K.now()) - zero; }
 };
 std::map<u32, Film>& films(Env& e) { if (!e.films) e.films = std::make_shared<std::map<u32, Film>>(); return *std::static_pointer_cast<std::map<u32, Film>>(e.films); }
@@ -24,24 +26,51 @@ void tell(Env& e, Film& f, u32 what) { if (f.callback) { f.events.push_back(what
 u32 open(Env& e, u32 p) {
     if (!p) return 0;
     u32 id = K.new_uid(); Film& f = films(e)[id]; f.object = e.mem.read<u32>(p + 40); f.callback = e.mem.read<u32>(p + 44); f.automatic = e.mem.read<u8>(p + 60); f.wait = K.new_uid();
-    if (f.callback) { //  loop: svc next (r0-r4: whose, what, which source, nothing, who to call);  blx r4;  b loop
+    for (u32 i = 0; i < 5; i++) f.from[i] = e.mem.read<u32>(p + 20 + i * 4); // whose, open, close, read, size
+    if (!f.from[1] || !f.from[3] || !f.from[4]) f.from[1] = 0;
+    if (f.callback || f.from[1]) { //  loop: svc next (r0-r4: whose, what, which source, nothing, who to call);  blx r4;  b loop;  nobody: bx lr
         f.code = e.mem.allocate(0x1000, "film"); if (!f.code) return 0;
-        const u32 c[] = {0xEF000000 | SVC_FILM, 0xE12FFF34, 0xEAFFFFFC}; std::memcpy(e.mem.host(f.code, sizeof c), c, sizeof c); e.cpu.invalidate(f.code, sizeof c);
+        const u32 c[] = {0xEF000000 | SVC_FILM, 0xE12FFF34, 0xEAFFFFFC, 0xE12FFF1E}; std::memcpy(e.mem.host(f.code, sizeof c), c, sizeof c); e.cpu.invalidate(f.code, sizeof c);
         u32 error = 0; Thread* t = K.create_thread("SceAvPlayer", f.code, 160, 0x10000, 0, 0, error); if (!t) return 0;
         f.thread = t->uid; K.start_thread(*t, 0, 0);
     }
     return id;
 }
+void have(Env& e, u32 id, std::shared_ptr<Vfs::File> file);
+// The next of the program's own functions to call for a film that it reads itself, having had the answer to the one before. False when there's nothing (more) to call.
+bool fetch(Env& e, Film& f) {
+    auto& r = e.cpu.regs(); constexpr u32 EACH = 1 << 20;
+    auto done = [&](bool good) { auto file = good ? std::make_shared<Vfs::File>() : nullptr; if (file) { file->info.size = f.got.size(); file->bytes = std::move(f.got); } f.got = {}; f.step = Film::Nothing; u32 id = 0; for (auto& [i, x] : films(e)) if (&x == &f) id = i; have(e, id, file); };
+    auto read = [&] { const u32 n = u32(std::min<u64>(EACH, f.size - f.got.size())); const u64 at = f.got.size(); r[0] = f.from[0]; r[1] = f.room; r[2] = u32(at); r[3] = u32(at >> 32); e.mem.write<u32>(r[13], n); r[4] = f.from[3]; };
+    if (f.step == Film::Nothing) return false;
+    if (!f.room && !(f.room = e.mem.allocate(EACH + 0x1000, "film file"))) { done(false); return false; }
+    if (!f.asked) { // the first time
+        r[13] -= 16; std::memset(e.mem.host(f.room + EACH, 0x1000), 0, 0x1000); std::memcpy(e.mem.host(f.room + EACH, 0x1000), f.name.data(), std::min<size_t>(f.name.size(), 0xFFF));
+        f.asked = true; r[0] = f.from[0]; r[1] = f.room + EACH; r[4] = f.from[1]; f.step = Film::Opening; return true;
+    }
+    auto end = [&](bool good) { r[13] += 16; f.asked = false; done(good); return false; };
+    if (f.step == Film::Opening) { if (i32(r[0]) < 0) return end(false); f.step = Film::Measuring; r[0] = f.from[0]; r[4] = f.from[4]; return true; }
+    if (f.step == Film::Measuring) { f.size = r[0] | u64(r[1]) << 32; if (!f.size || f.size > u64(1) << 30) return end(false); f.got.clear(); f.got.reserve(f.size); f.step = Film::Reading; read(); return true; }
+    if (f.step == Film::Reading) {
+        const i32 n = i32(r[0]); if (n <= 0 || u32(n) > EACH) f.size = f.got.size(); else { const u8* q = e.mem.host(f.room, u32(n)); f.got.insert(f.got.end(), q, q + n); }
+        if (f.got.size() < f.size) { read(); return true; }
+        if (!f.from[2]) return end(!f.got.empty());
+        f.step = Film::Closing; r[0] = f.from[0]; r[4] = f.from[2]; return true;
+    }
+    return end(!f.got.empty());
+}
 void next_event(Env& e) {
     Film* f = nullptr; for (auto& [id, x] : films(e)) if (x.thread == K.current->uid) f = &x;
     if (!f) { K.exit_current(0, true); return; }
+    if (fetch(e, *f)) return;
     auto& r = e.cpu.regs(); r[4] = f->callback; r[0] = f->object; r[2] = r[3] = 0;
     if (!f->events.empty()) { r[1] = f->events.front(); f->events.pop_front(); return; }
-    r[1] = 0; Thread* t = K.current; K.wait(f->wait, [f, t](u32& result) { if (f->events.empty()) return false; t->ctx.r[1] = f->events.front(); f->events.pop_front(); result = f->object; return true; });
+    r[1] = 0; r[4] = f->code + 12; K.wait(f->wait, [f](u32&) { return !f->events.empty() || f->step != Film::Nothing; }); // and then round again
 }
 void finish(Env& e, Film& f) { if (!f.active) return; f.active = f.playing = false; tell(e, f, Stopped); }
 u32 start(Env& e, u32 id) {
     Film* f = find(e, id); if (!f) return BAD;
+    if (f->step != Film::Nothing) { f->automatic = true; return 0; } // it's still being fetched
     if (!f->player) { tell(e, *f, Playing); finish(e, *f); return 0; } // one that can't be played is over at once
     if (f->playing) return 0;
     if (!f->want[0] && !f->want[1]) f->want[0] = f->want[1] = true;
@@ -49,14 +78,19 @@ u32 start(Env& e, u32 id) {
 }
 u32 add(Env& e, u32 id, Str name) {
     Film* f = find(e, id); if (!f) return BAD;
-    std::string n = name.get(e); f->player.reset(); f->streams.clear(); f->playing = false; f->active = true;
+    f->name = name.get(e); f->player.reset(); f->streams.clear(); f->playing = false; f->active = true;
+    if (f->from[1]) { if (f->step == Film::Nothing) { f->step = Film::Opening; f->asked = false; K.wake(f->wait); } return 0; }
+    std::shared_ptr<Vfs::File> file; if (u32 r = e.vfs.open(f->name, 1, file)) { logf(Log::Info, "film %s: %08x", f->name.c_str(), r); file = nullptr; }
+    have(e, id, file); return 0;
+}
+void have(Env& e, u32 id, std::shared_ptr<Vfs::File> file) {
+    Film* f = find(e, id); if (!f) return; const std::string& n = f->name;
     try {
-        std::shared_ptr<Vfs::File> file; if (u32 r = e.vfs.open(n, 1, file)) throw Error(fmt("it can't be opened (%08x)", r));
+        if (!file) throw Error("it can't be opened");
         f->player = film::open(file); const auto& i = f->player->info(); if (i.video) f->streams.push_back(0); if (i.audio) f->streams.push_back(1);
         logf(Log::Info, "film %s: %u x %u, sound at %u, %.1f seconds", n.c_str(), i.width, i.height, i.rate, double(i.length_ms) / 1000);
     } catch (const std::exception& x) { e.problem("A film couldn't be played, " + n + ": " + x.what() + "."); }
     tell(e, *f, Ready); if (f->automatic) start(e, id);
-    return 0;
 }
 bool going(Env& e, Film* f) { // and notices when it's over
     if (!f || !f->playing) return false;
@@ -92,7 +126,7 @@ u32 sound(Env& e, u32 id, u32 out) {
 u32 close(Env& e, u32 id) {
     Film* f = find(e, id); if (!f) return BAD;
     if (Thread* x = K.thread(f->thread)) { x->state = TState::Dormant; K.delete_thread(f->thread); }
-    for (u32 m : {f->pictures, f->sounds, f->code}) if (m) e.mem.release(m);
+    for (u32 m : {f->pictures, f->sounds, f->code, f->room}) if (m) e.mem.release(m);
     films(e).erase(id); return 0;
 }
 }

@@ -9,3 +9,4 @@ int module_start(SceSize size, const void* args) {
     if (p) *p = 1234;
     return SCE_KERNEL_START_SUCCESS;
 }
+int module_stop(SceSize size, const void* args) { int* p = size == 4 ? *(int**)args : 0; if (p) *p = 4321; return SCE_KERNEL_STOP_SUCCESS; }

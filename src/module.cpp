@@ -152,21 +152,31 @@ void Linker::link(Module& m) {
         for (t += 4; t + 8 <= end; t += 8) { u32 a2 = mem.read<u32>(t); if ((a2 & 15) != 1) throw Error("a variable wanted in a way that isn't known"); apply(m, a2 >> 8 & 255, a2 >> 4 & 15, mem.read<u32>(t + 4), at + (a2 >> 16)); } // the high half is how far into the variable
     }
     variables_wanted_.erase(&m);
-    for (auto& [stub, imp] : pending_[&m]) {
-        u64 k = key(imp.library, imp.nid);
-        auto e = exports_.find(k);
-        if (e != exports_.end() && !prefer_hle(imp.library, imp.nid)) {
-            mem.write<u32>(stub, 0xE51FF004);        // ldr pc, [pc, #-4]
-            mem.write<u32>(stub + 4, e->second);
-            continue;
-        }
-        auto [it, fresh] = index_.try_emplace(k, u32(imports.size()));
-        logf(Log::Trace, "stub %08x %08x %08x", stub, imp.library, imp.nid);
-        if (fresh) imports.push_back(imp);
-        mem.write<u32>(stub, 0xEF000000 | it->second); // svc #index
-        mem.write<u32>(stub + 4, 0xE12FFF1E);          // bx lr
-    }
+    for (const Pending& p : pending_[&m]) { join(p); stubs_.push_back(p); }
     pending_.erase(&m);
+    // What was loaded before it may have been waiting for what it has: Final Fantasy X-2 has a library for each spell, all with the same two functions.
+    auto its = [&](u32 at) { for (auto& s : m.segs) if (at - s.base < s.size) return true; return false; };
+    for (const Pending& p : stubs_) if (!its(p.stub)) if (auto e = exports_.find(key(p.imp.library, p.imp.nid)); e != exports_.end() && its(e->second)) { join(p); if (changed) changed(p.stub, 8); }
+}
+void Linker::join(const Pending& p) {
+    const auto& [stub, imp] = p; u64 k = key(imp.library, imp.nid);
+    if (auto e = exports_.find(k); e != exports_.end() && !prefer_hle(imp.library, imp.nid)) {
+        mem.write<u32>(stub, 0xE51FF004);        // ldr pc, [pc, #-4]
+        mem.write<u32>(stub + 4, e->second); return;
+    }
+    auto [it, fresh] = index_.try_emplace(k, u32(imports.size()));
+    logf(Log::Trace, "stub %08x %08x %08x", stub, imp.library, imp.nid);
+    if (fresh) imports.push_back(imp);
+    mem.write<u32>(stub, 0xEF000000 | it->second); // svc #index
+    mem.write<u32>(stub + 4, 0xE12FFF1E);          // bx lr
+}
+void Linker::unload(Module& m) {
+    auto its = [&](u32 at) { for (auto& s : m.segs) if (at - s.base < s.size) return true; return false; };
+    stubs_.erase(std::remove_if(stubs_.begin(), stubs_.end(), [&](const Pending& p) { return its(p.stub); }), stubs_.end());
+    std::vector<u64> gone; for (auto& [k, at] : exports_) if (its(at)) gone.push_back(k);
+    for (u64 k : gone) { exports_.erase(k); for (const Pending& p : stubs_) if (key(p.imp.library, p.imp.nid) == k) { join(p); if (changed) changed(p.stub, 8); } }
+    for (auto& s : m.segs) if (s.base && s.size) { if (changed) changed(s.base, s.size); mem.release(s.base); }
+    modules.erase(std::remove_if(modules.begin(), modules.end(), [&](auto& x) { return x.get() == &m; }), modules.end());
 }
 
 std::string Linker::where(u32 addr) const {

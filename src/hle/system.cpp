@@ -109,7 +109,12 @@ void register_system(Hle& h) {
         for (Module* x : before) if (x->start) next = [&e, x, next, own = x == m, size, args] { u32 bad = 0; Thread* t = K.create_thread(x->name, x->start, 160, 0x10000, 0, 0, bad); if (!t) { next(); return; } t->delete_on_exit = true; t->then = next; K.start_thread(*t, own ? size : 0, own ? args : 0); };
         next(); if (!*done) K.wait(uid, [done, uid](u32& r) { r = uid; return *done; });
         return uid; });
-    h.add(L, "sceKernelStopUnloadModule", +[](Env&, u32, u32, u32, u32, u32, Ptr<u32>) { return 0u; }); // it stays where it is
+    // Only one that was loaded in that way. Its own ending runs first, likewise on a thread of its own.
+    h.add(L, "sceKernelStopUnloadModule", +[](Env& e, u32 uid, u32 size, u32 args, u32, u32, Ptr<u32> status) -> u32 {
+        Module* m = nullptr; if (uid) for (auto& x : K.linker.modules) if (x->uid == uid) m = x.get(); if (!m || !e.unload_module) return 0;
+        if (status) status.write(e, 0); auto done = std::make_shared<bool>(false); u32 bad = 0; Thread* t = m->stop ? K.create_thread(m->name, m->stop, 160, 0x10000, 0, 0, bad) : nullptr;
+        m->uid = 0; if (!t) { e.unload_module(*m); return 0; }
+        t->delete_on_exit = true; t->then = [&e, m, uid, done] { *done = true; e.unload_module(*m); K.wake(uid); }; K.start_thread(*t, size, args); K.wait(uid, [done](u32& r) { r = 0; return *done; }); return 0; });
     h.add(L, "sceKernelGetModuleInfoByAddr", +[](Env& e, u32 a, Ptr<u32> o) -> u32 {
         for (auto& m : K.linker.modules) for (auto& s : m->segs) if (a - s.base < s.size) {
             if (!o) return err::ILLEGAL_SIZE;

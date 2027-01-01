@@ -31,7 +31,7 @@ void register_online(Hle& h) {
     h.add("SceNpSnsFacebook", "sceNpSnsFacebookInit sceNpSnsFacebookTerm sceNpSnsFacebookAbortRequest sceNpSnsFacebookDeleteRequest", fine); h.add("SceNpSnsFacebook", "sceNpSnsFacebookCreateRequest sceNpSnsFacebookGetLongAccessToken", signed_out);
     // What a game keeps with Sony
     h.add("SceNpTus", "sceNpTusAbortRequest", fine);
-    h.add("SceNpTus", "sceNpTusSetData sceNpTusGetData sceNpTusSetDataVUser sceNpTusGetDataVUser sceNpTusSetMultiSlotVariable sceNpTusGetMultiSlotVariable sceNpTusSetMultiSlotVariableVUser sceNpTusGetMultiSlotVariableVUser sceNpTusGetMultiSlotDataStatus sceNpTusGetMultiUserDataStatus sceNpTssGetData", signed_out);
+    h.add("SceNpTus", "sceNpTusSetData sceNpTusGetData sceNpTusSetDataVUser sceNpTusGetDataVUser sceNpTusSetMultiSlotVariable sceNpTusGetMultiSlotVariable sceNpTusSetMultiSlotVariableVUser sceNpTusGetMultiSlotVariableVUser sceNpTusGetMultiSlotDataStatus sceNpTusGetMultiUserDataStatus sceNpTssGetData sceNpTusTryAndSetVariableAsync sceNpTusGetMultiSlotDataStatusAsync sceNpTusSetMultiSlotVariableAsync", signed_out);
     h.add("SceNpScore", "sceNpScoreAbortRequest", fine); h.add("SceNpScore", "sceNpScoreGetBoardInfo sceNpScoreGetRankingByNpId sceNpScoreGetRankingByNpIdAsync", signed_out);
     // Looking for rude words, finding people by name, and timing the connection
     h.add("SceNpUtility", "sceNpWordFilterInit sceNpWordFilterTerm sceNpWordFilterDeleteTitleCtx sceNpWordFilterDeleteRequest sceNpWordFilterAbortRequest sceNpWordFilterSetTimeout sceNpLookupInit sceNpLookupTerm sceNpBandwidthTestShutdown", fine);

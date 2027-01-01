@@ -46,7 +46,7 @@ struct Thread {
 struct Mutex { std::string name; bool recursive, light; u32 owner = 0; int count = 0; };
 struct Sema { std::string name; int count, max; int init = 0; };
 struct MsgPipe { std::string name; u32 size, attr; std::vector<u8> data; };
-struct EventFlag { std::string name; u32 bits; };
+struct EventFlag { std::string name; u32 bits; u64 user = 0; bool resets = false; }; // (the last two are for "simple events")
 struct Cond { std::string name; u32 mutex; bool light; };
 struct MemBlock { std::string name; u32 base, size, type; };
 

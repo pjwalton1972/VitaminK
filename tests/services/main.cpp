@@ -13,7 +13,10 @@
 #include <psp2/touch.h>
 #include <psp2/libime.h>
 #include <psp2/rtc.h>
+#include <psp2/kernel/libkernel.h>
 
+extern "C" { int sceSasGetNeededMemorySize(const char*, size_t*); int sceSasInit(const char*, void*, size_t); int sceSasExit(void**, size_t*); int sceSasCore(short*); int sceSasSetVoice(int, const void*, size_t, int); int sceSasSetPitch(int, int);
+int sceSasSetVolume(int, int, int, int, int); int sceSasSetSimpleADSR(int, int, int); int sceSasSetKeyOn(int); int sceSasGetEnvelope(int); int sceSasGetEndState(int); SceUID sceKernelCreateSimpleEvent(const char*, SceUInt32, SceUInt32, const void*); int sceKernelSetEvent(SceUID, SceUInt32, SceUInt64); int sceKernelClearEvent(SceUID, SceUInt32); }
 extern "C" { unsigned int _newlib_heap_size_user = 4 << 20; int sceAppUtilDrmOpen(const char* name, const void* mount); int sceAppUtilDrmClose(const char* name, const void* mount); }
 
 static SceWChar16 typed[33]; static int closed; alignas(16) static char room[SCE_IME_WORK_BUFFER_SIZE];
@@ -36,6 +39,7 @@ int main() {
     char out[32] = "kept apart", in[32]{}; int w = sceAppUtilSaveSafeMemory(out, 32, 0x100), g = sceAppUtilLoadSafeMemory(in, 32, 0x100); printf("safe memory %d %d %s\n", w, g, in); printf("too far %d\n", sceAppUtilSaveSafeMemory(out, 32, 0xFFF0) < 0);
 
     int told = 0, *where = &told, status = -1; SceUID m = sceKernelLoadStartModule("app0:library.suprx", 4, &where, 0, nullptr, &status); printf("library %d status %d told %d\n", m > 0, status, told);
+    where = &told; int un = sceKernelStopUnloadModule(m, 4, &where, 0, nullptr, &status); printf("unloaded %d told %d\n", un, told); m = sceKernelLoadStartModule("app0:library.suprx", 4, &where, 0, nullptr, &status); printf("and again %d told %d\n", m > 0, told);
     printf("no such library %d\n", sceKernelLoadStartModule("app0:nothing.suprx", 0, nullptr, 0, nullptr, nullptr) < 0);
     SceTouchSamplingState s; sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START); sceTouchGetSamplingState(SCE_TOUCH_PORT_BACK, &s); printf("touch %d\n", int(s));
     auto held = [](const char* how) { // which way it's held: run.sh tilts it at 1 second (upright, facing us) and at 3 (on its left side)
@@ -45,5 +49,13 @@ int main() {
     SceImeParam k; sceImeParamInit(&k); k.work = room; k.arg = &closed; k.handler = keyboard; k.maxTextLength = 32; k.inputTextBuffer = typed; printf("before it's open %x\n", sceImeUpdate());
     printf("open %d\n", sceImeOpen(&k)); for (int i = 0; i < 100 && !closed; i++) { sceImeUpdate(); sceKernelDelayThread(16000); } printf("close %d\n", sceImeClose());
     SceDateTime d{}; d.year = 2027; d.month = 1; d.day = 1; SceUInt64 t = 0; sceRtcGetWin32FileTime(&d, &t); printf("windows time %llu\n", static_cast<unsigned long long>(t));
+    // Simple events
+    SceUID ev = sceKernelCreateSimpleEvent("event", 0, 0, nullptr); SceUInt32 got = 0, limit = 1000; SceUInt64 mine = 0; printf("nothing yet %d\n", sceKernelWaitEvent(ev, 6, &got, &mine, &limit) < 0);
+    sceKernelSetEvent(ev, 4, 0x123456789ull); int ew = sceKernelWaitEvent(ev, 6, &got, &mine, nullptr); printf("event %d %x %llx\n", ew, unsigned(got), static_cast<unsigned long long>(mine)); sceKernelClearEvent(ev, ~4u); limit = 1000; printf("cleared %d\n", sceKernelWaitEvent(ev, 6, &got, &mine, &limit) < 0);
+    // The synthesiser: a steady sound (every sample 0x1000), its envelope, and its ending
+    size_t need = 0; printf("sas %d %d\n", sceSasGetNeededMemorySize("", &need), need > 0); alignas(16) static char synth[0x20000]; alignas(16) static unsigned char vag[16 * 20]; alignas(16) static short heard[512];
+    for (int b = 0; b < 20; b++) { vag[b * 16] = 0; vag[b * 16 + 1] = b == 19 ? 1 : 0; for (int i = 2; i < 16; i++) vag[b * 16 + i] = 0x11; }
+    printf("init %d\n", sceSasInit("", synth, need)); sceSasSetVoice(3, vag, sizeof vag, 0); sceSasSetPitch(3, 0x1000); sceSasSetVolume(3, 0x1000, 0x800, 0, 0); sceSasSetSimpleADSR(3, 0x000F, 0x0000); sceSasSetKeyOn(3);
+    sceSasCore(heard); printf("heard %d %d, envelope %x\n", heard[510], heard[511], sceSasGetEnvelope(3)); sceSasCore(heard); sceSasCore(heard); printf("over %d, silent %d\n", sceSasGetEndState(3), heard[511] == 0); printf("exit %d\n", sceSasExit(nullptr, nullptr));
     fflush(stdout); sceKernelExitProcess(0); return 0;
 }

@@ -112,6 +112,14 @@ static u32 take_flag(Env& e, u32 id, u32 bits, u32 mode, Ptr<u32> out, u32 timeo
     K.wait(id, [&e, &f, bits, mode, out](u32&) { return flag_try(e, f, bits, mode, out); }, timeout);
     return 0;
 }
+// "Simple events": much the same, with a number of the program's own that goes along with them.
+static u32 wait_event(Env& e, u32 id, u32 bits, Ptr<u32> out, Ptr<u64> user, u32 timeout, bool poll) {
+    auto it = K.flags.find(id); if (it == K.flags.end()) return err::UNKNOWN_EVF_ID;
+    EventFlag& f = it->second; auto go = [&e, &f, bits, out, user](u32&) { if (!(f.bits & bits)) return false; if (out) out.write(e, f.bits); if (user) user.write(e, f.user); if (f.resets) f.bits &= ~bits; return true; };
+    u32 r = 0; if (go(r)) return 0;
+    if (poll) return err::EVF_COND;
+    K.wait(id, go, timeout); return 0;
+}
 static u32 change_flag(Env& e, u32 id, u32 keep, u32 set) {
     auto it = K.flags.find(id); if (it == K.flags.end()) return err::UNKNOWN_EVF_ID;
     it->second.bits = (it->second.bits & keep) | set;
@@ -243,6 +251,12 @@ void register_threads(Hle& h) {
     h.add(L, "sceKernelCreateEventFlag", +[](Env& e, Str n, u32, u32 bits, u32) { u32 id = K.new_uid(); K.flags[id] = {n.get(e), bits}; return id; });
     h.add(L, "sceKernelWaitEventFlag sceKernelWaitEventFlagCB", +[](Env& e, u32 id, u32 b, u32 m, Ptr<u32> o, u32 t) { return take_flag(e, id, b, m, o, t, false); });
     h.add(L, "sceKernelPollEventFlag", +[](Env& e, u32 id, u32 b, u32 m, Ptr<u32> o) { return take_flag(e, id, b, m, o, 0, true); });
+    h.add(L, "sceKernelCreateSimpleEvent", +[](Env& e, Str n, u32 attr, u32 bits, u32) { u32 id = K.new_uid(); K.flags[id] = {n.get(e), bits, 0, (attr & 0x100) != 0}; return id; });
+    h.add(L, "sceKernelWaitEvent sceKernelWaitEventCB", +[](Env& e, u32 id, u32 b, Ptr<u32> o, Ptr<u64> u, u32 t) { return wait_event(e, id, b, o, u, t, false); });
+    h.add(L, "sceKernelPollEvent", +[](Env& e, u32 id, u32 b, Ptr<u32> o, Ptr<u64> u) { return wait_event(e, id, b, o, u, 0, true); });
+    h.add(T, "sceKernelSetEvent", +[](Env& e, u32 id, u32 b, u64 user) { if (auto it = K.flags.find(id); it != K.flags.end()) it->second.user = user; return change_flag(e, id, ~0u, b); });
+    h.add(T, "sceKernelClearEvent", +[](Env& e, u32 id, u32 b) { return change_flag(e, id, b, 0); });
+    h.add(T, "sceKernelDeleteSimpleEvent", +[](Env& e, u32 id) -> u32 { if (!K.flags.erase(id)) return err::UNKNOWN_EVF_ID; K.wake_deleted(id); return 0; });
     h.add(T, "sceKernelSetEventFlag", +[](Env& e, u32 id, u32 b) { return change_flag(e, id, ~0u, b); });
     h.add(T, "sceKernelClearEventFlag", +[](Env& e, u32 id, u32 b) { return change_flag(e, id, b, 0); });
     h.add(T, "sceKernelDeleteEventFlag", +[](Env& e, u32 id) -> u32 { if (!K.flags.erase(id)) return err::UNKNOWN_EVF_ID; K.wake_deleted(id); return 0; });

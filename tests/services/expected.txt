@@ -8,6 +8,8 @@ it says hello there
 safe memory 32 32 kept apart
 too far 1
 library 1 status 0 told 1234
+unloaded 0 told 4321
+and again 1 told 1234
 no such library 1
 touch 1
 flat: down 0 0 -1, turn -0.7 0 0 0.7, right 1 0 0, up 0 0 -1, side 0 0 1
@@ -21,3 +23,11 @@ enter
 closed
 close 0
 windows time 134432352000000000
+nothing yet 1
+event 0 4 123456789
+cleared 1
+sas 0 1
+init 0
+heard 4096 2048, envelope 40000000
+over 1, silent 1
+exit 0
