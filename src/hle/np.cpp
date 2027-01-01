@@ -46,7 +46,7 @@ u32 give_picture(Env& e, u32 c, const std::string& name, u32 out, Ptr<u32> size)
 void put_text(Env& e, u32 at, const std::string& s, size_t room) { std::memset(e.mem.host(at, u32(room)), 0, room); std::memcpy(e.mem.host(at, u32(room)), s.c_str(), std::min(s.size(), room - 1)); }
 
 // Dialogs that are over as soon as they're opened.
-struct Round { u32 thread = 0; u64 last = 0; u32 quick = 0; } round; // see sceNpCheckCallback
+struct Round { u32 thread = 0; u64 last = 0; u32 quick = 0; } checks; // see sceNpCheckCallback
 u32 quick[8]; // 0 the network check, 1 the trophies being set up, 2 a profile, 3 the store's till, 4 a message, 5 Facebook, 6 one whose name isn't known: 0 closed, 2 finished
 // Those for which someone would have to be signed in: as if whoever's playing had looked and then closed them.
 template <int N> void closed_at_once(Hle& h, const char* init, const char* status, const char* result, const char* term, const char* stop) {
@@ -60,12 +60,12 @@ template <int N> void closed_at_once(Hle& h, const char* init, const char* statu
 
 void register_np(Hle& h) {
     for (u32& q : quick) q = 0;
-    round = {};
+    checks = {};
     const char *M = "SceNpManager", *T = "SceNpTrophy", *C = "SceCommonDialog", *S = "SceScreenShot", *G = "SceSystemGesture";
     h.add(M, "sceNpInit", +[](Env&, u32, u32) { return 0u; }); h.add(M, "sceNpTerm sceNpUnregisterServiceStateCallback", +[](Env&) { return 0u; });
     // Meant to be called once a frame. Doki-Doki Universe goes round its main loop tens of thousands of times a second until the next frame's due, calling
     // this as it goes, which would keep one of a phone's cores busy for nothing. So a thread that's back at once, several times running, rests a moment.
-    h.add(M, "sceNpCheckCallback", +[](Env& e) { Round& r = round; const u64 now = K.now(); if (r.thread != K.current->uid || now - r.last > 150) r = {K.current->uid, now, 0}; else if (r.last = now, ++r.quick > 16) { r.last = now + 250; K.sleep_until(r.last); } return 0u; });
+    h.add(M, "sceNpCheckCallback", +[](Env& e) { Round& r = checks; const u64 now = K.now(); if (r.thread != K.current->uid || now - r.last > 150) r = {K.current->uid, now, 0}; else if (r.last = now, ++r.quick > 16) { r.last = now + 250; K.sleep_until(r.last); } return 0u; });
     h.add(M, "sceNpRegisterServiceStateCallback", +[](Env&, u32, u32) { return 0u; });
     h.add(M, "sceNpGetServiceState", +[](Env& e, Ptr<u32> p) { p.write(e, 1); return 0u; }); // 1 is signed out, 2 signed in, 3 connected as well
     h.add(M, "sceNpManagerGetNpId sceNpManagerGetAccountRegion sceNpManagerGetContentRatingFlag", +[](Env&, u32, u32) { return SIGNED_OUT; });
