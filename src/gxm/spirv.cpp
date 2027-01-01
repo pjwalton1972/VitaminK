@@ -14,7 +14,7 @@ enum Op : u16 {
     IEqual = 170, INotEqual = 171, ULess = 176, SGreater = 173, SGreaterEqual = 175, SLess = 177, SLessEqual = 179, FEqual = 180, FUnordNotEqual = 183, FLess = 184, FGreater = 186, FLessEqual = 188, FGreaterEqual = 190,
     ShiftRight = 194, ShiftRightSigned = 195, ShiftLeft = 196, BitOr = 197, BitXor = 198, BitAnd = 199, DPdxCoarse = 213, DPdyCoarse = 214, LoopMerge = 246, SelectionMerge = 247, Label = 248, Branch = 249, BranchConditional = 250, Kill = 252, Return = 253,
 };
-enum Std : u32 { RoundEven = 2, FAbs = 4, Floor = 8, Fract = 10, Pow = 26, Exp2 = 29, Log2 = 30, InverseSqrt = 32, FMin = 37, FMax = 40, Fma = 50, PackHalf = 58, UnpackHalf = 62 };
+enum Std : u32 { RoundEven = 2, FAbs = 4, Floor = 8, Fract = 10, Pow = 26, Exp2 = 29, Log2 = 30, InverseSqrt = 32, FMin = 37, FMax = 40, FClamp = 43, Fma = 50, PackHalf = 58, UnpackHalf = 62 };
 enum Storage : u32 { UniformConstant = 0, Input = 1, Uniform = 2, Output = 3, Private = 6, PushConstant = 9 };
 
 class Module final : public usse::Builder {
@@ -237,6 +237,7 @@ std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& att
     for (u32 l = 0; l < VARYINGS; l++) {
         int at = l < 2 ? p.out.color[l] : l == 2 ? p.out.fog : p.out.coord[l - 3], n = l < 2 ? 4 : l == 2 ? 1 : p.out.coord_n[l - 3];
         u32 c[4]; for (int i = 0; i < 4; i++) c[i] = at >= 0 && i < n ? out(at, u32(i)) : i == 3 ? (at >= 0 && n == 3 ? c[2] : one) : zero; // (the last of three is repeated, for those that divide by it)
+        if (l < 2 && at >= 0) for (u32& x : c) x = m.std(FClamp, m.f32_, {x, zero, one}); // colours are kept between 0 and 1 on the way (Mind Zero's figures are far too bright otherwise)
         m.store_var(m.location(Output, m.vec4_, l), m.make4(c[0], c[1], c[2], c[3]));
     }
     // The beginning, now that it's known which registers matter

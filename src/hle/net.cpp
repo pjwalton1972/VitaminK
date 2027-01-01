@@ -29,7 +29,7 @@ static u32 bsd(int e) {
     case ETIMEDOUT: return 60; case ECONNREFUSED: return 61; case EHOSTDOWN: return 64; case EHOSTUNREACH: return 65; default: return 5;
     }
 }
-struct Socket { int fd = -1; bool nonblock = false; u32 receive_us = 0, send_us = 0; ~Socket() { if (fd >= 0) ::close(fd); } };
+struct Socket { int fd = -1; bool nonblock = false; u32 receive_us = 0, send_us = 0, aborts = 0; ~Socket() { if (fd >= 0) ::close(fd); } };
 struct Epoll { struct Item { u32 events; u64 data; }; std::map<u32, Item> items; };
 struct Net {
     bool on = false; u32 next = 1; std::map<u32, std::shared_ptr<Socket>> sockets; std::map<u32, Epoll> epolls; std::map<u32, u32> resolvers; u32 last_error = 0, error_at = 0;
@@ -54,7 +54,8 @@ static bool ready(int fd, short what) { pollfd p{fd, what, 0}; return ::poll(&p,
 template <class F> static u32 when_ready(Env& e, const std::shared_ptr<Socket>& s, short what, u32 limit_us, bool wait, F go) {
     if (!wait || s->nonblock || ready(s->fd, what)) { u32 r = go(); if (r != 0x80410123 || s->nonblock || !wait) return r; }
     u64 end = limit_us ? K.now() + limit_us : Kernel::FOREVER;
-    K.poll_every(1000, [&e, s, what, end, go](u32& r) {
+    K.poll_every(1000, [&e, s, what, end, go, aborts = s->aborts](u32& r) {
+        if (s->aborts != aborts) { r = fail(e, 4); return true; } // another thread has called it off
         if (ready(s->fd, what)) { r = go(); if (r != 0x80410123) return true; }
         if (K.now() < end) return false;
         r = fail(e, 35); return true; });
@@ -200,6 +201,7 @@ void register_net(Hle& h) {
     h.add(S, "sceNetSocketClose", +[](Env& e, u32 s) { return N(e).sockets.erase(s) ? 0u : fail(e, 9); });
     h.add(S, "sceNetBind", +[](Env& e, u32 id, u32 p, u32 n) -> u32 { SOCKET(s, id); sockaddr_in a; if (!get_addr(e, p, n, a)) return fail(e, 22); return ::bind(s->fd, reinterpret_cast<sockaddr*>(&a), sizeof a) ? failed(e) : 0; });
     h.add(S, "sceNetListen", +[](Env& e, u32 id, u32 n) -> u32 { SOCKET(s, id); return ::listen(s->fd, int(n)) ? failed(e) : 0; });
+    h.add(S, "sceNetSocketAbort", +[](Env& e, u32 id, u32) -> u32 { SOCKET(s, id); s->aborts++; return 0; });
     h.add(S, "sceNetShutdown", +[](Env& e, u32 id, u32 how) -> u32 { SOCKET(s, id); return ::shutdown(s->fd, int(how)) ? failed(e) : 0; });
     h.add(S, "sceNetRecv", +[](Env& e, u32 s, u32 b, u32 n, u32 f) { return receive(e, s, b, n, f, 0, {}); }); h.add(S, "sceNetRecvfrom", receive);
     h.add(S, "sceNetSend", +[](Env& e, u32 s, u32 b, u32 n, u32 f) { return send_to(e, s, b, n, f, 0, 0); }); h.add(S, "sceNetSendto", send_to);

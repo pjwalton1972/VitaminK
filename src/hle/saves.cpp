@@ -4,6 +4,7 @@
 // dialogs' aren't, and were worked out from how a game fills them in.
 #include "hle.h"
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <ctime>
 #define K e.kernel
@@ -11,9 +12,10 @@ namespace fs = std::filesystem;
 
 namespace {
 enum : u32 { BAD_PARAM = 0x80100600, SLOT_EXISTS = 0x80100640, NO_SLOT = 0x80100641, NO_PACK = 0x80010002, BUSY = 0x80020401, NULL_PARAM = 0x80020402, NOT_RUNNING = 0x80020404, NOT_FINISHED = 0x80020410, NOT_IN_USE = 0x80020411 };
-constexpr u32 SLOT = 0x34C, STATUS = 0, TITLE = 4, SUBTITLE = 68, ICON = 708, SIZE_KB = 776, MODIFIED = 780;
+constexpr u32 SLOT = 0x34C, STATUS = 0, TITLE = 4, SUBTITLE = 68, ICON = 708, USER = 772, SIZE_KB = 776, MODIFIED = 780;
 
 // Every slot is a file with its description in it, next to the saved files themselves.
+std::array<u16, 6> when(const u8* p) { std::array<u16, 6> t; std::memcpy(t.data(), p, 12); return t; } // a date, for comparing
 fs::path slot_file(Env& e, u32 id) { auto w = e.vfs.resolve("savedata0:sce_sys/slots/" + fmt("%03u", id)); return w.ok ? w.host : fs::path(); }
 bool read_slot(Env& e, u32 id, Bytes& d) {
     fs::path p = slot_file(e, id); std::error_code ec; if (p.empty() || !fs::exists(p, ec)) return false;
@@ -140,6 +142,15 @@ void register_saves(Hle& h) {
     h.add(U, "sceAppUtilSaveDataSlotGetParam", +[](Env& e, u32 id, u32 p, u32) -> u32 { if (!p) return BAD_PARAM; Bytes d; if (!read_slot(e, id, d)) return NO_SLOT; std::memcpy(e.mem.host(p, SLOT), d.data(), SLOT); return 0; });
     h.add(U, "sceAppUtilSaveDataSlotSetParam", +[](Env& e, u32 id, u32 p, u32) -> u32 { if (!p) return BAD_PARAM; Bytes d; if (!read_slot(e, id, d)) return NO_SLOT; write_slot(e, id, p, 0); return 0; });
     h.add(U, "sceAppUtilSaveDataSlotCreate", +[](Env& e, u32 id, u32 p, u32) -> u32 { if (!p) return BAD_PARAM; Bytes d; if (read_slot(e, id, d)) return SLOT_EXISTS; write_slot(e, id, p, 0); return 0; });
+    // Lists the slots that are in use, or those that aren't. The list goes in the space the program gives, 16 bytes for each. (Worked out from how Mind Zero asks.)
+    h.add(U, "sceAppUtilSaveDataSlotSearch", +[](Env& e, Ptr<u32> room, Ptr<u32> what, Ptr<u32> found, u32) -> u32 {
+        if (!room || !what || !found) return BAD_PARAM;
+        const u32 type = what.read(e), from = what.read(e, 1), n = std::min(what.read(e, 2), 256u), key = what.read(e, 3); const bool down = what.read(e, 4) == 1; struct Hit { u32 id, status, user, kb; u8 when[16]; }; std::vector<Hit> hits;
+        for (u32 id = from; id < from + n; id++) { Bytes d; const bool there = read_slot(e, id, d); if (there == (type == 1)) continue; Hit h{id, 0, 0, 0, {}}; if (there) { std::memcpy(&h.status, &d[STATUS], 4); std::memcpy(&h.user, &d[USER], 4); std::memcpy(&h.kb, &d[SIZE_KB], 4); std::memcpy(h.when, &d[MODIFIED], 16); } hits.push_back(h); }
+        auto before = [&](const Hit& a, const Hit& b) { return key == 1 ? i32(a.user) < i32(b.user) : key == 2 ? a.kb < b.kb : key == 3 ? when(a.when) < when(b.when) : a.id < b.id; };
+        std::stable_sort(hits.begin(), hits.end(), [&](const Hit& a, const Hit& b) { return down ? before(b, a) : before(a, b); });
+        Ptr<u32> list{room.read(e)}; const u32 fits = list ? room.read(e, 1) / 16 : 0; for (u32 i = 0; i < hits.size() && i < fits; i++) { const u32 v[] = {hits[i].id, hits[i].status, hits[i].user, 0}; for (u32 k = 0; k < 4; k++) list.write(e, v[k], i * 4 + k); }
+        found.write(e, u32(hits.size())); found.write(e, hits.empty() ? 0 : list.addr, 1); return 0; });
     h.add(U, "sceAppUtilSaveDataSlotDelete", +[](Env& e, u32 id, u32) -> u32 { std::error_code ec; return fs::remove(slot_file(e, id), ec) ? 0 : u32(NO_SLOT); });
     // Things that were bought separately: a folder for each, in addcont0:. There's no shop.
     h.add(U, "sceAppUtilDrmOpen", +[](Env& e, u32 name, u32) -> u32 { FileInfo i; return name && !e.vfs.stat("addcont0:" + e.mem.cstr(name, 16), i) && i.dir ? 0 : u32(NO_PACK); });

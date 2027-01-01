@@ -130,6 +130,7 @@ All built from source with vitasdk, and run through `vitamink`.
 | Final Fantasy X-2 HD Remaster (likewise; from the United States) | Its menu, the title, New Game, the opening film with its subtitles, and the first fight; Last Mission's title. Each spell's a library that comes and goes. Last Mission not played further, nor saving tried |
 | Danganronpa 1·2 Reload (likewise; the first from Japan) | Both games' menus and openings; the first as far as its first classroom, with a save on the way. Its class trials not reached |
 | Stranger of Sword City (likewise) | Naming a character, its film, walking the first dungeon with its map, and the first fight won. Its town and saving not reached |
+| Mind Zero (likewise; from the US) | The town, saving and loading, its first two fights, and into its first dungeon. Its tutorial has pictures from a real Vita, which showed that colours are kept between 0 and 1 on their way between shaders |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |
 
 # What the games so far ask for
