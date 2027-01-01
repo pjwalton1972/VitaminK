@@ -26,6 +26,8 @@ SEEN  the next scene's viewport: is it the whole?  ffffffff
 SEEN  region clip: inside                          ffffffff
 SEEN  region clip: outside                         00000000
 SEEN  the next scene's clip: is it the whole?      ffffffff
+PASS  the mask keeps drawing to a hole in it
+PASS  and lasts only as long as the scene
 SEEN  stencil: inside                              ff00ff00
 SEEN  stencil: outside                             00000000
 SEEN  the same distance again, with LESS           ff0000ff
@@ -293,4 +295,4 @@ SEEN  quiet                                        00000000
 SEEN  speaking                                     00000001
 SEEN  receive 4                                    00000004
 SEEN  closed                                       00000000
-27 passed, 0 failed
+29 passed, 0 failed

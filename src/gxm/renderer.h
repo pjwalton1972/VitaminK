@@ -22,7 +22,7 @@ struct VertexProgram {
     std::shared_ptr<gxp::Program> code; u32 header = 0; u64 id = 0; std::vector<Attribute> attributes; std::vector<Stream> streams; u32 refs = 1;
 };
 struct FragmentProgram {
-    std::shared_ptr<gxp::Program> code; u32 header = 0; u64 id = 0; bool blend = false; u8 mask = 15, color_func = 0, alpha_func = 0, color_src = 1, color_dst = 0, alpha_src = 1, alpha_dst = 0; u32 refs = 1;
+    std::shared_ptr<gxp::Program> code; u32 header = 0; u64 id = 0; bool blend = false; u8 mask = 15, color_func = 0, alpha_func = 0, color_src = 1, color_dst = 0, alpha_src = 1, alpha_dst = 0; u32 refs = 1; bool sets_mask = false;
 };
 struct Draw {
     u32 primitive, index_format, indices, count, instances = 1; const VertexProgram* vp; const FragmentProgram* fp;

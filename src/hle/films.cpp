@@ -25,7 +25,8 @@ void tell(Env& e, Film& f, u32 what) { if (f.callback) { f.events.push_back(what
 // The player tells the program about each stage from a thread of its own.
 u32 open(Env& e, u32 p) {
     if (!p) return 0;
-    u32 id = K.new_uid(); Film& f = films(e)[id]; f.object = e.mem.read<u32>(p + 40); f.callback = e.mem.read<u32>(p + 44); f.automatic = e.mem.read<u8>(p + 60); f.wait = K.new_uid();
+    u32 id = K.new_uid(); Film& f = films(e)[id]; f.object = e.mem.read<u32>(p + 40); f.callback = e.mem.read<u32>(p + 44); f.automatic = e.mem.read<u8>(p + 60) || !f.callback; // (with nobody to tell that it's ready, it starts by itself: Danganronpa)
+    f.wait = K.new_uid();
     for (u32 i = 0; i < 5; i++) f.from[i] = e.mem.read<u32>(p + 20 + i * 4); // whose, open, close, read, size
     if (!f.from[1] || !f.from[3] || !f.from[4]) f.from[1] = 0;
     if (f.callback || f.from[1]) { //  loop: svc next (r0-r4: whose, what, which source, nothing, who to call);  blx r4;  b loop;  nobody: bx lr
@@ -125,7 +126,7 @@ u32 sound(Env& e, u32 id, u32 out) {
 }
 u32 close(Env& e, u32 id) {
     Film* f = find(e, id); if (!f) return BAD;
-    if (Thread* x = K.thread(f->thread)) { x->state = TState::Dormant; K.delete_thread(f->thread); }
+    if (Thread* x = f->thread ? K.thread(f->thread) : nullptr) { x->state = TState::Dormant; K.delete_thread(f->thread); }
     for (u32 m : {f->pictures, f->sounds, f->code, f->room}) if (m) e.mem.release(m);
     films(e).erase(id); return 0;
 }

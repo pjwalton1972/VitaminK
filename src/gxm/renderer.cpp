@@ -722,7 +722,7 @@ private:
         {
             std::lock_guard g(work_lock_); if (!list_size_) out.insert(out.end(), LIST, LIST + 8);
             auto put = [&](u32 kind, const Bytes& b) { u32 h[2] = {u32(b.size()), kind}; u64 sum = hash(b.data(), b.size()); auto add = [&](const void* p, size_t n) { auto c = static_cast<const u8*>(p); out.insert(out.end(), c, c + n); }; add(h, 8); add(&sum, 8); add(b.data(), b.size()); return sum; };
-            for (auto& [k, w] : works_) if (w.stage == Made && !w.stored) {
+            for (auto& [k, w] : works_) if (w.stage == Made && !w.stored && !w.r.fragment->raw.empty()) { // (one of our own isn't worth keeping)
                 Bytes b(64); std::memcpy(b.data(), &k, 40); u32 n[2] = {u32(w.r.attributes.size()), u32(w.r.streams.size())}; std::memcpy(&b[56], n, 8); u32 i = 0;
                 for (auto& p : {w.r.vertex, w.r.fragment}) { u64 sum = hash(p->raw.data(), p->raw.size()); if (listed_.insert(sum).second) put(1, p->raw); std::memcpy(&b[40 + i++ * 8], &sum, 8); }
                 auto add = [&](const void* p, size_t size) { auto c = static_cast<const u8*>(p); b.insert(b.end(), c, c + size); }; add(w.r.attributes.data(), n[0] * 8); add(w.r.streams.data(), n[1] * 4);

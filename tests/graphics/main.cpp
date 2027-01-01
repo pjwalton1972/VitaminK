@@ -131,6 +131,11 @@ static void drawing() {
     fill(0); begin(); box(-1, -1, 1, 1, ~0u); end(); seen("the next scene's clip: is it the whole?", at(40, 40));
     sceGxmSetRegionClip(ctx, SCE_GXM_REGION_CLIP_OUTSIDE, 0, 0, 63, 63);
 
+    // The mask: covered everywhere, then a hole in it, which is all that gets drawn on; and then all of it again
+    { SceGxmFragmentProgram* mask = nullptr; int r = sceGxmShaderPatcherCreateMaskUpdateFragmentProgram(patcher, &mask); auto test = [](SceGxmStencilFunc f) { sceGxmSetFrontStencilFunc(ctx, f, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, 0xFF, 0xFF); };
+        fill(0); begin(); test(SCE_GXM_STENCIL_FUNC_NEVER); box(-1, -1, 1, 1, 0xFF0000FF, mask); test(SCE_GXM_STENCIL_FUNC_ALWAYS); box(-.5f, -.5f, .5f, .5f, 0xFF0000FF, mask); box(-1, -1, 1, 1, 0xFF00FF00); end();
+        check("the mask keeps drawing to a hole in it", r == 0 && at(W / 2, H / 2) == 0xFF00FF00 && at(2, 2) == 0 && at(W - 3, H / 2) == 0);
+        fill(0); begin(); box(-1, -1, 1, 1, 0xFF00FF00); end(); check("and lasts only as long as the scene", at(2, 2) == 0xFF00FF00 && at(W / 2, H / 2) == 0xFF00FF00); }
     // Stencil, as SDL clips with it
     auto stencil = [](SceGxmStencilFunc f, SceGxmStencilOp o) { sceGxmSetFrontStencilFunc(ctx, f, o, o, o, 0xFF, 0xFF); };
     fill(0); begin(); sceGxmSetFrontStencilRef(ctx, 1); stencil(SCE_GXM_STENCIL_FUNC_NEVER, SCE_GXM_STENCIL_OP_ZERO); box(-1, -1, 1, 1, 0xFF0000FF); stencil(SCE_GXM_STENCIL_FUNC_NEVER, SCE_GXM_STENCIL_OP_REPLACE); box(-0.5f, -0.5f, 0.5f, 0.5f, 0xFF0000FF);

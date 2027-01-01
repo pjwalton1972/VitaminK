@@ -15,6 +15,7 @@ constexpr u32 SVC_NEXT_FLIP = Hle::INTERNAL + 1;
 
 static constexpr u32 BLOCKS = 14;
 struct Context {
+    bool masked = false; // some of the scene's been covered over (see mask_fp)
     gxm::State state; u32 vp = 0, fp = 0, streams[16]{}, vertex_uniforms = 0, fragment_uniforms = 0, vertex_blocks[BLOCKS]{}, fragment_blocks[BLOCKS]{}; gxm::Texture textures[16], vertex_textures[16]; bool in_scene = false; u32 wider = 1, taller = 1; bool halved = false; // how many samples there are each way, where a picture keeps them all
     u32 draw_vp = 0; // for precomputed draws
     // Everything that a precomputed state says is used instead of the context's own, which is still there when it's taken away again
@@ -155,6 +156,22 @@ static u32 create_fp(Env& e, u32, u32 id, u32, u32 /*smoothing: the scene decide
     if (const auto& own = f.code->blend; own.on) { f.blend = true; f.color_func = own.func; f.color_src = own.src; f.color_dst = own.dst; f.alpha_func = 1; f.alpha_src = own.alpha_src; f.alpha_dst = 0; }
     u32 handle = G.handle(e); G.fps[handle] = f; out.write(e, handle); return 0;
 }
+// A program that colours nothing: where a shape that's drawn with it passes its tests, what comes after can be drawn on, and where it fails them it can't.
+// That's until the scene ends, and everywhere can be at first. The Vita has a bit for each dot for this. We use the top one of the stencil, the other way up.
+static u32 mask_fp(Env& e, u32, Ptr<u32> out) {
+    static const auto nothing = [] { auto p = std::make_shared<gxp::Program>(); p->fragment = true; p->size = p->flags = 0; p->pa_count = p->sa_count = p->default_uniforms = p->varyings_out = p->coords_out = 0; p->result.components = 0; return p; }();
+    gxm::FragmentProgram f; f.code = nothing; f.id = 0x3A5C; f.mask = 0; f.sets_mask = true; const u32 h = G.handle(e); G.fps[h] = f; out.write(e, h); return 0;
+}
+static void cover(gxm::State& s, bool sets) {
+    constexpr u32 ZERO = 1, REPLACE = 2, COVER = 0x80; if (!s.two_sided) s.stencil[1] = s.stencil[0];
+    for (auto& x : s.stencil) {
+        const u32 how = x.func >> 25 & 7, pass = x.pass & ~7u, fail = x.fail & ~7u, deep = x.depth_fail & ~7u; // 0 never, 1 less, 2 the same, 3 less or the same, 4 more, 5 not the same, 6 more or the same, 7 always
+        if (sets) { x.compare &= ~COVER; x.ref |= COVER; x.write = COVER; x.pass = pass | ZERO; x.fail = fail | REPLACE; x.depth_fail = deep | REPLACE; continue; }
+        x.ref &= ~COVER; x.write &= ~COVER;
+        if (how == 7) { x.func = (x.func & ~(7u << 25)) | 2u << 25; x.compare = COVER; x.fail = fail; } // otherwise always: now where it isn't covered
+        else if (how == 2 || how == 4 || how == 6) x.compare |= COVER;                                  // (for the other three, a covered dot would pass. They aren't handled.)
+    }
+}
 template <class M> static u32 release(Env& e, M& m, u32 h) { auto it = m.find(h); if (it == m.end()) return BAD_VALUE; if (!--it->second.refs) { if (G.renderer) G.renderer->settle(); // (it may still be wanted)
         m.erase(it); G.spare.push_back(h); } return 0; }
 
@@ -229,7 +246,7 @@ static u32 begin_scene(Env& e, u32 c, u32, u32 target, u32, u32, u32 sync, Ptr<u
     if (probing(e)) { probe.scene = s; if (color) fprintf(probe.log, "gamma %x\n", color.read(e)); fprintf(probe.log, "scene %d: %ux%u at %08x x%u; distances %08x load %d keep %d, from %.3f\n", probe.n, s.width, s.height, s.color.data, s.samples, s.kept.data, s.kept.load, s.kept.store, s.depth); }
     // A picture that's halved as it's stored is drawn, and measured, at twice its size each way; four samples of each dot come to the same.
     x.halved = s.has_color && s.samples == 1 && x.taller == 1 && color.read(e, 0) & 1; if (x.halved) { s.samples = 4; s.each = true; }
-    x.in_scene = true; default_view(x.state, s.width / x.wider * (x.halved ? 2 : 1), s.height / x.taller * (x.halved ? 2 : 1));
+    x.in_scene = true; x.masked = false; default_view(x.state, s.width / x.wider * (x.halved ? 2 : 1), s.height / x.taller * (x.halved ? 2 : 1));
     if (auto r = renderer(e)) r->begin(s);
     probe.begun = s;
     // Wait for a buffer that's still being shown
@@ -263,6 +280,7 @@ static u32 draw_with(Env& e, Context& x, u32 prim, u32 format, u32 indices, u32 
         big = x.state; if (big.viewport_on) { big.viewport[0] *= float(x.wider); big.viewport[1] *= float(x.wider); big.viewport[2] *= float(x.taller); big.viewport[3] *= float(x.taller); }
         big.clip[0] *= x.wider; big.clip[1] *= x.taller; big.clip[2] = big.clip[2] * x.wider + x.wider - 1; big.clip[3] = big.clip[3] * x.taller + x.taller - 1; d.state = &big; }
     if (x.halved) { big = x.state; for (int i = 0; i < 4; i++) { if (big.viewport_on) big.viewport[i] *= .5f; big.clip[i] /= 2; } d.state = &big; }
+    if (f->second.sets_mask || x.masked) { if (d.state != &big) { big = x.state; d.state = &big; } cover(big, f->second.sets_mask); x.masked = true; }
     std::copy(std::begin(x.streams), std::end(x.streams), d.streams); std::copy(std::begin(pf.program ? pf.textures : x.textures), std::end(pf.program ? pf.textures : x.textures), d.textures);
     const bool alone = probing(e) && probe.step == probe.n && probe.scene.has_color;
     if (alone) { r->end(); r->settle(); const auto& s = probe.scene.color; std::memset(e.mem.host(s.data, gxm::surface_bytes(s)), 0, gxm::surface_bytes(s)); r->begin(probe.begun); }
@@ -295,10 +313,10 @@ static u32 carry_out(Env& e, u32 c, Ptr<u32> p) {
     auto it = G.lists.find(p.read(e)); if (it == G.lists.end() || p.read(e, 1) != 0x4C495354) return BAD_VALUE;
     auto draws = it->second.draws;
     for (const Recorded& r : *draws) {
-        Context y = r.x; y.in_scene = true; y.wider = x.wider; y.taller = x.taller; y.halved = x.halved; if (!y.seen.buffer) { y.seen.buffer = x.seen.buffer; y.seen.stride = x.seen.stride; }
+        Context y = r.x; y.in_scene = true; y.wider = x.wider; y.taller = x.taller; y.halved = x.halved; y.masked = x.masked; if (!y.seen.buffer) { y.seen.buffer = x.seen.buffer; y.seen.stride = x.seen.stride; }
         if (std::isnan(y.state.viewport[0])) std::copy(std::begin(x.state.viewport), std::end(x.state.viewport), y.state.viewport);
         if (y.state.clip[2] == ~0u) { y.state.clip_mode = x.state.clip_mode; std::copy(std::begin(x.state.clip), std::end(x.state.clip), y.state.clip); }
-        y.seen.asked.clear(); draw_with(e, y, r.prim, r.format, r.indices, r.count, r.instances); for (auto& [k, v] : y.seen.asked) x.seen.asked[k] = v;
+        y.seen.asked.clear(); draw_with(e, y, r.prim, r.format, r.indices, r.count, r.instances); x.masked = y.masked; for (auto& [k, v] : y.seen.asked) x.seen.asked[k] = v;
     }
     return 0;
 }
@@ -506,6 +524,7 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmShaderPatcherGetProgramFromId", +[](Env& e, u32 id) { auto it = G.programs.find(id); return it == G.programs.end() ? 0u : it->second; });
     h.add(X, "sceGxmShaderPatcherCreateVertexProgram", create_vp);
     h.add(X, "sceGxmShaderPatcherCreateFragmentProgram", create_fp);
+    h.add(X, "sceGxmShaderPatcherCreateMaskUpdateFragmentProgram", mask_fp);
     h.add(X, "sceGxmShaderPatcherReleaseVertexProgram", +[](Env& e, u32, u32 p) { return release(e, G.vps, p); });
     h.add(X, "sceGxmShaderPatcherReleaseFragmentProgram", +[](Env& e, u32, u32 p) { return release(e, G.fps, p); });
     h.add(X, "sceGxmShaderPatcherAddRefVertexProgram", +[](Env& e, u32, u32 p) { auto it = G.vps.find(p); if (it == G.vps.end()) return u32(BAD_VALUE); it->second.refs++; return 0u; });
@@ -549,6 +568,8 @@ void register_gxm(Hle& h) {
     h.add(X, "sceGxmColorSurfaceSetFormat", +[](Env& e, Ptr<u32> s, u32 f) { s.write(e, f, 1); return 0u; });
     h.add(X, "sceGxmColorSurfaceGetType", +[](Env& e, Ptr<u32> s) { return s.read(e, 2) & ~1u; });
     h.add(X, "sceGxmColorSurfaceGetStrideInPixels", +[](Env& e, Ptr<u32> s) { return s.read(e, 4); });
+    h.add(X, "sceGxmColorSurfaceGetScaleMode", +[](Env& e, Ptr<u32> s) { return s ? s.read(e) & ~0x3000u : 0u; });
+    h.add(X, "sceGxmColorSurfaceSetScaleMode", +[](Env& e, Ptr<u32> s, u32 m) { if (s) s.write(e, (s.read(e) & 0x3000) | (m & ~0x3000u)); return 0u; });
     h.add(X, "sceGxmColorSurfaceSetClip", +[](Env& e, Ptr<u32> s, u32 x0, u32 y0, u32 x1, u32 y1) { s.write(e, x0 | y0 << 16, 6); s.write(e, x1 | y1 << 16, 7); });
     h.add(X, "sceGxmColorSurfaceSetGammaMode", +[](Env& e, Ptr<u32> s, u32 v) { s.write(e, v); return 0u; });
     h.add(X, "sceGxmColorSurfaceGetGammaMode", +[](Env& e, Ptr<u32> s) { return s.read(e); });
