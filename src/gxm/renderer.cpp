@@ -806,7 +806,7 @@ private:
         // Indices, and the range of vertices they use
         u32 isize = d.index_format ? 4 : 2, lo = ~0u, hi = 0; const u8* idx = mem_.host(d.indices, d.count * isize);
         auto range = [&]<class T>(T) { T a = T(~T(0)), b = 0; for (u32 i = 0; i < d.count; i++) { T v; std::memcpy(&v, idx + size_t(i) * sizeof v, sizeof v); a = std::min(a, v); b = std::max(b, v); } lo = a; hi = b; }; // (simple enough to be done many at a time)
-        if (isize == 2) range(u16{}); else range(u32{});
+        if (isize == 2) range(u16{}); else range(u32{}); if (d.vp->code->flags & 0x20000) lo = 0; // (its number's wanted as it is)
         VkDeviceSize ioff; Buffer& ib = take(d.count * isize, 4, ioff); std::memcpy(ib.p + ioff, idx, d.count * isize); VkBuffer ibuf = ib.b;
         std::vector<std::pair<u32, std::pair<VkBuffer, VkDeviceSize>>> vbs;
         for (u32 i = 0; i < d.vp->streams.size() && i < 16; i++) {

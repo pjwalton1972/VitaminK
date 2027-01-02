@@ -244,6 +244,9 @@ std::vector<u32> vertex(const gxp::Program& p, const std::vector<Attribute>& att
     m.in_prologue();
     fill_uniforms(m, p);
     auto used = m.regs(); u32 ivec4 = 0;
+    if (p.flags & 0x20000) { // wants the vertex's number, which comes after what's read for it. (Seen only where there's nothing else, which is how Odin Sphere copies pictures)
+        u32 at = 0; for (const Attribute& x : attributes) at = std::max(at, x.reg + std::max(1u, x.components)); u32 v = m.variable(Input, m.i32_); m.decorate(v, {11, 42}); if (used.count({Bank::PA, at})) m.store(Bank::PA, at, m.op(Bitcast, m.u32_, {m.load_var(m.i32_, v)}));
+    }
     for (u32 i = 0; i < attributes.size(); i++) {
         const Attribute& a = attributes[i]; u32 type = m.vec4_, comp = m.f32_;
         if (a.raw) { comp = m.u32_; type = m.uvec4_; }

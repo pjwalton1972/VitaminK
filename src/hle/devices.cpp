@@ -49,6 +49,14 @@ static u32 pad(Env& e, u32 p, u32 n, bool negative) {
     }
     return n;
 }
+static u32 read_pad(Env& e, u32 p, u32 n, bool negative) {
+    if (!n || n > 64) return 0x80340001;
+    const u64 now = vcount(e), fresh = std::min<u64>(now - std::min(now, e.pad_read), 64);
+    if (!fresh) { e.pad_read = now + 1; const u32 r = pad(e, p, 1, negative); K.sleep_until(u64(double(now + 1) * 1e6 / FPS) + 1, r); return r; }
+    e.pad_read = now; n = std::min(n, u32(fresh)); pad(e, p, n, negative);
+    for (u32 i = 0; i < n; i++) e.mem.write<u64>(p + i * 0x20, u64(double(now - (n - 1 - i)) * 1e6 / FPS)); // when each was
+    return n;
+}
 static u32 touch(Env& e, u32 port, u32 p, u32 n) {
     if (port > 1 || !n || n > 64) return 0x80350001;
     auto& t = e.input.touch[port];
@@ -84,11 +92,10 @@ void register_devices(Hle& h) {
     h.add(C, "sceCtrlSetSamplingMode sceCtrlSetSamplingModeExt", +[](Env&, u32) { return 0u; });
     h.add(C, "sceCtrlPeekBufferPositive sceCtrlPeekBufferPositive2 sceCtrlPeekBufferPositiveExt sceCtrlPeekBufferPositiveExt2", +[](Env& e, u32, u32 p, u32 n) { return pad(e, p, n, false); });
     h.add(C, "sceCtrlPeekBufferNegative sceCtrlPeekBufferNegative2", +[](Env& e, u32, u32 p, u32 n) { return pad(e, p, n, true); });
-    // The "read" versions wait for a fresh sample, one a frame.
-    h.add(C, "sceCtrlReadBufferPositive sceCtrlReadBufferPositive2 sceCtrlReadBufferPositiveExt sceCtrlReadBufferPositiveExt2", +[](Env& e, u32, u32 p, u32 n) {
-        u32 r = pad(e, p, n, false);
-        K.sleep_until(u64(double(vcount(e) + 1) * 1e6 / FPS) + 1, r);
-        return r; });
+    // There's a fresh sample at each refresh of the screen. The "read" versions give those that haven't been read, as many as there's room for, and wait
+    // for the next if there aren't any. (Odin Sphere goes by how many it's given to know how far to move things on.)
+    h.add(C, "sceCtrlReadBufferPositive sceCtrlReadBufferPositive2 sceCtrlReadBufferPositiveExt sceCtrlReadBufferPositiveExt2", +[](Env& e, u32, u32 p, u32 n) { return read_pad(e, p, n, false); });
+    h.add(C, "sceCtrlReadBufferNegative sceCtrlReadBufferNegative2", +[](Env& e, u32, u32 p, u32 n) { return read_pad(e, p, n, true); });
     static u32 sampling[2]; sampling[0] = sampling[1] = 0; // whether each panel is being looked at. It is, whatever the program says.
     h.add(T, "sceTouchSetSamplingState", +[](Env&, u32 port, u32 v) -> u32 { if (port > 1) return 0x80350001; sampling[port] = v; return 0; });
     h.add(T, "sceTouchGetSamplingState", +[](Env& e, u32 port, Ptr<u32> p) -> u32 { if (port > 1 || !p) return 0x80350001; p.write(e, sampling[port]); return 0; });

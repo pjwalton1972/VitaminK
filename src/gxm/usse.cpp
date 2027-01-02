@@ -455,6 +455,7 @@ struct Translator {
     // Golden has five: normal, by the picture's own alpha, adding, taking away, and turning round), and how it works was read from those.
     // What becomes of alpha isn't certain: here it's that of what's being drawn; or for Ys VIII's, which multiplies the two, multiplied as well.
     void blend() {
+        if (h(11, 11) && (h(14, 9) == 5 || h(14, 9) == 6)) return blend_onto();
         const bool both = !hb(20) && h(14, 9) == 4, over = hb(20) && h(14, 9) == 1 && hb(2); if (h(22, 21) || hb(18) || (h(14, 9) && !both && !over) || (hb(2) && !over) || (over && f(18, 18)) || !hb(23) || (!hb(20) && !both) || h(19, 16) || f(20, 19) || f(17, 17) || f(15, 14)) unknown("a sum of bytes"); // (16 comes with taking away, now and then; it's among those for alpha)
         predicate_short(); using U2 = Builder::U2;
         Operand d = dest7(h(1, 0), hb(19), f(27, 21), 1), s1 = source7(f(31, 30), hb(17), f(13, 7), 1), s2 = source7(f(29, 28), hb(16), f(6, 0), 1); for (Operand* o : {&d, &s1, &s2}) if (o->bank == Bank::I) o->n *= 4;
@@ -468,6 +469,26 @@ struct Translator {
         if (both) sum = b.u2(U2::Or, b.u2(U2::And, sum, b.constant(0xFFFFFF)), b.u2(U2::Shl, b.to_int(b.f1(F1::Round, b.f2(F2::Mul, b.f2(F2::Mul, byte(x, 3), byte(y, 3)), num(255))), false), b.constant(24)));
         // Stranger of Sword City's, which has alpha as the usual way of drawing over has it: what's drawn, and as much of what's there as that lets through.
         if (over) { V p = byte(x, 3), q = byte(y, 3); V t = b.f2(F2::Add, p, b.f2(F2::Mul, q, b.f2(F2::Add, num(1), b.f1(F1::Neg, p)))); sum = b.u2(U2::Or, b.u2(U2::And, sum, b.constant(0xFFFFFF)), b.u2(U2::Shl, b.to_int(b.f1(F1::Round, b.f2(F2::Mul, t, num(255))), false), b.constant(24))); }
+        put(d.bank, d.n, sum);
+    }
+
+    // Odin Sphere's six: onto what's there, adding to it and taking from it, by the alpha of what's drawn or of what's there.
+    // Alpha isn't certain. By what's drawn's, it's taken to build up as drawing over does: the game starts some pictures off clear, and then colours
+    // only what's been drawn on them, which is what the other three are for. Those are taken to leave it as it was.
+    void blend_onto() {
+        const bool by_there = h(14, 9) == 5; const u32 k = f(20, 14);
+        if (hb(22) || hb(18) || hb(2) || !hb(23) || !hb(24) || hb(15) || hb(21) == by_there || hb(20) != by_there || (k && k != 0x14)) unknown("a sum of bytes");
+        predicate_short(); using U2 = Builder::U2; const bool away = k != 0;
+        Operand d = dest7(h(1, 0), hb(19), f(27, 21), 1), s1 = source7(f(31, 30), hb(17), f(13, 7), 1), s2 = source7(f(29, 28), hb(16), f(6, 0), 1); for (Operand* o : {&d, &s1, &s2}) if (o->bank == Bank::I) o->n *= 4;
+        V x = register_bits(s1), y = register_bits(s2);
+        auto byte = [&](V v, u32 c) { return b.f2(F2::Mul, b.from_int(b.u2(U2::And, b.u2(U2::Shr, v, b.constant(c * 8)), b.constant(255)), false), num(1.f / 255)); };
+        auto by = [&](V what, u32 c, u32 how, bool other) { V r; switch (how) { case 0: return other ? what : num(0); case 1: r = byte(x, c); break; case 2: r = byte(y, c); break; case 3: r = byte(x, 3); break; case 4: r = byte(y, 3); break; default: unknown("a sum of bytes"); } return b.f2(F2::Mul, what, other ? b.f2(F2::Add, num(1), b.f1(F1::Neg, r)) : r); };
+        V sum = b.u2(U2::And, x, b.constant(0xFF000000));
+        if (!by_there) { V p = byte(x, 3), q = byte(y, 3), t = b.f2(F2::Add, q, b.f2(F2::Mul, p, b.f2(F2::Add, num(1), b.f1(F1::Neg, q)))); sum = b.u2(U2::Shl, b.to_int(b.f1(F1::Round, b.f2(F2::Mul, t, num(255))), false), b.constant(24)); }
+        for (u32 c = 0; c < 3; c++) {
+            V l = by(byte(x, c), c, h(8, 6), true), r = by(byte(y, c), c, h(5, 3), false), t = b.f2(F2::Add, l, away ? b.f1(F1::Neg, r) : r);
+            t = b.f1(F1::Round, b.f2(F2::Mul, b.f2(F2::Min, b.f2(F2::Max, t, num(0)), num(1)), num(255))); sum = b.u2(U2::Or, sum, b.u2(U2::Shl, b.to_int(t, false), b.constant(c * 8)));
+        }
         put(d.bank, d.n, sum);
     }
 
