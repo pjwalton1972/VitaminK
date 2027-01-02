@@ -18,7 +18,10 @@ Machine::Machine(std::string data_dir) {
         catch (const std::exception& x) { env.problem("A library couldn't be loaded, " + path + ": " + x.what() + "."); error = 0x8002D01E; return nullptr; }
     };
     linker.changed = [this](u32 at, u32 bytes) { cpu.invalidate(at, bytes); }; env.unload_module = [this](Module& m) { linker.unload(m); };
-    cpu.on_fault = [this](u32 pc, const std::string& what) { kernel.fault(what, pc); };
+    cpu.on_fault = [this](u32 pc, const std::string& what, const u32* address) {
+        if (address && kernel.hand_over(pc, *address)) { static int told; if (told++ < 20) logf(Log::Info, "%s, in thread \"%s\", at %s: the program sees to it", what.c_str(), kernel.current->name.c_str(), linker.where(pc).c_str()); return; }
+        kernel.fault(what, pc);
+    };
 }
 // Sony's own module for a library, if it's there with all that it needs. The rest is ours.
 bool Machine::bring(const std::string& library, std::vector<Module*>& loaded) {

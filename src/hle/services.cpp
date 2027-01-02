@@ -49,6 +49,7 @@ void register_services(Hle& h) {
     // There's no PS button here to stop anyone pressing, and nothing to tell them about the power.
     h.add("SceShellUtil", "sceShellUtilInitEvents sceShellUtilRegisterEventHandler sceShellUtilLock sceShellUtilUnlock", +[](Env&) { return 0u; });
     h.add(P, "scePowerRegisterCallback scePowerUnregisterCallback", +[](Env&, u32) { return 0u; });
+    h.add("SceShutterSound", "sceShutterSoundPlay", +[](Env&, u32) { return 0u; }); // (the sound of a camera: there isn't one)
     h.add("SceSharedFb", "_sceSharedFbOpen", +[](Env&) { return 0x80020005u; });
     h.add("SceCtrl", "sceCtrlGetControllerPortInfo", +[](Env& e, u32 p) { std::memset(e.mem.host(p, 16), 0, 16); e.mem.write<u8>(p, 1); return 0u; });
     h.add("SceCtrl", "sceCtrlGetWirelessControllerInfo", +[](Env& e, u32 p) -> u32 { if (!p) return 0x80340001; std::memset(e.mem.host(p, 16), 0, 16); return 0; }); // none

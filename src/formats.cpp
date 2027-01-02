@@ -88,7 +88,7 @@ Elf parse_executable(const Bytes& d) {
             if (rd<u64>(d, q + 24) == 1 && stored)
                 throw Error("this executable is encrypted: decrypt it on your own Vita first");
         }
-        if (off > d.size() || stored > d.size() - off) throw Error("executable is truncated");
+        if (stored && (off > d.size() || stored > d.size() - off)) throw Error("executable is truncated"); // (an empty part can be said to be anywhere, even past the end)
         if (!stored && !len) {} // nothing in the file for this one
         else if (packed) s.data = inflate_bytes(&d[off], stored, len, false);
         else if (stored < len) throw Error("executable is truncated");

@@ -55,7 +55,7 @@ void Kernel::start_thread(Thread& t, u32 arg_size, u32 arg_ptr) {
     t.ctx.tls = t.tls_block + 0x800;
     t.ctx.fpscr = 0x03000000; // flush-to-zero and default-NaN are on, as on the real thing
     t.ctx.set_pc(t.entry);
-    t.exit_status = 0; t.last_run = 0; t.state = TState::Ready;
+    t.suspended = false; t.exit_status = 0; t.last_run = 0; t.state = TState::Ready;
 }
 
 void Kernel::exit_current(u32 status, bool del) {
@@ -214,7 +214,7 @@ u32 Kernel::cond_signal(u32 uid, bool all, bool light) {
 Thread* Kernel::pick(int core, const std::vector<Thread*>& taken) {
     Thread* best = nullptr;
     for (auto& [id, t] : threads) {
-        if (t->state != TState::Ready || (t->affinity && !(t->affinity >> core & 1))) continue;
+        if (t->state != TState::Ready || t->suspended || (t->affinity && !(t->affinity >> core & 1))) continue;
         if (std::find(taken.begin(), taken.end(), t.get()) != taken.end()) continue;
         if (!best || t->priority < best->priority || (t->priority == best->priority && t->last_run < best->last_run)) best = t.get();
     }
@@ -262,6 +262,20 @@ void Kernel::run() {
     }
 }
 
+// The thread it belongs to calls it back when it next waits in a way that allows for it. If it's waiting like that now, it's had to begin
+// that wait over again, which starts with the callback.
+void Kernel::notify(Callback& c, u32 argument) {
+    c.times++; c.argument = argument; Thread* t = c.thread ? thread(c.thread) : nullptr;
+    if (!t || t == current || t->state != TState::Waiting || !t->willing || conds.count(t->wait_uid)) return; // (conditions have let their lock go already)
+    if (t->timeout_ptr) { const u64 n = now(); mem.write<u32>(t->timeout_ptr, u32(t->deadline > n ? t->deadline - n : 0)); }
+    ready(*t, 0); for (u32 i = 0; i < 4; i++) t->ctx.r[i] = t->asked[i];
+    t->ctx.set_pc(t->willing); t->willing = 0;
+}
+bool Kernel::hand_over(u32 pc, u32 address) {
+    bool anyone = false; for (auto& [id, t] : threads) anyone |= t->state == TState::Waiting && t->wait_uid == FAULTS && t.get() != current;
+    if (!anyone || !current) return false;
+    current->suspended = true; faults.push_back({current->uid, pc, address}); cpu.stop(); wake(FAULTS); return true;
+}
 void Kernel::fault(const std::string& what, u32 pc) {
     if (stop == Stop::Fault) return;
     stop = Stop::Fault;

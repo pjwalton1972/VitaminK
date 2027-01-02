@@ -36,7 +36,9 @@ struct Cpu::Impl final : A::UserCallbacks {
     std::unique_ptr<A::Jit> jit;
     u64 left = 0; bool faulted = false;
 
-    Impl(Cpu& c, Memory& m) : cpu(c), mem(m) {
+    bool exact = false;
+    Impl(Cpu& c, Memory& m) : cpu(c), mem(m) { make(); }
+    void make() {
         A::UserConfig cfg;
         cfg.callbacks = this;
         cfg.global_monitor = &monitor;
@@ -47,23 +49,24 @@ struct Cpu::Impl final : A::UserCallbacks {
         cfg.define_unpredictable_behaviour = true;
         cfg.always_little_endian = true;
         cfg.code_cache_size = 64 << 20;
+        cfg.check_halt_on_memory_access = exact = cpu.exact;
         jit = std::make_unique<A::Jit>(cfg);
     }
-    void fault(const std::string& what) {
+    void fault(const std::string& what, const u32* address = nullptr) {
         if (faulted) return;
         faulted = true;
         // Data faults don't say exactly which instruction, only which block.
-        cpu.on_fault(jit->Regs()[15], what);
+        cpu.on_fault(jit->Regs()[15], what, address);
         jit->HaltExecution(STOP);
     }
     // Only reached when the direct access didn't work, so usually a genuine fault.
     template <class T> T load(u32 a) {
         if (mem.valid(a, sizeof(T))) { T v; std::memcpy(&v, mem.base() + a, sizeof v); return v; }
-        fault(fmt("read of %08x", a)); return 0;
+        fault(fmt("read of %08x", a), &a); return 0;
     }
     template <class T> void store(u32 a, T v) {
         if (mem.valid(a, sizeof(T))) std::memcpy(mem.base() + a, &v, sizeof v);
-        else fault(fmt("write to %08x", a));
+        else fault(fmt("write to %08x", a), &a);
     }
     template <class T> bool exclusive(u32 a, T v, T expected) {
         if (load<T>(a) != expected) return false;
@@ -97,7 +100,7 @@ struct Cpu::Impl final : A::UserCallbacks {
         case A::Exception::UnpredictableInstruction: return fault(fmt("unpredictable instruction at %08x", pc));
         case A::Exception::DecodeError: return fault(fmt("can't decode the instruction at %08x", pc));
         case A::Exception::Breakpoint: return fault(fmt("breakpoint at %08x", pc));
-        case A::Exception::NoExecuteFault: return fault(fmt("jump to %08x, where there's no code", pc));
+        case A::Exception::NoExecuteFault: return fault(fmt("jump to %08x, where there's no code", pc), &pc);
         default: return; // hints
         }
     }
@@ -108,6 +111,7 @@ struct Cpu::Impl final : A::UserCallbacks {
 Cpu::Cpu(Memory& mem) : p(std::make_unique<Impl>(*this, mem)) {}
 Cpu::~Cpu() = default;
 u64 Cpu::run(CpuContext& c, u64 ticks) {
+    if (exact != p->exact) p->make();
     auto& j = *p->jit;
     j.Regs() = c.r; j.ExtRegs() = c.vfp; j.SetCpsr(c.cpsr); j.SetFpscr(c.fpscr);
     p->cp15->tls = c.tls;

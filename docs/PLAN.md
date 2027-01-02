@@ -134,6 +134,7 @@ All built from source with vitasdk, and run through `vitamink`.
 | Atelier Totori Plus (likewise; from the US) | Its opening film, the village, the world map, and the first fight won. Saving not reached: the first dungeon has to be finished first |
 | Odin Sphere Leifthrasir (likewise) | The attic, the first story scenes, and into the first stage, with one knight beaten. Saving not reached |
 | STEINS;GATE 0 (likewise) | Its opening, the title, the first scenes, and saving and loading. The little picture beside a save shows only a corner of the scene: that's the game's own sums, and hasn't been compared with a real Vita |
+| √Letter (likewise; the first made with Unity) | Its title, naming the hero, the first room, the flight, and the airport. Saving the game itself not reached; C#'s own errors, which the system hands to Mono, not seen to happen yet. Unity's shaders for 3D people aren't translated |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |
 
 # What the games so far ask for

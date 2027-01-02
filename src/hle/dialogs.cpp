@@ -40,7 +40,7 @@ static u32 ime_open(Env& e, u32 p) {
     if (e.dialog.kind) return BUSY;
     auto w = [&](u32 o) { return e.mem.read<u32>(p + o); };
     // sdk 0, method 4, languages 8, forced 16, type 20, option 24, filter 28, mode 32, box 36, title 40, longest 44, first text 48, buffer 52
-    Dialog d; d.kind = Dialog::Keyboard; d.input = w(20); d.multiline = w(24) & 1; d.cancel = true; d.password = w(36) == 1;
+    Dialog d; d.kind = Dialog::Keyboard; d.input = w(20); d.multiline = w(24) & 1; d.cancel = w(32) == 1; d.password = w(36) == 1;
     d.title = from_utf16(e, w(40), 128); d.max = w(44); d.text = from_utf16(e, w(48), 2048); d.buffer = w(52);
     if (!d.buffer || !d.max || d.max > 2048) return IME_PARAM;
     return open(e, d);
@@ -116,6 +116,8 @@ static u32 msg_result(Env& e, Ptr<u32> r) {
 void answer_dialog(Env& e, u64 id, int button, const std::string& text) {
     Dialog& d = e.dialog; if (d.id != id || !d.kind || d.done) return;
     d.done = true; d.button = button;
+    // Most programs ask for a keyboard that can't be refused, and may not know what to do if it is (Root Letter never asks again). There, what it began with stands.
+    if (d.kind == Dialog::Keyboard && !button && !d.cancel) { d.button = 1; try { to_utf16(e, d.buffer, d.text, d.max); } catch (const GuestFault&) { d.button = 0; } return; }
     if (d.kind == Dialog::Keyboard && button) try { to_utf16(e, d.buffer, text, d.max); } catch (const GuestFault&) { d.button = 0; }
 }
 

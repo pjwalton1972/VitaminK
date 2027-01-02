@@ -192,8 +192,11 @@ void register_threads(Hle& h) {
     h.add(T, "sceKernelDelayThread sceKernelDelayThreadCB sceKernelDelayThread200 sceKernelDelayThreadCB200", delay);
     h.add(T, "sceKernelGetProcessId", +[](Env&) { return 0x10005u; });
     h.add(T, "sceKernelGetSystemTimeWide", +[](Env& e) { return K.now(); });
-    // Nothing we have calls anyone back this way yet, so there's never one waiting.
-    h.add(T, "sceKernelCreateCallback", +[](Env& e, u32, u32, u32 f, u32 common) -> u32 { if (!f) return 0x80020001; const u32 id = K.new_uid(); K.callbacks[id] = {f, common}; return id; }); h.add(T, "sceKernelDeleteCallback", +[](Env& e, u32 id) { K.callbacks.erase(id); return 0u; }); h.add(T, "sceKernelCancelCallback sceKernelGetCallbackCount", +[](Env&, u32) { return 0u; });
+    h.add(T, "sceKernelCreateCallback", +[](Env& e, u32, u32, u32 f, u32 common) -> u32 { if (!f) return 0x80020001; const u32 id = K.new_uid(); K.callbacks[id] = {f, common, 0, K.current->uid}; return id; });
+    h.add(T, "sceKernelDeleteCallback", +[](Env& e, u32 id) -> u32 { return K.callbacks.erase(id) ? 0u : u32(err::INVALID_UID); });
+    h.add(T, "sceKernelNotifyCallback", +[](Env& e, u32 id, u32 argument) -> u32 { auto it = K.callbacks.find(id); if (it == K.callbacks.end()) return err::INVALID_UID; K.notify(it->second, argument); return 0; });
+    h.add(T, "sceKernelCancelCallback", +[](Env& e, u32 id) -> u32 { auto it = K.callbacks.find(id); if (it == K.callbacks.end()) return err::INVALID_UID; it->second.times = 0; return 0; });
+    h.add(T, "sceKernelGetCallbackCount", +[](Env& e, u32 id) -> u32 { auto it = K.callbacks.find(id); return it == K.callbacks.end() ? u32(err::INVALID_UID) : it->second.times; });
     h.add(L, "sceKernelBacktraceSelf sceKernelBacktrace", +[](Env&, u32, u32, u32, u32) -> u32 { return 0x80020005; }); // (for reports of a crash: none to be had)
     h.add(T, "sceKernelCheckCallback", +[](Env&) { return 0u; });
 
@@ -250,6 +253,10 @@ void register_threads(Hle& h) {
     h.add(T, "sceKernelOpenSema", +[](Env& e, Str n) -> u32 { const std::string s = n.get(e); for (auto& [id, x] : K.semas) if (x.name == s) return id; return err::UNKNOWN_SEMA_ID; });
     h.add(T, "sceKernelCloseMutex", +[](Env& e, u32 id) -> u32 { return K.mutexes.count(id) ? 0u : u32(err::UNKNOWN_MUTEX_ID); });
     h.add(T, "sceKernelCloseSema", +[](Env& e, u32 id) -> u32 { return K.semas.count(id) ? 0u : u32(err::UNKNOWN_SEMA_ID); });
+    h.add(L, "sceKernelCancelSema", +[](Env& e, u32 id, i32 n, Ptr<u32> waited) -> u32 { // everyone who's waiting is turned away, and it's set to something (as it began, for less than 0)
+        auto it = K.semas.find(id); if (it == K.semas.end()) return err::UNKNOWN_SEMA_ID; if (n > it->second.max) return err::INVALID_ARGUMENT;
+        u32 many = 0; for (auto& [i, t] : K.threads) many += t->state == TState::Waiting && t->wait_uid == id; if (waited) waited.write(e, many);
+        K.wake_deleted(id, 0x80028007); it->second.count = n < 0 ? it->second.init : n; return 0; });
     h.add(T, "sceKernelDeleteSema", +[](Env& e, u32 id) -> u32 { if (!K.semas.erase(id)) return err::UNKNOWN_SEMA_ID; K.wake_deleted(id); return 0; });
 
     h.add(L, "sceKernelCreateEventFlag", +[](Env& e, Str n, u32, u32 bits, u32) { u32 id = K.new_uid(); K.flags[id] = {n.get(e), bits}; return id; });

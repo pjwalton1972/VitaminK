@@ -117,10 +117,13 @@ private:
     void bind(const char* lib, const char* names, Fn fn);
     Env& env_; Linker& linker_;
     std::unordered_map<u64, Fn> table_;
+    std::vector<char> willing_;       // which are the calls that a thread's callbacks may interrupt
+    u32 called_back_ = 0;
+    bool call_back(u32 stub);         // true if there's one to call first
     std::vector<const Fn*> fast_;
 };
 
 std::string guest_format(Env& e, const std::string& f, Args a); // printf, reading guest arguments
 
-void register_reels(Hle&); void register_pictures(Hle&); void register_threads(Hle&); void register_system(Hle&); void register_io(Hle&); void register_devices(Hle&); void register_rtc(Hle&); void register_http(Hle&); void register_fios(Hle&); void register_ngs(Hle&); void register_saves(Hle&); void register_np(Hle&); void register_films(Hle&); void register_sas(Hle&); void register_atrac(Hle&); void register_gestures(Hle&); void register_fibers(Hle&);
+void register_reels(Hle&); void register_pictures(Hle&); void register_threads(Hle&); void register_system(Hle&); void register_io(Hle&); void register_devices(Hle&); void register_rtc(Hle&); void register_http(Hle&); void register_fios(Hle&); void register_ngs(Hle&); void register_saves(Hle&); void register_np(Hle&); void register_films(Hle&); void register_sas(Hle&); void register_atrac(Hle&); void register_gestures(Hle&); void register_fibers(Hle&); void register_mono(Hle&);
 void register_online(Hle&); void register_audio(Hle&); void register_services(Hle&); void register_gxm(Hle&); void register_dialogs(Hle&); void register_net(Hle&); void register_fonts(Hle&);

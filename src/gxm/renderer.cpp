@@ -758,7 +758,7 @@ private:
         // Comparisons come in the same order as Vulkan's; stencil operations nearly do.
         static const VkStencilOp ops[8] = {VK_STENCIL_OP_KEEP, VK_STENCIL_OP_ZERO, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_INCREMENT_AND_CLAMP, VK_STENCIL_OP_DECREMENT_AND_CLAMP, VK_STENCIL_OP_INVERT, VK_STENCIL_OP_INCREMENT_AND_WRAP, VK_STENCIL_OP_DECREMENT_AND_WRAP};
         auto face = [&](u32 at) { return VkStencilOpState{ops[bits(s, at + 4, 3)], ops[bits(s, at + 12, 3)], ops[bits(s, at + 8, 3)], VkCompareOp(bits(s, at, 3)), 0, 0, 0}; };
-        VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO}; ds.depthTestEnable = VK_TRUE; ds.depthWriteEnable = bits(s, 12, 1); ds.depthCompareOp = VkCompareOp(bits(s, 8, 3)); ds.stencilTestEnable = VK_TRUE; ds.front = face(16); ds.back = face(32);
+        VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO}; ds.depthTestEnable = VK_TRUE; ds.depthWriteEnable = bits(s, 12, 1); ds.depthCompareOp = VkCompareOp(bits(s, 8, 3)); ds.stencilTestEnable = VK_TRUE; ds.front = face(32); ds.back = face(16); // (what's clockwise is the front to SceGxm: when it's told to leave out the others, it's the front's settings that count, as Unity has it)
         static const VkBlendFactor bf[12] = {VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_SRC_COLOR, VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR, VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_DST_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA, VK_BLEND_FACTOR_SRC_ALPHA_SATURATE, VK_BLEND_FACTOR_ONE};
         static const VkBlendOp bo[6] = {VK_BLEND_OP_ADD, VK_BLEND_OP_ADD, VK_BLEND_OP_SUBTRACT, VK_BLEND_OP_REVERSE_SUBTRACT, VK_BLEND_OP_MIN, VK_BLEND_OP_MAX};
         VkPipelineColorBlendAttachmentState ba{}; const u32 color_func = bits(f, 8, 4), alpha_func = bits(f, 12, 4), mask = bits(f, 1, 4); ba.blendEnable = bits(f, 0, 1) && (color_func || alpha_func) && (much < 2 || (much == 2 && blends32_));
@@ -849,7 +849,7 @@ private:
         if (s.clip_mode == 0x40000000) sc.extent = {0, 0};
         else if (s.clip_mode == 0x80000000) { u32 x1 = std::min(s.clip[2] + 1, scene_.width), y1 = std::min(s.clip[3] + 1, scene_.height), x0 = std::min(s.clip[0], x1), y0 = std::min(s.clip[1], y1); sc = {{i32(x0), i32(y0)}, {x1 - x0, y1 - y0}}; }
         vkCmdSetScissor(c, 0, 1, &sc); vkCmdSetDepthBias(c, float(s.bias_units), 0, float(s.bias_factor));
-        for (int f = 0; f < 2; f++) { const Stencil& x = s.stencil[f && s.two_sided]; auto w = f ? VK_STENCIL_FACE_BACK_BIT : VK_STENCIL_FACE_FRONT_BIT; vkCmdSetStencilReference(c, w, x.ref); vkCmdSetStencilCompareMask(c, w, x.compare); vkCmdSetStencilWriteMask(c, w, x.write); }
+        for (int f = 0; f < 2; f++) { const Stencil& x = s.stencil[f && s.two_sided]; auto w = f ? VK_STENCIL_FACE_FRONT_BIT : VK_STENCIL_FACE_BACK_BIT; vkCmdSetStencilReference(c, w, x.ref); vkCmdSetStencilCompareMask(c, w, x.compare); vkCmdSetStencilWriteMask(c, w, x.write); }
         vkCmdDrawIndexed(c, d.count, d.instances, 0, -i32(lo), 0);
     }
 

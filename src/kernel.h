@@ -39,7 +39,9 @@ struct Thread {
     // Given a light lock, but not run since: until it does run, whoever asks for the lock first has it, and this goes back to how it was waiting.
     u64 offered = 0; // when it was first offered the lock it's waiting for
     u32 given = 0; struct Before { u32 uid, timeout_ptr; u64 seq, deadline; std::function<bool(u32&)> poll; std::function<void()> on_timeout; } before{};
+    bool suspended = false;               // held still by another thread: whatever else, it isn't run
     bool signalled = false; int signals = 0; // (the second is for sceKernelSendSignal)
+    u32 willing = 0, asked[4]{}, calling = 0; // in a call that its callbacks may interrupt: where that was made from, and with what. And the callback it's in
     bool overlays_off = false;            // see fios.cpp
     std::function<void()> then;           // when it ends
 };
@@ -94,13 +96,19 @@ public:
     std::function<bool()> each_round;   // return false to stop
     void run();
     void fault(const std::string& what, u32 pc);
+    // Some programs have a thread that waits for the others' faults, and puts them right. (Mono does: that's how C# gets its NullReferenceException.)
+    static constexpr u32 FAULTS = 1; struct Fault { u32 thread, pc, address; }; std::vector<Fault> faults; // waited for under this number
+    bool hand_over(u32 pc, u32 address);  // true if somebody will
+    struct Callback { u32 function, common, each = 0, thread = 0, times = 0, argument = 0; };
+    bool due(const Thread& t) const { for (auto& [id, c] : callbacks) if (c.thread == t.uid && c.times) return true; return false; }
+    void notify(Callback& c, u32 argument);
     std::string describe_threads() const;
 
     u32 new_uid() { return next_uid_ += 2; }
     std::map<u32, std::unique_ptr<Thread>> threads;
     std::map<u32, Mutex> mutexes; std::map<u32, Sema> semas; std::map<u32, EventFlag> flags;
     struct Timer { bool on = false; u64 so_far = 0, from = 0; }; std::map<u32, Timer> timers;
-    struct Callback { u32 function, common, each = 0; }; std::map<u32, Callback> callbacks; // `each`: the thread that calls it at each refresh of the screen, if it's wanted then
+    std::map<u32, Callback> callbacks; // `each`: the thread that calls it at each refresh of the screen, if it's wanted then. Otherwise it's `thread` that calls it, when it's been notified
     std::map<u32, Cond> conds; std::map<u32, MsgPipe> pipes; std::map<u32, MemBlock> blocks;
     Memory& mem; Cpu& cpu; Linker& linker;
 private:

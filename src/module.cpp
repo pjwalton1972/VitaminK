@@ -137,7 +137,7 @@ u32 Linker::variable(const Import& i) {
     at = mem.allocate(0x1000, "system variable"); if (!at) throw Error("no room for the system's variables");
     if (i.nid == 0x93B8AA67) mem.write<u32>(at, 0x5AFE57AC); // __stack_chk_guard: any number will do
     else if (i.nid == 0x936A5F31) mem.write<u32>(at, at + 0x100); // ScePerf: points to whether the developers' profiler is listening. It isn't
-    else logf(Log::Warn, "%s: variable %08x isn't known, so it's left at 0", i.library_name.c_str(), i.nid);
+    else logf(i.library_name.compare(0, 3, "Sce") ? Log::Info : Log::Warn, "%s: variable %08x isn't known, so it's 0 for now", i.library_name.c_str(), i.nid);
     return at;
 }
 std::vector<std::string> Linker::wants(const Module& m) const {
@@ -146,17 +146,24 @@ std::vector<std::string> Linker::wants(const Module& m) const {
     return r;
 }
 
-void Linker::link(Module& m) {
-    for (auto& [list, imp] : variables_wanted_[&m]) {
-        u32 t = list, end = t + (mem.read<u32>(t) >> 4), at = variable(imp);
-        for (t += 4; t + 8 <= end; t += 8) { u32 a2 = mem.read<u32>(t); if ((a2 & 15) != 1) throw Error("a variable wanted in a way that isn't known"); apply(m, a2 >> 8 & 255, a2 >> 4 & 15, mem.read<u32>(t + 4), at + (a2 >> 16)); } // the high half is how far into the variable
+void Linker::place(Module& m, const Pending& p) {
+    u32 t = p.stub, end = t + (mem.read<u32>(t) >> 4), at = variable(p.imp);
+    for (t += 4; t + 8 <= end; t += 8) {
+        u32 a2 = mem.read<u32>(t), seg = a2 >> 4 & 15, off = mem.read<u32>(t + 4); if ((a2 & 15) != 1) throw Error("a variable wanted in a way that isn't known");
+        apply(m, a2 >> 8 & 255, seg, off, at + (a2 >> 16)); // the high half is how far into the variable
+        if (changed && seg < m.segs.size()) changed((m.segs[seg].base + off) & ~3u, 8);
     }
+}
+void Linker::link(Module& m) {
+    for (auto& p : variables_wanted_[&m]) { if (!exports_.count(key(p.imp.library, p.imp.nid))) late_.push_back({&m, p}); place(m, p); }
     variables_wanted_.erase(&m);
     for (const Pending& p : pending_[&m]) { join(p); stubs_.push_back(p); }
     pending_.erase(&m);
     // What was loaded before it may have been waiting for what it has: Final Fantasy X-2 has a library for each spell, all with the same two functions.
     auto its = [&](u32 at) { for (auto& s : m.segs) if (at - s.base < s.size) return true; return false; };
     for (const Pending& p : stubs_) if (!its(p.stub)) if (auto e = exports_.find(key(p.imp.library, p.imp.nid)); e != exports_.end() && its(e->second)) { join(p); if (changed) changed(p.stub, 8); }
+    // Variables too: Unity loads the tables of a game's own C# only after it's been told where they'll be.
+    late_.erase(std::remove_if(late_.begin(), late_.end(), [&](auto& x) { auto e = exports_.find(key(x.second.imp.library, x.second.imp.nid)); if (e == exports_.end() || !its(e->second)) return false; place(*x.first, x.second); return true; }), late_.end());
 }
 void Linker::join(const Pending& p) {
     const auto& [stub, imp] = p; u64 k = key(imp.library, imp.nid);
@@ -171,6 +178,7 @@ void Linker::join(const Pending& p) {
     mem.write<u32>(stub + 4, 0xE12FFF1E);          // bx lr
 }
 void Linker::unload(Module& m) {
+    late_.erase(std::remove_if(late_.begin(), late_.end(), [&](auto& x) { return x.first == &m; }), late_.end());
     auto its = [&](u32 at) { for (auto& s : m.segs) if (at - s.base < s.size) return true; return false; };
     stubs_.erase(std::remove_if(stubs_.begin(), stubs_.end(), [&](const Pending& p) { return its(p.stub); }), stubs_.end());
     std::vector<u64> gone; for (auto& [k, at] : exports_) if (its(at)) gone.push_back(k);

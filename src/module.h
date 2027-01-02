@@ -41,5 +41,7 @@ private:
     std::unordered_map<u64, u32> index_;
     std::vector<Pending> stubs_;       // every one there is, in case a library comes (or goes) later
     void join(const Pending& p);
+    void place(Module& m, const Pending& p); // tells the module where a variable is
+    std::vector<std::pair<Module*, Pending>> late_; // the variables that weren't there when they were wanted
     std::map<const Module*, std::vector<Pending>> pending_, variables_wanted_; // (for a variable, "stub" is the list of places that want it)
 };

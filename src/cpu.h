@@ -26,7 +26,8 @@ public:
     std::array<u32, 64>& vfp();
 
     std::function<void(u32 number)> on_svc;
-    std::function<void(u32 pc, const std::string& what)> on_fault;
+    std::function<void(u32 pc, const std::string& what, const u32* address)> on_fault; // (the address, if it's for one that couldn't be read or written)
+    bool exact = false;                   // from the next run on, a fault says just which instruction it was. It's slower
 private:
     struct Impl; std::unique_ptr<Impl> p;
 };
