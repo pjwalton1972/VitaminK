@@ -172,6 +172,20 @@ static u32 look_up(Env& e, u32 id, Str host, u32 out, u32 timeout, u32, u32) {
     K.poll_every(2000, [&e, w, out, end](u32& r) { std::lock_guard g(w->m); if (!w->done && K.now() < end) return false; if (w->ok) std::memcpy(e.mem.host(out, 4), &w->a, 4); r = w->ok ? 0 : w->done ? 0x804101E4 : 0x804101E0; return true; });
     return 0;
 }
+// The other way round: whose address is this?
+static u32 whose(Env& e, u32 id, u32 addr, u32 out, u32 room, u32 timeout, u32) {
+    if (!N(e).resolvers.count(id)) return fail(e, 9);
+    if (!addr || !out || !room) return fail(e, 22);
+    sockaddr_in a{}; a.sin_family = AF_INET; std::memcpy(&a.sin_addr, e.mem.host(addr, 4), 4);
+    struct Answer { std::mutex m; bool done = false; std::string name; }; auto w = std::make_shared<Answer>();
+    std::thread([w, a] { char b[256]{}; int x = getnameinfo(reinterpret_cast<const sockaddr*>(&a), sizeof a, b, sizeof b, nullptr, 0, NI_NAMEREQD); std::lock_guard g(w->m); if (!x) w->name = b; w->done = true; }).detach();
+    u64 end = K.now() + (timeout ? timeout : 10000000);
+    K.poll_every(2000, [&e, w, out, room, end](u32& r) {
+        std::lock_guard g(w->m); if (!w->done && K.now() < end) return false;
+        const bool fits = w->name.size() < room; if (!w->name.empty() && fits) std::memcpy(e.mem.host(out, u32(w->name.size()) + 1), w->name.c_str(), w->name.size() + 1);
+        r = !w->done ? 0x804101E0 : w->name.empty() ? 0x804101E4 : fits ? 0 : fail(e, 28); return true; });
+    return 0;
+}
 static bool own_address(in_addr& a, in_addr& mask) {
     ifaddrs* all = nullptr; bool ok = false; if (getifaddrs(&all)) return false;
     for (auto* i = all; i; i = i->ifa_next) if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && i->ifa_flags & IFF_UP && !(i->ifa_flags & IFF_LOOPBACK)) {
@@ -211,7 +225,7 @@ void register_net(Hle& h) {
     h.add(S, "sceNetEpollCreate", +[](Env& e, u32, u32) { u32 i = N(e).id(); N(e).epolls[i]; return i; }); h.add(S, "sceNetEpollDestroy", +[](Env& e, u32 i) { return N(e).epolls.erase(i) ? 0u : fail(e, 9); });
     h.add(S, "sceNetEpollControl", epoll_control); h.add(S, "sceNetEpollWait sceNetEpollWaitCB", epoll_wait);
     h.add(S, "sceNetResolverCreate", +[](Env& e, u32, u32, u32) { u32 i = N(e).id(); N(e).resolvers[i] = 1; return i; }); h.add(S, "sceNetResolverDestroy", +[](Env& e, u32 i) { return N(e).resolvers.erase(i) ? 0u : fail(e, 9); });
-    h.add(S, "sceNetResolverStartNtoa", look_up);
+    h.add(S, "sceNetResolverStartNtoa", look_up); h.add(S, "sceNetResolverStartAton", whose);
     h.add(S, "sceNetInetPton", +[](Env& e, u32 af, Str s, u32 out) -> u32 { in_addr a; if (af != 2) return fail(e, 47); if (inet_pton(AF_INET, s.get(e).c_str(), &a) != 1) return 0; std::memcpy(e.mem.host(out, 4), &a, 4); return 1; });
     h.add(S, "sceNetInetNtop", +[](Env& e, u32 af, u32 p, u32 out, u32 n) -> u32 { char b[32]; if (af != 2) return 0; inet_ntop(AF_INET, e.mem.host(p, 4), b, sizeof b); if (std::strlen(b) + 1 > n) return 0; std::memcpy(e.mem.host(out, n), b, std::strlen(b) + 1); return out; });
     h.add(S, "sceNetHtonl sceNetNtohl", +[](Env&, u32 v) { return u32(htonl(v)); }); h.add(S, "sceNetHtons sceNetNtohs", +[](Env&, u32 v) { return u32(htons(u16(v))); });

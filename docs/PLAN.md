@@ -135,6 +135,7 @@ All built from source with vitasdk, and run through `vitamink`.
 | Odin Sphere Leifthrasir (likewise) | The attic, the first story scenes, and into the first stage, with one knight beaten. Saving not reached |
 | STEINS;GATE 0 (likewise) | Its opening, the title, the first scenes, and saving and loading. The little picture beside a save shows only a corner of the scene: that's the game's own sums, and hasn't been compared with a real Vita |
 | √Letter (likewise; the first made with Unity) | Its title, naming the hero, the first room, the flight, and the airport. Saving the game itself not reached; C#'s own errors, which the system hands to Mono, not seen to happen yet. Unity's shaders for 3D people aren't translated |
+| Lara Croft GO (likewise; the first Unity game in 3D, and the first with its C# turned into native code) | Its logos, title, journal and maps, the first level from start to finish, the second begun, a vase's treasure found, and its progress kept over a restart. Music and sounds. Its shaders that move 3D people on the graphics chip aren't translated, and weren't needed: it moves Lara on the processor |
 | vitasdk's samples | 18 tried. The one for SceLibJson stops, as we don't have that library; HTTP says there's no network, and there's no camera |
 
 # What the games so far ask for

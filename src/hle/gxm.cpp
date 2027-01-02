@@ -164,6 +164,8 @@ static u32 mask_fp(Env& e, u32, Ptr<u32> out) {
 }
 static void cover(gxm::State& s, bool sets) {
     constexpr u32 ZERO = 1, REPLACE = 2, COVER = 0x80; if (!s.two_sided) s.stencil[1] = s.stencil[0];
+    // How far away things are has no say in it: Unity marks out the screen with the last frame's distances still there, and the usual test for them on.
+    if (sets) { s.depth_func = 7u << 22; s.depth_write = false; }
     for (auto& x : s.stencil) {
         const u32 how = x.func >> 25 & 7, pass = x.pass & ~7u, fail = x.fail & ~7u, deep = x.depth_fail & ~7u; // 0 never, 1 less, 2 the same, 3 less or the same, 4 more, 5 not the same, 6 more or the same, 7 always
         if (sets) { x.compare &= ~COVER; x.ref |= COVER; x.write = COVER; x.pass = pass | ZERO; x.fail = fail | REPLACE; x.depth_fail = deep | REPLACE; continue; }

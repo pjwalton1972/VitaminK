@@ -143,7 +143,7 @@ bool more(Env& e, Voice& v, u32 p, bool at9) {
                 for (int i = 0; i < frames; i++) { const i16* q = &s.pcm[size_t((i + skip) * ch)]; in[size_t(i) * 2] = float(q[std::min(left, ch - 1)]) / 32768; in[size_t(i) * 2 + 1] = float(q[std::min(right, ch - 1)]) / 32768; }
             } else { if (rest && next >= 0 && s.loops >= repeat && repeat >= 0) { const u8* from = e.mem.host(data + s.at, rest); s.carry.insert(s.carry.end(), from, from + rest); s.eaten += rest; } else s.carry.clear(); piece = 0; }
         } else if (data) {
-            bool packed = e.mem.read<u8>(p + 79) != 0; piece = std::min(packed ? 16u * u32(channels) : 2048u * u32(channels), bytes - std::min(bytes, s.at)); if (packed && piece < 16 * u32(channels)) piece = 0;
+            bool packed = e.mem.read<u8>(p + 79) != 0; piece = std::min(packed ? 16u * u32(channels) : 128u * u32(channels), bytes - std::min(bytes, s.at)); if (packed && piece < 16 * u32(channels)) piece = 0;
             if (!packed) piece &= ~(2u * u32(channels) - 1);
             if (piece) {
                 const u8* from = e.mem.host(data + s.at, piece); frames = packed ? 28 : int(piece) / (2 * channels); std::vector<float> raw(size_t(frames * channels));
@@ -157,7 +157,7 @@ bool more(Env& e, Voice& v, u32 p, bool at9) {
         s.at = 0;
         if (data && bytes && (repeat < 0 || s.loops < repeat)) { s.loops++; continue; }
         s.loops = 0;
-        if (next < 0 || !data || !bytes) { s.done = true; queue(e, v, player_of(v), 0, 0, 0); return false; } // (what the reasons are called isn't known: 0 is taken to be the end, and 1 a change of buffer)
+        if (next < 0 || !data || (!bytes && next == s.buffer)) { s.done = true; queue(e, v, player_of(v), 0, 0, 0); return false; } // (what the reasons are called isn't known: 0 is taken to be the end, and 1 a change of buffer)
         s.buffer = next; queue(e, v, player_of(v), 1, u32(next), data); return false; // the program will want to refill the last one before the next grain
     }
     return false;
@@ -178,6 +178,12 @@ void play(Env& e, Voice& v, int n) {
 }
 
 u32 module_of(const Voice& v, u32 id) { for (u32 m = 0; m < MODULES; m++) if (v.modules[m].id == id) return v.modules[m].bypass == 2 ? ~0u : m; return ~0u; }
+// A program can ask for a sound to begin in a later buffer, or part-way through one. (Where ATRAC9's settings say so isn't known.)
+void begin(Env& e, Voice& v) {
+    const u32 part = player_of(v), p = v.params(part); if (v.modules[part].id != PCM_PARAMS) return;
+    const u32 buffer = e.mem.read<u8>(p + 81), from = e.mem.read<u32>(p + 72); if (buffer > 3) return;
+    v.player.buffer = int(buffer); if (from < e.mem.read<u32>(p + 8 + buffer * 12 + 4)) v.player.at = from;
+}
 // Up to four points, each with a level and how long it takes to get to the next, then how long to fade once the key's let go.
 void envelope(Env& e, Voice& v, u32 m, int n) {
     Player& s = v.player; const u32 p = v.params(m) + 8; const int points = std::clamp(e.mem.read<i32>(p + 52), 0, 4), from = e.mem.read<i32>(p + 56), to = e.mem.read<i32>(p + 60);
@@ -401,7 +407,7 @@ void register_ngs(Hle& h) {
         if (flags & 1) unpatch_all(e, *v);
         if (flags & 4) { for (auto& m : v->modules) m.callback = 0; v->finished = 0; }
         return flags & 2 ? preset(e, *v, p) : 0; });
-    h.add(L, "sceNgsVoicePlay", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (v->active) return BAD_STATE; v->player.reset(); v->active = true; v->updates = 0; return 0; });
+    h.add(L, "sceNgsVoicePlay", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (v->active) return BAD_STATE; v->player.reset(); begin(e, *v); v->active = true; v->updates = 0; return 0; });
     h.add(L, "sceNgsVoiceKill", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; note_cut(e, *v); stop(*v); return 0; });
     // A key that's let go fades as its envelope says. With none, it stops.
     h.add(L, "sceNgsVoiceKeyOff", +[](Env& e, u32 h) -> u32 { Voice* v = voice(e, h); if (!v) return BAD_HANDLE; if (!v->active) return BAD_STATE; v->key_off = true; if (v->kind <= ScreamAtrac9 && module_of(*v, ENVELOPE_PARAMS) == ~0u) v->player.done = true; return 0; });
