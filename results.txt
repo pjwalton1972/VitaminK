@@ -1,0 +1,94 @@
+VitaminK self-test 1
+PASS  division and remainder
+PASS  64-bit multiply
+PASS  umull
+PASS  clz
+PASS  rbit
+PASS  rev
+PASS  ubfx
+PASS  sbfx
+PASS  bfi
+PASS  ssat
+PASS  usat
+PASS  qadd
+PASS  uadd8
+PASS  smlad
+PASS  flags after an add (Z, C, V)
+PASS  shifter carry
+PASS  float sqrt, bit exact
+PASS  double divide, bit exact
+PASS  float to int saturates
+PASS  negative to unsigned is 0
+PASS  NaN to int is 0
+PASS  NaN compares unordered
+PASS  maths library
+SEEN  FPSCR in the main thread                     03000011
+PASS  NEON vmla
+PASS  NEON vld3
+PASS  NEON vtbl
+PASS  NEON vqadd
+PASS  NEON vrecpe, exact estimate
+PASS  NEON vrsqrte, exact estimate
+PASS  C++ exceptions and unwinding
+PASS  C++ containers
+PASS  a thread gets its arguments, returns a result
+PASS  4 threads share a mutex
+PASS  4 threads share an atomic
+PASS  4 threads share a light mutex
+PASS  semaphore and event flag ping-pong
+PASS  condition variable wakes everyone
+PASS  a spinning thread doesn't stop the others
+PASS  delay lasts as long as asked
+FAIL  60 vblanks take about a second
+SEEN  wait on a bad semaphore                      80028101
+SEEN  poll an empty semaphore                      80028102
+SEEN  semaphore over its limit                     80028103
+SEEN  semaphore signal of 0                        00000000
+SEEN  semaphore timeout                            80028005
+SEEN    time left                                  00000000
+SEEN  unlock a free mutex                          80028146
+SEEN  lock a plain mutex twice                     80028142
+SEEN  unlock it by 2                               8002000f
+SEEN  try a held mutex                             80028145
+SEEN  mutex timeout                                80028005
+SEEN    time left                                  00000000
+SEEN  lock a mutex by 0                            8002000f
+SEEN  bad mutex                                    80028141
+SEEN  unlock a free light mutex                    80028186
+SEEN  lock a light mutex twice                     80028182
+SEEN  mutex whose owner has ended                  00000000
+SEEN  poll an unset flag                           800280e3
+SEEN  flag timeout                                 80028005
+SEEN  condition timeout                            80028005
+SEEN  condition without its mutex                  80028146
+SEEN  start a bad thread                           80028021
+SEEN  tiny stack                                   40010045
+SEEN  odd block size                               80024b05
+SEEN  free a bad block                             80024501
+SEEN  main thread priority                         000000a0
+SEEN  main thread stack size                       00040000
+SEEN  main thread attributes                       80000000
+SEEN  main thread affinity                         00070000
+SEEN  main thread status                           00000001
+PASS  write a file
+PASS  seek and read it back
+SEEN  write to a read-only file                    8001000d
+PASS  its size
+SEEN  its mode                                     00002186
+SEEN  its attributes                               00000000
+PASS  append
+PASS  find it in its folder
+PASS  delete it
+SEEN  open a missing file                          80010002
+SEEN  open a missing folder                        80010002
+SEEN  make a folder that exists                    80010011
+SEEN  read a bad handle                            80010009
+SEEN  an unknown device                            80010013
+SEEN  write to app0                                8001000d
+PASS  C library reads the package
+PASS  date to tick
+PASS  a leap day rolls over
+PASS  31 January plus a month
+PASS  day of the week
+SEEN  29 February 2023                             80251083
+50 passed, 1 failed

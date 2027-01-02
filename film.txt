@@ -1,0 +1,19 @@
+VitaminK film test 1
+PASS  the player loads 
+PASS  a film can be opened 
+PASS  it's active while it gets ready 
+PASS  two streams (2)
+PASS  the pictures' size (480 x 272)
+PASS  how long it is (4000 ms)
+PASS  pictures came (107 of 120)
+PASS  in order 
+PASS  with the right colours (107)
+PASS  at the right times (107)
+PASS  sound came (188 pieces at 48000 Hz, 2 channels)
+PASS  all of it (192512 samples)
+PASS  440 Hz on the left (439.1, loudness 11521)
+PASS  880 Hz on the right (877.7, loudness 11464)
+PASS  it's told: ready, playing, stopped (2 3 1)
+SEEN  10.82 seconds from the first picture to the end
+PASS  closing it 
+16 passed, 0 failed

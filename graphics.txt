@@ -1,0 +1,301 @@
+The drawing is done out of sight: these lines are what it found.
+PASS  sceGxmInitialize
+PASS  sceGxmCreateContext
+PASS  sceGxmShaderPatcherCreate
+PASS  sceGxmCreateRenderTarget
+PASS  shader programs
+SEEN  clear to 1, .5, .25, 1                       ff4080ff
+PASS  a clear reaches every corner
+SEEN  what was there before, outside               ff123456
+SEEN  a red box, inside                            ff0000ff
+SEEN  y up, x left: top left                       ff00ff00
+SEEN  y up, x left: bottom right                   00000000
+SEEN  pixels in a quarter                          00000400
+SEEN  pixels in a triangle                         000007e0
+SEEN  blended corners                              ff565258
+SEEN  cull none, a triangle going clockwise        ffffffff
+SEEN  cull none, a triangle going anticlockwise    ffffffff
+SEEN  cull CW, a triangle going clockwise          00000000
+SEEN  cull CW, a triangle going anticlockwise      ffffffff
+SEEN  cull CCW, a triangle going clockwise         ffffffff
+SEEN  cull CCW, a triangle going anticlockwise     00000000
+SEEN  a fan                                        ffffffff
+SEEN  pixels in a line                             00000040
+SEEN  viewport a quarter: inside                   ffffffff
+SEEN  viewport a quarter: outside                  00000000
+SEEN  the next scene's viewport: is it the whole?  ffffffff
+SEEN  region clip: inside                          ffffffff
+SEEN  region clip: outside                         00000000
+SEEN  the next scene's clip: is it the whole?      ffffffff
+PASS  the mask keeps drawing to a hole in it
+PASS  and lasts only as long as the scene
+SEEN  stencil: inside                              ff00ff00
+SEEN  stencil: outside                             00000000
+SEEN  the same distance again, with LESS           ff0000ff
+SEEN  the same distance again, with LESS_EQUAL     ff00ff00
+SEEN  20 80 C0 80 onto 10 20 30 40: add            c0f0a030
+SEEN  20 80 C0 80 onto 10 20 30 40: blend by alpha 60785018
+SEEN  20 80 C0 80 onto 10 20 30 40: subtract       40906010
+SEEN  20 80 C0 80 onto 10 20 30 40: the larger     80c08020
+SEEN  20 80 C0 80 onto 10 20 30 40: red and alpha only 80302020
+SEEN  .2 .4 .8 1 drawn as ARGB                     ff3366cc
+SEEN  .2 .4 .8 1 drawn as RGBA                     3366ccff
+SEEN  .2 .4 .8 1 drawn as BGRA                     cc6633ff
+SEEN  .2 .4 .8 1 drawn as 565 BGR                  0000cb26
+SEEN  .2 .4 .8 1 drawn as 565 RGB                  00003339
+SEEN  .2 .4 .8 1 drawn as 1555 ABGR                0000e586
+SEEN  .2 .4 .8 1 drawn as 5551 RGBA                00003333
+SEEN  .2 .4 .8 1 drawn as 4444 ABGR                0000fc63
+SEEN  .2 .4 .8 1 drawn as 4444 RGBA                000036cf
+SEEN  a slope of colours, in rows: pixel 100       ff000691
+SEEN  ... in tiles: pixel 100                      ff000e12
+SEEN  ... swizzled: pixel 100                      ff002a12
+SEEN  texture U8 R, linear, at 3, 2                ff000014
+SEEN  texture U8 000R, linear, at 3, 2             00000014
+SEEN  texture U8 111R, linear, at 3, 2             ffffff14
+SEEN  texture U8 RRRR, linear, at 3, 2             14141414
+SEEN  texture U8 0RRR, linear, at 3, 2             00141414
+SEEN  texture U8 1RRR, linear, at 3, 2             ff141414
+SEEN  texture U8 R000, linear, at 3, 2             14000000
+SEEN  texture U8 R111, linear, at 3, 2             14ffffff
+SEEN  texture S8 R, linear, at 3, 2                ff000028
+SEEN  texture U4U4U4U4 ABGR, linear, at 3, 2       44882233
+SEEN  texture U4U4U4U4 RGBA, linear, at 3, 2       33228844
+SEEN  texture U8U3U3U2, linear, at 3, 2            48ff0024
+SEEN  texture U1U5U5U5 ABGR, linear, at 3, 2       00940818
+SEEN  texture U1U5U5U5 ARGB, linear, at 3, 2       00180894
+SEEN  texture U5U5U5U1 RGBA, linear, at 3, 2       ff8c004a
+SEEN  texture U5U5U5U1 BGRA, linear, at 3, 2       ff4a008c
+SEEN  texture U5U6U5 BGR, linear, at 3, 2          ff4a0418
+SEEN  texture U5U6U5 RGB, linear, at 3, 2          ff18044a
+SEEN  texture U8U8 GR, linear, at 3, 2             ff004823
+SEEN  texture U8U8 00GR, linear, at 3, 2           00004823
+SEEN  texture U8U8 GRRR, linear, at 3, 2           48232323
+SEEN  texture U8U8 RGGG, linear, at 3, 2           23484848
+SEEN  texture U8U8 GRGR, linear, at 3, 2           48234823
+SEEN  texture U8U8 00RG, linear, at 3, 2           00002348
+SEEN  texture U16 R, linear, at 3, 2               ff000048
+SEEN  texture F32 R, linear, at 3, 2               ff000000
+SEEN  texture U8U8U8U8 ABGR, linear, at 3, 2       b08b6641
+SEEN  texture U8U8U8U8 ARGB, linear, at 3, 2       b041668b
+SEEN  texture U8U8U8U8 RGBA, linear, at 3, 2       41668bb0
+SEEN  texture U8U8U8U8 BGRA, linear, at 3, 2       41b08b66
+SEEN  texture X8U8U8U8 1BGR, linear, at 3, 2       ff8b6641
+SEEN  texture U8U8U8X8 RGB1, linear, at 3, 2       ff668bb0
+SEEN  texture U2U10U10U10 ABGR, linear, at 3, 2    aac1b690
+SEEN  texture U8U8U8 BGR, linear, at 3, 2          ff7c5732
+SEEN  texture U8U8U8 RGB, linear, at 3, 2          ff32577c
+SEEN  texture P8 ABGR                              ff14283c
+SEEN  texture P4 ABGR                              ff070e15
+SEEN  swizzled 16 x 8              03e00090 0c040003 address  80000000
+SEEN  swizzled at 3, 2                             8c67421d
+SEEN  swizzled at 13, 6                            b7926d48
+SEEN  swizzled 8 x 32 at 5, 21                     06e1bc97
+SEEN  tiled 64 x 64                03e00090 8c03f03f address  80000000
+SEEN  tiled at 37, 35                              f3cea984
+SEEN  linear 13 x 9                03e00090 6c00c008 address  80000000
+SEEN  linear 13 x 9 at 3, 2                        b08b6641
+SEEN  strided 13 x 9, 80 bytes     00040690 cc00c008 address  80000000
+SEEN  strided at 3, 2                              502b06e1
+SEEN  its stride                                   00000050
+SEEN  blocks, format 85000000                      ffd6723e
+SEEN  blocks, format 86000000                      446b4131
+SEEN  blocks, format 87000000                      496b4131
+SEEN  before setting anything      03e00090 6c00f007 address  80000000
+SEEN  filtering unless asked                       441ffad5
+SEEN  both filters linear          03e01490 6c00f007 address  80000000
+SEEN  half way between two                         7a55b08b
+SEEN  address mode 0, beyond the right             b08b6641
+SEEN  address mode 0, before the left              e4bf9a75
+SEEN  address mode 1, beyond the right             b08b6641
+SEEN  address mode 1, before the left              e4bf9a75
+SEEN  address mode 2, beyond the right             a07b5631
+SEEN  address mode 2, before the left              f4cfaa85
+SEEN  address mode 3, beyond the right             a07b5631
+SEEN  address mode 3, before the left              f4cfaa85
+SEEN  address mode 7, beyond the right             a07b5631
+SEEN  address mode 7, before the left              f4cfaa85
+SEEN  address mode 7               03e000d8 6c00f007 address  80000000
+SEEN  mode 0, tiled    00000000  3b16f1cc 6f4a2500 7f5a3510
+SEEN  mode 0, swizzled 00000000  8c67421d 4f2a05e0 c49f7a55
+SEEN  mode 1, tiled    805b0003  2b06e1bc 7f5a3510 2b06e1bc
+SEEN  mode 1, swizzled 00000000  4f2a05e0 8c67421d 17f2cda8
+SEEN  mode 2, tiled    00000000  2b06e1bc 7f5a3510 2b06e1bc
+SEEN  mode 2, swizzled 00000000  17f2cda8 c49f7a55 17f2cda8
+SEEN  mode 3, tiled    00000000  2b06e1bc 7f5a3510 2b06e1bc
+SEEN  mode 3, swizzled 00000000  17f2cda8 c49f7a55 17f2cda8
+SEEN  mode 4, tiled    805b0003  2b06e1bc 7f5a3510 2b06e1bc
+SEEN  mode 4, swizzled 00000000  8c67421d 4f2a05e0 c49f7a55
+SEEN  mode 5, tiled    805b0003  2b06e1bc 7f5a3510 2b06e1bc
+SEEN  mode 5, swizzled 00000000  00000000 00000000 00000000
+SEEN  mode 6, tiled    805b0003  2b06e1bc 7f5a3510 2b06e1bc
+SEEN  mode 6, swizzled 00000000  17f2cda8 c49f7a55 17f2cda8
+SEEN  mode 7, tiled    805b0003  2b06e1bc 7f5a3510 2b06e1bc
+SEEN  mode 7, swizzled 00000000  00000000 00000000 00000000
+PASS  a program with bones
+SEEN  half bone 16, half bone 8: from              00000018
+SEEN  to                                           00000027
+PASS  moved by both bones
+PASS  2 samples: a target
+PASS  2 samples: a program
+SEEN  2 samples: what was there before             ff000040
+SEEN  2 samples: inside                            ff00ff00
+SEEN  2 samples: pixels in it whole                00000575
+SEEN  2 samples: pixels in its edges               00000085
+SEEN  2 samples: pixels in all, by weight          000005b9
+PASS  2 samples: an edge has shades
+SEEN  2 samples: covered, moving across            01111222
+SEEN  2 samples: covered, moving down              01111222
+PASS  4 samples: a target
+PASS  4 samples: a program
+SEEN  4 samples: what was there before             ff000040
+SEEN  4 samples: inside                            ff00ff00
+SEEN  4 samples: pixels in it whole                00000575
+SEEN  4 samples: pixels in its edges               00000085
+SEEN  4 samples: pixels in all, by weight          000005b9
+PASS  4 samples: an edge has shades
+SEEN  4 samples: covered, moving across            01122334
+SEEN  4 samples: covered, moving down              01122334
+SEEN  copy 0, rows, 64 x 64            first      0 right      1 below     40
+SEEN  copy 1, rows, 64 x 64            first   1000 right   1001 below   1020
+SEEN  copy 2, rows, 64 x 64            first   1400 right   1401 below   1410
+SEEN  copy 3, rows, 64 x 64            first   1500 right   1501 below   1508
+SEEN  copy 0, rows, 48 x 24            first      0 right      1 below     30
+SEEN  copy 1, rows, 48 x 24            first      0 right      3 below     90
+SEEN  copy 2, rows, 48 x 24            first    800 right    803 below    848
+SEEN  copy 3, rows, 48 x 24            first    a00 right    a03 below    a30
+SEEN  copy 0, swizzled, 32 x 32        first      0 right      2 below      1
+SEEN  copy 1, swizzled, 32 x 32        first    400 right    402 below    401
+SEEN  copy 2, swizzled, 32 x 32        first    500 right    502 below    501
+SEEN  copy 3, swizzled, 32 x 32        first    540 right    542 below    541
+SEEN  copy 0, swizzled, 33 x 20        first      0 right      2 below      1
+SEEN  copy 1, swizzled, 33 x 20        first    800 right    802 below    801
+SEEN  copy 2, swizzled, 33 x 20        first    a00 right    a02 below    a01
+SEEN  copy 3, swizzled, 33 x 20        first    a80 right    a82 below    a81
+SEEN  tiled, 64 x 64                               805b0003
+SEEN  4 copies                     03e60090 0c050005 address  80000000
+SEEN  asked for 0 copies           03fe0090 0c050005 address  80000000
+SEEN  asked for 0 copies, at half size             ff000003
+SEEN  half size, filter 0, between copies 0        ff00040f
+SEEN  half size, filter 0, between copies 1        ff00040f
+SEEN  half size, filter 1, between copies 0        ff00040f
+SEEN  half size, filter 1, between copies 1        ff00040f
+SEEN  half size, filter 2, between copies 0        ff00040f
+SEEN  half size, filter 2, between copies 1        ff00040f
+SEEN  half size, filter 3, between copies 0        ff00040f
+SEEN  half size, filter 3, between copies 1        ff00040f
+SEEN  32 drawn as 31: which copy?                  00000000
+SEEN  32 drawn as 27: which copy?                  00000000
+SEEN  32 drawn as 24: which copy?                  00000000
+SEEN  32 drawn as 23: which copy?                  00000000
+SEEN  32 drawn as 22: which copy?                  00000001
+SEEN  32 drawn as 20: which copy?                  00000001
+SEEN  32 drawn as 17: which copy?                  00000001
+SEEN  same size, bias 0: which copy?               00000000
+SEEN  same size, bias 15: which copy?              00000000
+SEEN  same size, bias 27: which copy?              00000000
+SEEN  same size, bias 31: which copy?              00000000
+SEEN  same size, bias 34: which copy?              00000000
+SEEN  same size, bias 35: which copy?              00000000
+SEEN  same size, bias 36: which copy?              00000001
+SEEN  same size, bias 39: which copy?              00000001
+SEEN  same size, bias 43: which copy?              00000002
+SEEN  same size, bias 47: which copy?              00000002
+SEEN  same size, bias 63: which copy?              00000003
+SEEN  3 -.75 .3 .6 as F16 R                        42004200
+SEEN  ... the next word                            42004200
+SEEN  3 -.75 .3 .6 as F16 G                        ba00ba00
+SEEN  ... the next word                            ba00ba00
+SEEN  3 -.75 .3 .6 as F16F16 GR                    ba004200
+SEEN  ... the next word                            ba004200
+SEEN  3 -.75 .3 .6 as F16F16 RG                    4200ba00
+SEEN  ... the next word                            4200ba00
+SEEN  3 -.75 .3 .6 as F32 R                        40400000
+SEEN  ... the next word                            40400000
+SEEN  3 -.75 .3 .6 as S16 R                        7fff7fff
+SEEN  ... the next word                            7fff7fff
+SEEN  3 -.75 .3 .6 as S16S16 GR                    a0017fff
+SEEN  ... the next word                            a0017fff
+SEEN  3 -.75 .3 .6 as U16 R                        ffffffff
+SEEN  ... the next word                            ffffffff
+SEEN  3 -.75 .3 .6 as U16U16 GR                    0000ffff
+SEEN  ... the next word                            0000ffff
+SEEN  3 -.75 .3 .6 as U2U10U10U10 ABGR             933003ff
+SEEN  ... the next word                            933003ff
+SEEN  3 -.75 .3 .6 as U10U10U10U2 RGBA             ffc004ce
+SEEN  ... the next word                            ffc004ce
+SEEN  3 -.75 .3 .6 as S8 R                         7f7f7f7f
+SEEN  ... the next word                            7f7f7f7f
+SEEN  3 -.75 .3 .6 as U8U8 GR                      00ff00ff
+SEEN  ... the next word                            00ff00ff
+SEEN  3 -.75 .3 .6 as U8U8 RA                      ff99ff99
+SEEN  ... the next word                            ff99ff99
+SEEN  3 -.75 .3 .6 as S8S8S8S8 ABGR                4c26a17f
+SEEN  ... the next word                            4c26a17f
+SEEN  3 -.75 .3 .6 as F16F16F16F16 ABGR            ba004200
+SEEN  ... the next word                            38cd34cd
+SEEN  3 -.75 .3 .6 as F16F16F16F16 ARGB            ba0034cd
+SEEN  ... the next word                            38cd4200
+SEEN  3 -.75 .3 .6 as F16F16F16F16 RGBA            34cd38cd
+SEEN  ... the next word                            4200ba00
+SEEN  3 -.75 .3 .6 as F16F16F16F16 BGRA            420038cd
+SEEN  ... the next word                            34cdba00
+SEEN  3 -.75 .3 .6 as F32F32 GR                    40400000
+SEEN  ... the next word                            bf400000
+SEEN  3 -.75 .3 .6 as F10F11F11 BGR                69800420
+SEEN  ... the next word                            69800420
+SEEN  3 -.75 .3 .6 as F11F11F10 RGB                840001a6
+SEEN  ... the next word                            840001a6
+SEEN  3 -.75 .3 .6 as SE5M9M9M9 BGR                88980180
+SEEN  ... the next word                            88980180
+SEEN  3 -.75 .3 .6 as U2F10F10F10 ABGR             9a600210
+SEEN  ... the next word                            9a600210
+SEEN  two lights added, as floats: green, red      3a004700
+SEEN  ... alpha, blue                              4000bc00
+SEEN  3 .5 8 2 read back, a quarter of it          808020bf
+PASS  display queue takes two
+PASS  both were shown, in order
+PASS  twelve frames take twelve frames
+PASS  a message pipe
+SEEN  send 3, mode 1                               00000000
+SEEN    sent                                       00000003
+SEEN  ask for 5, mode 1                            80028005
+SEEN    got                                        00000003
+SEEN  empty, for a millisecond                     80028005
+SEEN  empty, without waiting                       80028223
+SEEN  a reader that waited                         80028005
+SEEN  ask for 5 of 3, mode 0     00000000 got 3 free 4096
+SEEN  ask for 5 of 3, mode 1     80028005 got 3 free 4096
+SEEN  ask for 5 of 3, mode 4     80020010 got 119 free 4093
+SEEN  ask for 5 of 3, mode 5     80020010 got 119 free 4093
+SEEN  ask for 5 of 3, mode 16    00000000 got 119 free 4093
+SEEN  ask for 5 of 3, mode 17    00000000 got 119 free 4093
+SEEN  ask for 5 of 3, mode 20    80020010 got 119 free 4093
+PASS  sceKernelGetSemaInfo
+PASS  a small heap
+PASS  a small heap, emptied
+PASS  a message box
+PASS  the answer was No
+PASS  the keyboard
+PASS  Vita was typed
+SEEN  sceNetInit                                   00000000
+SEEN  sceNetCtlInit                                00000000
+SEEN  connected?                                   00000003
+PASS  two datagram sockets
+SEEN  bind                                         00000000
+SEEN  send 5 to ourselves                          00000005
+SEEN  receive them                                 00000005
+SEEN  the first letter                             00000068
+SEEN  nothing to read                              80410123
+SEEN  bind                                         00000000
+SEEN  listen                                       00000000
+SEEN  connect                                      00000000
+PASS  accept
+SEEN  watch it                                     00000000
+SEEN  quiet                                        00000000
+SEEN  speaking                                     00000001
+SEEN  receive 4                                    00000004
+SEEN  closed                                       00000000
+29 passed, 0 failed
+Saved to ux0:data/vitamink-graphics/results.txt
+Press Start to finish.

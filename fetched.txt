@@ -1,0 +1,4 @@
+total 136
+-rw-rw---- 1 u0_a114 media_rw 57560 2027-01-02 14:23 eboot.bin
+-rw-rw---- 1 u0_a114 media_rw 60145 2027-01-02 14:23 film.mp4
+drwxrws--- 2 u0_a114 media_rw  4096 2027-01-02 14:23 sce_sys

@@ -1,0 +1,18 @@
+    0.00  VitaminK, build 0.1.63; /sdcard/VitaminK/games/selftest.vpk
+    0.11  loaded selftest: 2 segments, 79 imports
+    0.11  selftest at 81000000, starts at 81001c69
+    0.11  performance hints: no
+    0.17  open tty0: -> 00000000
+    0.17  open tty0: -> 00000000
+    0.17  open tty0: -> 00000000
+    2.05  open ux0:data/vitamink-selftest/scratch.bin -> 00000000
+    2.06  open ux0:data/vitamink-selftest/scratch.bin -> 00000000
+    2.09  open ux0:data/vitamink-selftest/scratch.bin -> 00000000
+    2.11  open ux0:data/vitamink-selftest/scratch.bin -> 80010002
+    2.11  open nope0:x -> 80010013
+    2.11  open app0:x -> 8001000d
+    2.12  open app0:/sce_sys/param.sfo -> 00000000
+    2.14  open ux0:data/vitamink-selftest/results.txt -> 00000000
+    6.13  no new picture for 5 seconds (1 so far); its threads:
+    6.13    40010003 selftest                 ran      10 ms prio 160 waiting on 00000000 pc selftest:0+21e74 (elf 81021e74), from selftest:0+197d (elf 8100197d)
+    6.13    40010045 t                        ran       0 ms prio 160 dormant on 00000000 pc ?, from ?
