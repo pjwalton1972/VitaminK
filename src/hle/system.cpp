@@ -10,8 +10,8 @@ static u32 alloc_block(Env& e, Str name, u32 type, u32 size, Ptr<u32> opt) {
     u32 unit = cdram ? 0x40000 : phy ? 0x100000 : 0x1000, align = unit;
     if (!size || size % unit) return err::ILLEGAL_MEMBLOCK_SIZE;
     if (opt && (opt.read(e, 1) & 4)) {
-        align = opt.read(e, 2);
-        if (!align || (align & (align - 1))) return err::INVALID_ARGUMENT;
+        align = opt.read(e, 2); if (!align) align = unit; // (0 is no preference: STEINS;GATE 0 asks that way)
+        if (align & (align - 1)) return err::INVALID_ARGUMENT;
     }
     std::string n = name.get(e);
     u32 base = e.mem.allocate(size, n.c_str(), cdram ? Memory::CDRAM : phy ? Memory::PHYCONT : Memory::USER, align);
